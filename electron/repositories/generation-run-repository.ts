@@ -847,14 +847,22 @@ export class GenerationRunRepository {
         const retire = this.db().prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$blueprintRetirement"','blueprints-cleared') WHERE run_id=?`);
         for (const row of available) retire.run(row.run_id);
     }
-    retireImportBlueprintRunsWithinTransaction(isBatchCommitted: (slot: { runId: string; batchId: string }) => boolean): void {
+    retireImportBlueprintRunsWithinTransaction(
+        isBatchCommitted: (slot: { runId: string; batchId: string }) => boolean,
+        shouldRetireGlobal: (slot: { runId: string; batchId: string }) => boolean = () => false,
+    ): void {
         if (!this.db().inTransaction) fail('GENERATION_DIRECTORY_TRANSACTION_REQUIRED');
-        const runs = this.recognizedRuns(click => click.operation === 'import-blueprints', binding => binding.sourceManifest?.operation === 'import-blueprints');
+        const runs = this.recognizedRuns(
+            click => click.operation === 'import-blueprints' || click.operation === 'import-global-facts',
+            binding => binding.sourceManifest?.operation === 'import-blueprints' || binding.sourceManifest?.operation === 'import-global-facts',
+        );
         const retire = this.db().prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$importRetirement"','blueprints-cleared') WHERE run_id=?`);
         for (const run of runs) {
-            const slot = run.binding.sourceManifest.importSlot as { runId?: unknown; batchId?: unknown } | undefined;
+            const slot = run.binding.sourceManifest.importSlot as { runId?: unknown; stage?: unknown; batchId?: unknown } | undefined;
             if (typeof slot?.runId !== 'string' || typeof slot.batchId !== 'string' || this.portableFrozenRoot(run.rootActionId)) continue;
-            if (!isBatchCommitted({ runId: slot.runId, batchId: slot.batchId })) retire.run(run.runId);
+            const operation = run.binding.sourceManifest.operation;
+            if (operation === 'import-blueprints' && !isBatchCommitted({ runId: slot.runId, batchId: slot.batchId })) retire.run(run.runId);
+            if (operation === 'import-global-facts' && shouldRetireGlobal({ runId: slot.runId, batchId: slot.batchId })) retire.run(run.runId);
         }
     }
     importRetired(runId: string): boolean {

@@ -4,9 +4,9 @@ import {
   buildGroundedBatchEvidence,
   buildManuscriptCastIndex,
   formatCastIndexForGlobalPrompt,
-  normalizeCharacterAliases,
   sortRecoveryTargetsByFrequency,
 } from '../import-cast-index'
+import { normalizeCharacterAliases } from '../character-roster'
 
 describe('import-cast-index', () => {
   it('normalizes aliases by trimming, deduplicating case-insensitively, and excluding primary name', () => {
@@ -163,5 +163,99 @@ describe('import-cast-index', () => {
     expect(evidence).toContain('原文片段（第20章）')
     expect(evidence).toContain('南湾密室')
     expect(evidence).toContain('Ch20: 老陈负伤藏身南湾密室')
+  })
+
+  it('aggregates case-variant spellings into one candidate preserving high-frequency display name and chapter counts', () => {
+    const index = buildManuscriptCastIndex({
+      blueprints: [
+        { chapterNumber: 1, title: 'Ch1', keyEvents: 'Alice arrives', characters: ['Alice'] },
+        { chapterNumber: 2, title: 'Ch2', keyEvents: 'Alice investigates', characters: ['Alice'] },
+        { chapterNumber: 3, title: 'Ch3', keyEvents: 'Alice confronts the guard', characters: ['Alice'] },
+        { chapterNumber: 4, title: 'Ch4', keyEvents: 'alice leaves the harbor', characters: ['alice'] },
+      ],
+      chapters: [
+        { number: 1, title: 'Ch1', content: 'Alice stepped onto the wet pier.' },
+        { number: 4, title: 'Ch4', content: 'At dawn alice slipped out of the harbor.' },
+      ],
+    })
+
+    expect(index.candidates).toHaveLength(1)
+    expect(index.candidates[0]).toMatchObject({
+      rawName: 'Alice',
+      chapters: [1, 2, 3, 4],
+      firstChapter: 1,
+      lastChapter: 4,
+    })
+    const sorted = sortRecoveryTargetsByFrequency([{ name: 'Bob' }, { name: 'ALICE' }], index)
+    expect(sorted.map(item => item.name)).toEqual(['ALICE', 'Bob'])
+  })
+
+  it('enforces ASCII word boundaries so Ann does not match Anna in excerpts', () => {
+    const index = buildManuscriptCastIndex({
+      blueprints: [
+        { chapterNumber: 1, title: 'Ch1', keyEvents: 'Ann appears later', characters: ['Ann'] },
+      ],
+      chapters: [
+        { number: 1, title: 'Ch1', content: 'Anna opened the door while Ann waited quietly outside the gate.' },
+      ],
+    })
+
+    expect(index.candidates[0]?.excerpts[0]?.text).toContain('Ann waited quietly')
+    const noMatchIndex = buildManuscriptCastIndex({
+      blueprints: [
+        { chapterNumber: 1, title: 'Ch1', keyEvents: 'Ann only in title', characters: ['Ann'] },
+      ],
+      chapters: [
+        { number: 1, title: 'Ch1', content: 'Anna and Hannah discussed the ledger all evening.' },
+      ],
+    })
+    expect(noMatchIndex.candidates[0]?.excerpts).toEqual([])
+  })
+
+  it('caps global prompt overflow within MAX_GLOBAL_PROMPT_CHARS and omits empty chapter digest headers', () => {
+    const blueprints = Array.from({ length: 650 }, (_, index) => ({
+      chapterNumber: index + 1,
+      title: `第${index + 1}章`,
+      keyEvents: `角色名较长候选人物_${index + 1}在旧港码头追查线索`,
+      characters: [`角色名较长候选人物_${index + 1}`],
+    }))
+    const index = buildManuscriptCastIndex({ blueprints, chapters: [] })
+    const prompt = formatCastIndexForGlobalPrompt(index, 'zh-CN')
+
+    expect(prompt.length).toBeLessThanOrEqual(16_000)
+    expect(prompt).not.toMatch(/【全书分章蓝图摘要（共 \d+ 章）】$/u)
+  })
+
+  it('preserves multi-line formatting and retains latest-chapter excerpt under tight targetBudget', () => {
+    const longEvent = '在旧港码头与各方势力反复周旋并搜集沉船账册证据'.repeat(8)
+    const index = buildManuscriptCastIndex({
+      blueprints: [
+        { chapterNumber: 1, title: '第1章', keyEvents: longEvent, characters: ['陈九'], relationshipHints: [
+          { from: '陈九', to: '陆沉', relation: '旧识与线人' },
+          { from: '陈九', to: '林岚', relation: '调查同盟' },
+          { from: '陈九', to: '顾怀安', relation: '敌对商业对手' },
+          { from: '陈九', to: '白薇', relation: '医患与暗线' },
+        ] },
+        { chapterNumber: 10, title: '第10章', keyEvents: longEvent, characters: ['陈九'] },
+        { chapterNumber: 20, title: '第20章', keyEvents: '老陈负伤退入北塔密室', characters: ['老陈'] },
+      ],
+      chapters: [
+        { number: 1, title: '第1章', content: `陈九${'站在旧港码头油灯下清点沉船旧账与铜牌线索，'.repeat(8)}` },
+        { number: 10, title: '第10章', content: `陈九${'在当铺暗格中核对十年前的走私货单并安排接应，'.repeat(8)}` },
+        { number: 20, title: '第20章', content: '暴雨夜里老陈右肩中刀，紧握青铜账簿退入北塔密室。' },
+      ],
+    })
+
+    const evidence = buildGroundedBatchEvidence(
+      [{ name: '陈九', aliases: ['老陈'], note: '旧港当铺掌柜'.repeat(25), evidenceChapters: [1, 10, 20] }],
+      index,
+      [],
+      'zh-CN',
+    )
+
+    expect(evidence.split('\n').length).toBeGreaterThanOrEqual(3)
+    expect(evidence.length).toBeLessThanOrEqual(1_500)
+    expect(evidence).toContain('原文片段（第20章）')
+    expect(evidence).toContain('北塔密室')
   })
 })

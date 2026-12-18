@@ -6,6 +6,7 @@ import {
   CHARACTER_ROSTER_SCHEMA_VERSION,
   CHARACTER_STATE_TEXT_FIELDS,
   characterRosterIdentityKey,
+  normalizeCharacterAliases,
   type CharacterRosterCharacterState,
   type CharacterRosterEntry,
   type CharacterRosterMigrationState,
@@ -512,27 +513,24 @@ export function commitCharacterIdentities(
     const validateFields = (fields: CharacterIdentityChange['fields']) => {
       for (const [key, value] of Object.entries(fields)) if (!allowed.has(key) || typeof value !== 'string' || key === 'name' && !value.trim()) throw new Error('CHARACTER_FIELDS_INVALID')
     }
-    const validateAliases = (aliases: string[] | undefined): string[] => {
+    const validateAliases = (aliases: string[] | undefined, primaryName: string): string[] => {
       if (aliases === undefined) return []
       if (!Array.isArray(aliases) || aliases.some(alias => typeof alias !== 'string' || !alias.trim())) throw new Error('CHARACTER_FIELDS_INVALID')
-      const seen = new Set<string>()
-      const uniqueAliases: string[] = []
-      for (const alias of aliases) {
-        const trimmed = alias.trim()
-        const key = characterRosterIdentityKey(trimmed)
-        if (seen.has(key)) continue
-        seen.add(key)
-        uniqueAliases.push(trimmed)
-      }
-      return uniqueAliases
+      return normalizeCharacterAliases(aliases, primaryName) ?? []
     }
     const insertSecondaryAliases = (characterId: string, primaryName: string, aliases: readonly string[]) => {
-      const primaryKey = characterRosterIdentityKey(primaryName)
+      if (aliases.length === 0) return
+      const existingKeys = new Set(
+        (db.prepare('SELECT name FROM character_aliases WHERE character_id=? AND valid_through IS NULL').pluck().all(characterId) as string[])
+          .map(characterRosterIdentityKey),
+      )
+      existingKeys.add(characterRosterIdentityKey(primaryName))
       const aliasSourceKey = `alias:${request.approval.operationId}`
       for (const alias of aliases) {
-        if (characterRosterIdentityKey(alias) === primaryKey) continue
-        const existing = db.prepare('SELECT 1 FROM character_aliases WHERE character_id=? AND name=? AND valid_through IS NULL').get(characterId, alias)
-        if (!existing) db.prepare('INSERT INTO character_aliases VALUES(?,?,?,?,NULL)').run(characterId, alias, aliasSourceKey, revision)
+        const key = characterRosterIdentityKey(alias)
+        if (existingKeys.has(key)) continue
+        existingKeys.add(key)
+        db.prepare('INSERT INTO character_aliases VALUES(?,?,?,?,NULL)').run(characterId, alias, aliasSourceKey, revision)
       }
     }
     const unique = (ids: string[]) => { if (ids.some(id => !id) || new Set(ids).size !== ids.length) throw new Error('CHARACTER_ID_DUPLICATE') }
@@ -545,8 +543,8 @@ export function commitCharacterIdentities(
     }
     for (const creation of request.creations) {
       validateFields(creation.fields)
-      const secondaryAliases = validateAliases(creation.aliases)
       if (typeof creation.fields.name !== 'string' || !creation.fields.name.trim()) throw new Error('CHARACTER_FIELDS_INVALID')
+      const secondaryAliases = validateAliases(creation.aliases, creation.fields.name)
       const id = randomUUIDForIdentity(), keys = Object.keys(creation.fields)
       db.prepare(`INSERT INTO characters(character_id,static_provenance,identity_revision,${keys.join(',')}) VALUES(?,?,?,${keys.map(() => '?').join(',')})`).run(id, source, revision, ...Object.values(creation.fields))
       db.prepare('INSERT INTO character_aliases VALUES(?,?,?,?,NULL)').run(id, creation.fields.name, request.approval.operationId, revision)
@@ -555,7 +553,8 @@ export function commitCharacterIdentities(
     }
     for (const change of request.changes) {
       const row = active(change.characterId); validateFields(change.fields)
-      const secondaryAliases = validateAliases(change.aliases)
+      const primaryName = change.fields.name ?? String(row.name)
+      const secondaryAliases = validateAliases(change.aliases, primaryName)
       const keys = Object.keys(change.fields)
       if (keys.length) {
         const prior = JSON.parse(row.static_provenance as string) as Record<string, unknown>
@@ -567,7 +566,7 @@ export function commitCharacterIdentities(
         const activeNew = db.prepare('SELECT 1 FROM character_aliases WHERE character_id=? AND name=? AND valid_through IS NULL').get(change.characterId, change.fields.name)
         if (!activeNew) db.prepare('INSERT INTO character_aliases VALUES(?,?,?,?,NULL)').run(change.characterId, change.fields.name, request.approval.operationId, revision)
       }
-      insertSecondaryAliases(change.characterId, change.fields.name ?? String(row.name), secondaryAliases)
+      insertSecondaryAliases(change.characterId, primaryName, secondaryAliases)
     }
     for (const id of request.retireIds) { active(id); db.prepare('UPDATE characters SET retired=1,identity_revision=? WHERE character_id=?').run(revision, id); db.prepare('UPDATE character_aliases SET valid_through=? WHERE character_id=? AND valid_through IS NULL').run(current, id) }
     const receipt: CharacterIdentityCommitReceipt = { approval: structuredClone(request.approval), operationId: request.approval.operationId, revision, created, idempotent: false }

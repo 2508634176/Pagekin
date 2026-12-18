@@ -6,7 +6,7 @@ import type {
   ImportGlobalFactsRequest,
 } from '../../src/shared/import-global-facts'
 import type { ImportCoreWriteMode } from '../../src/shared/import-run'
-import { normalizeCharacterAliases } from '../../src/shared/import-cast-index'
+import { normalizeCharacterAliases } from '../../src/shared/character-roster'
 import { IMPORT_FILL_FIELDS, planImportFill } from '../../src/shared/import-fill-empty'
 import { getProjectDb, getCurrentProjectPath } from '../database'
 import { CharacterRosterRepository } from './character-roster-repository'

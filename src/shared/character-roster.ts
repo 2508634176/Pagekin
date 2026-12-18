@@ -11,6 +11,23 @@ export function characterRosterIdentityKey(name: string): string {
   return name.trim().toLocaleLowerCase('en-US')
 }
 
+export function normalizeCharacterAliases(raw: unknown, primaryName: string): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const primaryKey = characterRosterIdentityKey(primaryName)
+  const seen = new Set<string>()
+  const normalized: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    const key = characterRosterIdentityKey(trimmed)
+    if (key === primaryKey || seen.has(key)) continue
+    seen.add(key)
+    normalized.push(trimmed)
+  }
+  return normalized.length > 0 ? normalized : undefined
+}
+
 export type CharacterRosterMigrationState =
   | 'empty'
   | 'legacy_cards_preserved'

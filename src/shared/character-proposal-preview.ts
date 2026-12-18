@@ -66,19 +66,22 @@ export function formatCharacterProposalPreview(batch: CharacterProposalBatch, te
         'Candidates are saved but are not formal characters. Confirmation adopts only clear items below; unresolved candidates remain available.', '候補は保存済みです。確定すると以下の明確な項目だけが登場人物に反映され、特定できない候補は残ります。')
       : batch.status === 'approved' ? text('采用决策已保存，未采用候选继续保留。', 'Adoption decisions are saved; unadopted candidates remain available.', '採用結果を保存しました。採用しなかった候補も残っています。')
         : text('本次采用已取消，候选继续保留。', 'Adoption was cancelled; candidates remain available.', '採用を取り消しました。候補は残っています。'),
-    ...batch.items.map((item, index) => [
-      `### ${index + 1}. ${item.fields.name}`,
-      `${text('来源', 'Source', '出典')}：${item.sourceId}`,
-      batch.status !== 'pending-approval' ? '' : decisions[index].action === 'create' ? text('确认后：新建角色', 'On confirmation: create a character', '確定後：登場人物を新規作成')
-        : decisions[index].action === 'map' ? text('确认后：采用到已确定的角色', 'On confirmation: adopt into the identified character', '確定後：特定した登場人物に反映')
-          : text('暂不采用：身份尚未明确，候选保持可读', 'Not adopted: identity is unresolved; the candidate remains readable', '保留：人物を特定できないため、候補として閲覧できます'),
-      ...Object.entries(item.fields).flatMap(([key, value]) => key !== 'name' && typeof value === 'string' && value
-        ? [`- ${labels[key] ?? key}：${key === 'role' ? text(getCharacterRoleLabels(value).zhCN, getCharacterRoleLabels(value).enUS, getCharacterRoleLabels(value).jaJP) : value}`] : []),
-      ...(extractProposalAliases(item.rawValue, item.fields.name).length > 0
-        ? [`- ${text('别名', 'Aliases', '別名')}：${extractProposalAliases(item.rawValue, item.fields.name).join(text('、', ', ', '、'))}`]
-        : []),
-      ...(batch.source.kind === 'legacy-roster-generation' ? [text('原始当前状态仅保留为候选；本次批准不将其写入定稿状态。', 'Original current state is retained as a candidate only; approval does not adopt it as finalized state.', '元の状態は候補として残ります。承認しても確定済みの状態には反映されません。'), JSON.stringify(item.rawValue, null, 2)] : []),
-      ...item.relationships.map(relation => `- ${text('关系提议', 'Proposed relationship', '関係の提案')}：${relation.targetName ?? batch.items.find(candidate => candidate.selectionKey === relation.targetSelectionKey)?.fields.name ?? text('待确认对象', 'Unresolved target', '未確定の相手')} · ${relation.relation}`),
-    ].join('\n')),
+    ...batch.items.map((item, index) => {
+      const aliases = extractProposalAliases(item.rawValue, item.fields.name)
+      return [
+        `### ${index + 1}. ${item.fields.name}`,
+        `${text('来源', 'Source', '出典')}：${item.sourceId}`,
+        batch.status !== 'pending-approval' ? '' : decisions[index].action === 'create' ? text('确认后：新建角色', 'On confirmation: create a character', '確定後：登場人物を新規作成')
+          : decisions[index].action === 'map' ? text('确认后：采用到已确定的角色', 'On confirmation: adopt into the identified character', '確定後：特定した登場人物に反映')
+            : text('暂不采用：身份尚未明确，候选保持可读', 'Not adopted: identity is unresolved; the candidate remains readable', '保留：人物を特定できないため、候補として閲覧できます'),
+        ...Object.entries(item.fields).flatMap(([key, value]) => key !== 'name' && typeof value === 'string' && value
+          ? [`- ${labels[key] ?? key}：${key === 'role' ? text(getCharacterRoleLabels(value).zhCN, getCharacterRoleLabels(value).enUS, getCharacterRoleLabels(value).jaJP) : value}`] : []),
+        ...(aliases.length > 0
+          ? [`- ${text('别名', 'Aliases', '別名')}：${aliases.join(text('、', ', ', '、'))}`]
+          : []),
+        ...(batch.source.kind === 'legacy-roster-generation' ? [text('原始当前状态仅保留为候选；本次批准不将其写入定稿状态。', 'Original current state is retained as a candidate only; approval does not adopt it as finalized state.', '元の状態は候補として残ります。承認しても確定済みの状態には反映されません。'), JSON.stringify(item.rawValue, null, 2)] : []),
+        ...item.relationships.map(relation => `- ${text('关系提议', 'Proposed relationship', '関係の提案')}：${relation.targetName ?? batch.items.find(candidate => candidate.selectionKey === relation.targetSelectionKey)?.fields.name ?? text('待确认对象', 'Unresolved target', '未確定の相手')} · ${relation.relation}`),
+      ].join('\n')
+    }),
   ].join('\n\n')
 }

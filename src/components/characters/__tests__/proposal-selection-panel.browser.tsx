@@ -249,7 +249,7 @@ it('导入角色提议在三种界面语言下同时展示别名与当前状态�
         fields: { name: '林岚', role: 'protagonist', background: '旧港调查员' },
         relationships: [],
         rawValue: { name: '林岚' },
-        resolution: { status: 'unresolved', candidateIds: [] },
+        resolution: { status: 'unresolved', candidateIds: ['heroine'] },
       },
     ],
   }
@@ -259,25 +259,38 @@ it('导入角色提议在三种界面语言下同时展示别名与当前状态�
     root.render(<CharacterProposalSelectionPanel batch={importBatch}
       choices={createCharacterProposalChoices(importBatch, identities)} onChange={() => {}} />)
   })
-  expect(host.textContent).toContain('别名：')
-  expect(host.textContent).toContain('陈九爷')
-  expect(host.textContent).toContain('老陈')
-  expect(host.textContent).toContain('位置：旧港当铺')
-  expect(host.textContent).toContain('关键物品：青铜账簿')
+  const cards = [...host.querySelectorAll('div.block.space-y-2')]
+  expect(cards).toHaveLength(2)
+  const [chenCard, linCard] = cards
+  expect(chenCard!.textContent).toContain('别名：')
+  expect(chenCard!.textContent).toContain('陈九爷')
+  expect(chenCard!.textContent).toContain('老陈')
+  const aliasPills = [...chenCard!.querySelectorAll('span.rounded-\\[var\\(--radius-sm\\)\\]')].map(node => node.textContent)
+  expect(aliasPills).toEqual(['陈九爷', '老陈'])
+  expect(chenCard!.textContent).toContain('位置：旧港当铺')
+  expect(chenCard!.textContent).toContain('关键物品：青铜账簿')
+  expect(linCard!.textContent).not.toContain('别名：')
+  expect(linCard!.textContent).toContain('已有匹配角色：林岚')
 
   await act(async () => {
     useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'en-US' })
     root.render(<CharacterProposalSelectionPanel batch={importBatch}
       choices={createCharacterProposalChoices(importBatch, identities)} onChange={() => {}} />)
   })
-  expect(host.textContent).toContain('Aliases: ')
-  expect(host.textContent).toContain('Location: 旧港当铺')
+  const enCards = [...host.querySelectorAll('div.block.space-y-2')]
+  expect(enCards[0]!.textContent).toContain('Aliases: ')
+  expect(enCards[0]!.textContent).toContain('Location: 旧港当铺')
+  expect(enCards[1]!.textContent).not.toContain('Aliases: ')
+  expect(enCards[1]!.textContent).toContain('Existing match: 林岚')
 
   await act(async () => {
     useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' })
     root.render(<CharacterProposalSelectionPanel batch={importBatch}
       choices={createCharacterProposalChoices(importBatch, identities)} onChange={() => {}} />)
   })
-  expect(host.textContent).toContain('別名：')
-  expect(host.textContent).toContain('現在地：旧港当铺')
+  const jaCards = [...host.querySelectorAll('div.block.space-y-2')]
+  expect(jaCards[0]!.textContent).toContain('別名：')
+  expect(jaCards[0]!.textContent).toContain('現在地：旧港当铺')
+  expect(jaCards[1]!.textContent).not.toContain('別名：')
+  expect(jaCards[1]!.textContent).toContain('既存の候補：林岚')
 })

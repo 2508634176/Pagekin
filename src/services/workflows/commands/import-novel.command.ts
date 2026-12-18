@@ -54,7 +54,6 @@ import {
   type ImportInferenceResult,
   decodeRecoveredImportInference,
   importEndpointRecoveryTargets,
-  importRecoveryBatches,
   IMPORT_CARD_RECOVERY_PURPOSE,
   type ImportRecoveryTarget,
   IMPORT_INFERENCE_ROUNDS,
@@ -232,14 +231,14 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
       target.note !== undefined && names.filter(name => name === target.name).length > 1 ? `${target.name}${open}${target.note}${close}` : target.name
     const deltas: string[] = []
     let used = budget
-    for (const batch of importRecoveryBatches(recoveryTargets)) {
-      if (used.attempt >= used.maxAttempts || requests >= IMPORT_SLOT_MAX_REQUESTS) break
+    while (requests < IMPORT_SLOT_MAX_REQUESTS) {
       const sofar = decodeRecoveredImportInference(rawResult, deltas, text, castIndex)
-      if (sofar.accepted < deltas.length) break
+      if (sofar.accepted < deltas.length || sofar.nextBatch.length === 0) break
+      if (used && used.attempt >= used.maxAttempts) break
       let correction: LLMCompletion
       requests += 1
       try {
-        correction = await this.requestImportEndpointCards(rawResult, sofar.result.characterCards, batch, castIndex, chapters, callbacks, context)
+        correction = await this.requestImportEndpointCards(rawResult, sofar.result.characterCards, sofar.nextBatch, castIndex, chapters, callbacks, context)
       } catch (error) {
         if (error instanceof GenerationAttemptError || error instanceof TerminalProviderFailureError) break
         throw error
@@ -724,6 +723,7 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
     ))
     callbacks.setProgress(5)
 
+    const blueprintsBeforeGlobal = context.data.importBlueprintsBeforeGlobal !== false
     let activeChapterNumbers: number[] = []
     const contract: StructuredBatchContract<ImportedChapter, ChapterBlueprint> = {
       buildTask: ({ items, validatedPrefix }) => {
@@ -758,8 +758,8 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
           + `${blueprintSemanticGenerationContract(writingLanguage)}\n`
           + promptLanguageText(
             writingLanguage,
-            `导入蓝图阶段统一由后续全书角色阶段生成完整角色卡，因此每项的 newCharacterCandidates 必须固定返回 []。\n本批必须且只能完整返回以下 chapterNumber：${activeChapterNumbers.join('、')}。`,
-            `During import, full character cards are extracted in the dedicated global cast stage, so newCharacterCandidates must always be [] for every item.\nReturn complete items for exactly these chapterNumber values: ${activeChapterNumbers.join(', ')}.`,
+            `${blueprintsBeforeGlobal ? '导入蓝图阶段统一由后续全书角色阶段生成完整角色卡，因此每项的 newCharacterCandidates 必须固定返回 []。\n' : ''}本批必须且只能完整返回以下 chapterNumber：${activeChapterNumbers.join('、')}。`,
+            `${blueprintsBeforeGlobal ? 'During import, full character cards are extracted in the dedicated global cast stage, so newCharacterCandidates must always be [] for every item.\n' : ''}Return complete items for exactly these chapterNumber values: ${activeChapterNumbers.join(', ')}.`,
           )
         callbacks.log(text(
           `  正在推演第 ${activeChapterNumbers[0]}–${activeChapterNumbers.at(-1)} 章...`,
@@ -785,7 +785,7 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
       decode: content => parseBlueprintSemanticResponseText(content, activeChapterNumbers)
         .map(blueprint => ({
           ...withoutBlueprintBridge(blueprint),
-          newCharacterCandidates: [],
+          ...(blueprintsBeforeGlobal ? { newCharacterCandidates: [] } : {}),
           userGuidance: '',
           notes: '',
           notesUpdatedAt: '',

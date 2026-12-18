@@ -346,15 +346,21 @@ describe('#1370 Form 2A stage order, CastIndex, aliases persistence, and rename 
     expect(proposalService(project.projectId).identitySnapshot().characters.find(item => item.characterId === chenId)?.retired).toBe(true)
   })
 
-  it('ignores obsolete blueprint relationship hints, cancelled proposals, and superseded finalized proposals when capturing castIndex', () => {
+  it('ignores obsolete blueprint relationship hints, cancelled proposals, and superseded finalized proposals for author-manuscript and isolates reference runs', () => {
     const db = getProjectDb()!
     const project = projectAccess.probeExistingProject(root)
     if (project.kind !== 'manifest') throw new Error('expected manifest')
-    const chapters = [makeChapter(1, '第一章陆沉来到码头。')]
+    const chapters = [makeChapter(1, '第一章陆沉来到码头。'), makeChapter(2, '第二章无笔记但有新未决角色。')]
+    const preview = FinalizedDraftImportRepository.preview(chapters.map(ch => ({
+      chapterNumber: ch.number, title: ch.title, content: ch.content, wordCount: countDraftUnits(ch.content),
+    })))
     ImportRunRepository.prepare({
-      runId: 'cast-clean-run',
-      purpose: 'reference',
+      runId: 'cast-clean-author-run',
+      purpose: 'author-manuscript',
+      authorInference: true,
       sourceFingerprint: 'e'.repeat(64),
+      authorityFingerprint: preview.authorityFingerprint,
+      expectedManifestFingerprint: preview.manifestFingerprint,
       sourceDisplay: [{ displayName: 'clean.txt', mediaType: 'text/plain', size: 100 }],
       locale: 'zh-CN',
       chapters,
@@ -379,14 +385,19 @@ describe('#1370 Form 2A stage order, CastIndex, aliases persistence, and rename 
 
     const contentV1Id = Number(db.prepare('INSERT INTO contents(body) VALUES(?)').run('旧版正文').lastInsertRowid)
     const contentV2Id = Number(db.prepare('INSERT INTO contents(body) VALUES(?)').run('新版正文').lastInsertRowid)
+    const contentCh2Id = Number(db.prepare('INSERT INTO contents(body) VALUES(?)').run('第二章正文').lastInsertRowid)
     const draftV1Id = Number(db.prepare("INSERT INTO drafts_all(chapter_number,version,content_id,status,word_count) VALUES(1,1,?,'finalized',4)").run(contentV1Id).lastInsertRowid)
     const draftV2Id = Number(db.prepare("INSERT INTO drafts_all(chapter_number,version,content_id,status,word_count) VALUES(1,2,?,'finalized',4)").run(contentV2Id).lastInsertRowid)
+    const draftCh2Id = Number(db.prepare("INSERT INTO drafts_all(chapter_number,version,content_id,status,word_count) VALUES(2,1,?,'finalized',5)").run(contentCh2Id).lastInsertRowid)
     const hashV1 = sha256('旧版正文')
     const hashV2 = sha256('新版正文')
+    const hashCh2 = sha256('第二章正文')
     db.prepare(`INSERT INTO finalization_outbox_all(finalization_id,draft_id,chapter_number,chapter_title,content_hash,content_revision,content_snapshot,target_file_name,publication_status)
       VALUES(?,?,?,?,?,1,?,'ch1-v1.md','published')`).run('fin-v1', draftV1Id, 1, '第1章', hashV1, '旧版正文')
     db.prepare(`INSERT INTO finalization_outbox_all(finalization_id,draft_id,chapter_number,chapter_title,content_hash,content_revision,content_snapshot,target_file_name,publication_status)
       VALUES(?,?,?,?,?,2,?,'ch1-v2.md','published')`).run('fin-v2', draftV2Id, 1, '第1章', hashV2, '新版正文')
+    db.prepare(`INSERT INTO finalization_outbox_all(finalization_id,draft_id,chapter_number,chapter_title,content_hash,content_revision,content_snapshot,target_file_name,publication_status)
+      VALUES(?,?,?,?,?,1,?,'ch2-v1.md','published')`).run('fin-ch2', draftCh2Id, 2, '第2章', hashCh2, '第二章正文')
     db.prepare(`INSERT INTO summary_snapshots_all(chapter_number,draft_id,chapter_notes) VALUES(1,?,'陆沉查案笔记')`).run(draftV2Id)
 
     const insertProposal = (id: string, status: string, sourceId: string, contentHash: string, revision: number, name: string) => {
@@ -409,13 +420,137 @@ describe('#1370 Form 2A stage order, CastIndex, aliases persistence, and rename 
     insertProposal('cpb:superseded', 'pending-approval', 'fin-v1', hashV1, 1, '旧版废稿角色')
     insertProposal('cpb:cancelled', 'cancelled', 'fin-v2', hashV2, 2, '已取消角色')
     insertProposal('cpb:current', 'pending-approval', 'fin-v2', hashV2, 2, '当前未决新角色')
+    insertProposal('cpb:ch2-no-notes', 'pending-approval', 'fin-ch2', hashCh2, 1, '无笔记章未决角色')
 
-    const ctx = captureImportGenerationContext(db, { runId: 'cast-clean-run', stage: 'global', batchId: 'done' })
-    const rawNames = ctx.castIndex?.candidates.map(item => item.rawName) ?? []
+    const authorCtx = captureImportGenerationContext(db, { runId: 'cast-clean-author-run', stage: 'global', batchId: 'done' })
+    const rawNames = authorCtx.castIndex?.candidates.map(item => item.rawName) ?? []
     expect(rawNames).toContain('陆沉')
     expect(rawNames).toContain('当前未决新角色')
+    expect(rawNames).toContain('无笔记章未决角色')
     expect(rawNames).not.toContain('已删旧角色')
     expect(rawNames).not.toContain('旧版废稿角色')
     expect(rawNames).not.toContain('已取消角色')
+
+    ImportRunRepository.prepare({
+      runId: 'cast-clean-ref-run',
+      purpose: 'reference',
+      sourceFingerprint: 'f'.repeat(64),
+      sourceDisplay: [{ displayName: 'unrelated-ref.txt', mediaType: 'text/plain', size: 100 }],
+      locale: 'zh-CN',
+      chapters: [makeChapter(1, '参考小说里只有陌生旅人周行舟独自渡江。')],
+    })
+    const refCtx = captureImportGenerationContext(db, { runId: 'cast-clean-ref-run', stage: 'global', batchId: 'done' })
+    expect(refCtx.castIndex).toBeUndefined()
+  })
+
+  it('coalesces multiple import map selections to one character, deduplicates case-variant aliases, and resolves cross-character alias ambiguity', () => {
+    const db = getProjectDb()!
+    const project = projectAccess.probeExistingProject(root)
+    if (project.kind !== 'manifest') throw new Error('expected manifest')
+    const baseCore = {
+      genre: '悬疑', subGenre: '民国', targetAudience: '成人', totalChapters: 2, wordsPerChapter: 2000,
+      plotStructure: 'three_act' as const, narrativePov: 'third_limited' as const, goldenFinger: '无', globalGuidance: '克制',
+      coreOutline: '旧案追查', worldSetting: '旧港', protagonistProfile: '陆沉',
+      premise: '沉船案', worldbuilding: '旧港码头', synopsis: '两章破案',
+    }
+    const seedReceipt = ImportGlobalFactsRepository.commit({
+      operationId: 'novel-import-global-seed-coalesce',
+      expectedRosterRevision: 0,
+      core: baseCore,
+      characterEntries: [
+        makeEntry('陆沉', { role: 'protagonist', background: '', personality: '' }),
+        makeEntry('Alice', { role: 'supporting', aliases: ['Old Chen'] }),
+      ],
+    })
+    const service = new CharacterProposalService(db, project.projectId, (source, forWrite) => {
+      const proof = proveCharacterProposal(db, new GenerationRunRepository(() => db), project.projectId, source, forWrite, () => {})
+      return {
+        ...proof,
+        provenance: {
+          kind: 'generated',
+          modelRevision: 'a'.repeat(64),
+          source: { projectId: project.projectId, epoch: 'epoch-1', sourceId: source.kind === 'import' ? source.operationId : 'op', revision: 0, contentHash: proof.sourceHash },
+        },
+      }
+    })
+    const seedBatch = service.read(seedReceipt.characterProposal!.proposalBatchId)
+    const seedApproved = service.approve({
+      proposalBatchId: seedBatch.proposalBatchId,
+      expectedRevision: seedBatch.revision,
+      operationId: 'seed-coalesce-approve',
+      selections: seedBatch.items.map(item => ({ selectionKey: item.selectionKey, action: 'create' })),
+    })
+    const luChenId = seedApproved.created.find(item => item.selectionKey === 'import:0')!.characterId
+    const aliceId = seedApproved.created.find(item => item.selectionKey === 'import:1')!.characterId
+
+    const doubleMapReceipt = ImportGlobalFactsRepository.commit({
+      operationId: 'novel-import-global-double-map',
+      expectedRosterRevision: CharacterRosterRepository.read().revision,
+      core: baseCore,
+      characterEntries: [
+        makeEntry('墨客', { role: 'supporting', background: '三年前的笔名', aliases: ['旧港书生'] }),
+        makeEntry('沉舟', { role: 'supporting', background: '后来的化名', personality: '沉稳', aliases: ['渡江客'] }),
+        makeEntry('alice', { role: 'supporting', background: '', personality: '' }),
+        makeEntry('陆沉', { role: 'protagonist', aliases: ['old chen'] }),
+      ],
+    })
+    const doubleBatch = service.read(doubleMapReceipt.characterProposal!.proposalBatchId)
+    expect(doubleBatch.items[2]?.resolution).toEqual({ status: 'unresolved', candidateIds: [aliceId] })
+    expect(doubleBatch.items[3]?.resolution).toEqual({ status: 'ambiguous', candidateIds: [luChenId, aliceId].sort() })
+
+    service.approve({
+      proposalBatchId: doubleBatch.proposalBatchId,
+      expectedRevision: doubleBatch.revision,
+      operationId: 'approve-double-map',
+      selections: [
+        { selectionKey: 'import:0', action: 'map', characterId: luChenId },
+        { selectionKey: 'import:1', action: 'map', characterId: luChenId },
+        { selectionKey: 'import:2', action: 'map', characterId: aliceId },
+        { selectionKey: 'import:3', action: 'keep-unresolved' },
+      ],
+    })
+
+    const luAliases = (db.prepare('SELECT name FROM character_aliases WHERE character_id=? AND valid_through IS NULL ORDER BY name').pluck().all(luChenId) as string[])
+    expect(luAliases).toEqual(['墨客', '旧港书生', '沉舟', '渡江客', '陆沉'].sort())
+    const luRow = db.prepare('SELECT background, personality FROM characters WHERE character_id=?').get(luChenId) as { background: string; personality: string }
+    expect(luRow).toEqual({ background: '三年前的笔名', personality: '沉稳' })
+    const aliceAliases = (db.prepare('SELECT name FROM character_aliases WHERE character_id=? AND valid_through IS NULL').pluck().all(aliceId) as string[])
+    expect(aliceAliases.sort()).toEqual(['Alice', 'Old Chen'])
+    expect(verifyM02CharacterRows(db)).toBe(true)
+  })
+
+  it('captures full base_run_id manifest chapters for extension imports and verifies intermediate chapter fingerprints', () => {
+    const db = getProjectDb()!
+    const ch1 = makeChapter(1, '第一章陈九在当铺等候林岚。')
+    const ch2 = makeChapter(2, '第二章林岚在报馆遇见沈砚。')
+    const ch3 = makeChapter(3, '第三章陆沉携带账册返回码头。')
+    ImportRunRepository.prepare({
+      runId: 'ext-base-run',
+      purpose: 'reference',
+      sourceFingerprint: '1'.repeat(64),
+      sourceDisplay: [{ displayName: 'part1.txt', mediaType: 'text/plain', size: 100 }],
+      locale: 'zh-CN',
+      chapters: [ch1, ch2],
+    })
+    db.prepare("UPDATE import_runs SET status='completed',stage='completed' WHERE id='ext-base-run'").run()
+    ImportRunRepository.prepare({
+      runId: 'ext-child-run',
+      purpose: 'reference',
+      sourceFingerprint: '2'.repeat(64),
+      sourceDisplay: [{ displayName: 'part2.txt', mediaType: 'text/plain', size: 100 }],
+      locale: 'zh-CN',
+      chapters: [ch3],
+    })
+    db.prepare("UPDATE import_runs SET base_run_id='ext-base-run' WHERE id='ext-child-run'").run()
+    BlueprintRepository.upsert(makeBlueprint(1, ['陈九', '林岚'], '当铺会面'))
+    BlueprintRepository.upsert(makeBlueprint(2, ['林岚', '沈砚'], '报馆对峙'))
+    BlueprintRepository.upsert(makeBlueprint(3, ['陆沉'], '码头归来'))
+
+    const ctx = captureImportGenerationContext(db, { runId: 'ext-child-run', stage: 'global', batchId: 'done' })
+    expect(ctx.castIndex?.candidates.map(item => item.rawName)).toEqual(expect.arrayContaining(['陈九', '林岚', '沈砚', '陆沉']))
+
+    db.prepare("UPDATE import_run_chapters SET content_snapshot='被篡改的第二章正文' WHERE run_id='ext-base-run' AND chapter_number=2").run()
+    expect(() => captureImportGenerationContext(db, { runId: 'ext-child-run', stage: 'global', batchId: 'done' }))
+      .toThrow('GENERATION_IMPORT_CONTENT_CHANGED')
   })
 })

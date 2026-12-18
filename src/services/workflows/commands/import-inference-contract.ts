@@ -1,7 +1,6 @@
 import type { CharacterRosterEntry } from '../../../shared/character-roster'
-import { CHARACTER_ROSTER_ROLES } from '../../../shared/character-roster'
+import { CHARACTER_ROSTER_ROLES, characterRosterIdentityKey, normalizeCharacterAliases } from '../../../shared/character-roster'
 import {
-  normalizeCharacterAliases,
   sortRecoveryTargetsByFrequency,
   type ManuscriptCastIndex,
 } from '../../../shared/import-cast-index'
@@ -377,32 +376,16 @@ export function importInferenceCards(root: Record<string, unknown>, text: UiText
 
 const IMPORT_ENDPOINT_DELTA_OPTIONAL_CARD_KEYS = new Set<string>(['aliases'])
 
-function assertImportEndpointDeltaCardKeys(
+function assertImportEndpointDeltaKeys(
   value: Record<string, unknown>,
+  requiredKeys: readonly string[],
   path: string,
   text: UiText,
+  optionalKeys?: ReadonlySet<string>,
 ): void {
-  const actualKeys = Object.keys(value)
-  const requiredMissing = IMPORT_ENDPOINT_DELTA_CARD_KEYS.some(key => !Object.hasOwn(value, key))
-  const allowed = new Set<string>([...IMPORT_ENDPOINT_DELTA_CARD_KEYS, ...IMPORT_ENDPOINT_DELTA_OPTIONAL_CARD_KEYS])
-  const extraPresent = actualKeys.some(key => !allowed.has(key))
+  const requiredMissing = requiredKeys.some(key => !Object.hasOwn(value, key))
+  const extraPresent = Object.keys(value).some(key => !requiredKeys.includes(key) && !optionalKeys?.has(key))
   if (requiredMissing || extraPresent) {
-    throw new Error(text(
-      `导入推演受限补卡校正 delta ${path} 包含缺失或额外字段`,
-      `The bounded import correction delta at ${path} has missing or extra fields.`,
-    ))
-  }
-}
-
-function assertExactImportEndpointDeltaKeys(
-  value: Record<string, unknown>,
-  expectedKeys: readonly string[],
-  path: string,
-  text: UiText,
-): void {
-  const actualKeys = Object.keys(value).sort()
-  const sortedExpectedKeys = [...expectedKeys].sort()
-  if (actualKeys.length !== sortedExpectedKeys.length || actualKeys.some((key, index) => key !== sortedExpectedKeys[index])) {
     throw new Error(text(
       `导入推演受限补卡校正 delta ${path} 包含缺失或额外字段`,
       `The bounded import correction delta at ${path} has missing or extra fields.`,
@@ -421,17 +404,25 @@ function decodedEvidenceChapters(value: unknown): number[] | undefined {
   return chapters.length > 0 ? chapters : undefined
 }
 
-function aliasLookupKey(value: string): string {
-  return value.trim().toLocaleLowerCase('en-US')
+interface CardIdentity {
+  name?: string
+  aliases?: string[]
 }
 
-function uniqueAliasOwnerMap(entries: readonly { name?: string; aliases?: readonly string[] }[]): Map<string, string> {
+function extractCardIdentities(cards: readonly Record<string, unknown>[]): CardIdentity[] {
+  return cards.map(card => {
+    const name = decodedLabel(card.name)
+    return { name, aliases: name ? normalizeCharacterAliases(card.aliases, name) : undefined }
+  })
+}
+
+function uniqueAliasOwnerMap(entries: readonly CardIdentity[]): Map<string, string> {
   const owners = new Map<string, Set<string>>()
   for (const entry of entries) {
     const primary = entry.name?.trim()
     if (!primary) continue
     for (const alias of entry.aliases ?? []) {
-      const key = aliasLookupKey(alias)
+      const key = characterRosterIdentityKey(alias)
       if (!key) continue
       let set = owners.get(key)
       if (!set) {
@@ -448,6 +439,21 @@ function uniqueAliasOwnerMap(entries: readonly { name?: string; aliases?: readon
   return unique
 }
 
+function hasDistinctOwnIdentity(
+  candidateAliases: readonly string[] | undefined,
+  ownerIdentityKeys: ReadonlySet<string>,
+): boolean {
+  if (!candidateAliases?.length) return false
+  return candidateAliases.some(alias => !ownerIdentityKeys.has(characterRosterIdentityKey(alias)))
+}
+
+function identityKeySetForEntry(entry: CardIdentity): Set<string> {
+  const keys = new Set<string>()
+  if (entry.name) keys.add(characterRosterIdentityKey(entry.name))
+  for (const alias of entry.aliases ?? []) keys.add(characterRosterIdentityKey(alias))
+  return keys
+}
+
 export const IMPORT_CARD_BATCH_SIZE = 5
 export const IMPORT_LEGACY_CARD_BATCH_SIZE = 3
 export const IMPORT_CARD_RECOVERY_PURPOSE = 'import-inference:endpoint-card-recovery'
@@ -459,17 +465,53 @@ export interface ImportRecoveryTarget {
   evidenceChapters?: number[]
 }
 
-function excludedCastKeys(root: Record<string, unknown>): Set<string> {
-  const excluded = new Set<string>()
-  if (!Array.isArray(root.excludedCandidates)) return excluded
+interface ExcludedCastSummary {
+  excludedKeys: Set<string>
+  aliasMergedKeys: Set<string>
+  mergedAliasesByTargetKey: Map<string, string[]>
+}
+
+function parseExcludedCandidates(root: Record<string, unknown>): ExcludedCastSummary {
+  const excludedKeys = new Set<string>()
+  const aliasMergedKeys = new Set<string>()
+  const mergedAliasesByTargetKey = new Map<string, string[]>()
+  if (!Array.isArray(root.excludedCandidates)) return { excludedKeys, aliasMergedKeys, mergedAliasesByTargetKey }
   for (const item of root.excludedCandidates) {
     if (!isRecord(item)) continue
     const rawName = decodedLabel(item.rawName)
     if (!rawName) continue
-    const key = aliasLookupKey(rawName)
-    if (key) excluded.add(key)
+    const key = characterRosterIdentityKey(rawName)
+    if (!key) continue
+    excludedKeys.add(key)
+    const reason = decodedLabel(item.reason)
+    if (reason === 'alias-merged') {
+      aliasMergedKeys.add(key)
+      const mergedInto = decodedLabel(item.mergedInto)
+      if (mergedInto) {
+        const targetKey = characterRosterIdentityKey(mergedInto)
+        const existing = mergedAliasesByTargetKey.get(targetKey) ?? []
+        existing.push(rawName)
+        mergedAliasesByTargetKey.set(targetKey, existing)
+      }
+    }
   }
-  return excluded
+  return { excludedKeys, aliasMergedKeys, mergedAliasesByTargetKey }
+}
+
+function applyMergedExcludedAliasesToCards(
+  cards: readonly Record<string, unknown>[],
+  mergedAliasesByTargetKey: ReadonlyMap<string, string[]>,
+): Array<Record<string, unknown>> {
+  if (mergedAliasesByTargetKey.size === 0) return [...cards]
+  return cards.map(card => {
+    const name = decodedLabel(card.name)
+    if (!name) return card
+    const extra = mergedAliasesByTargetKey.get(characterRosterIdentityKey(name))
+    if (!extra?.length) return card
+    const currentAliases = Array.isArray(card.aliases) ? card.aliases : []
+    const combined = normalizeCharacterAliases([...currentAliases, ...extra], name)
+    return combined ? { ...card, aliases: combined } : card
+  })
 }
 
 export function importEndpointRecoveryTargets(
@@ -478,19 +520,27 @@ export function importEndpointRecoveryTargets(
   castIndex?: ManuscriptCastIndex,
 ): ImportRecoveryTarget[] {
   const root = parseImportInferenceJsonObject(original)
-  const cards = importInferenceCards(root, text)
-  const mainPrimaryNames = new Set(cards.map(card => decodedLabel(card.name)).filter((name): name is string => name !== undefined))
-  const mainAliasOwners = uniqueAliasOwnerMap(cards.map(card => {
-    const name = decodedLabel(card.name)
-    return { name, aliases: name ? normalizeCharacterAliases(card.aliases, name) : undefined }
-  }))
-  const rawListed = Array.isArray(root.otherCharacters) ? root.otherCharacters.flatMap((item): ImportRecoveryTarget[] => {
+  const excluded = parseExcludedCandidates(root)
+  const cards = applyMergedExcludedAliasesToCards(importInferenceCards(root, text), excluded.mergedAliasesByTargetKey)
+  const mainIdentities = extractCardIdentities(cards)
+  const mainPrimaryNames = new Set(mainIdentities.map(item => item.name).filter((name): name is string => name !== undefined))
+  const mainAliasOwners = uniqueAliasOwnerMap(mainIdentities)
+  const mainIdentityKeysByOwner = new Map<string, Set<string>>()
+  for (const entry of mainIdentities) {
+    if (!entry.name) continue
+    const keys = mainIdentityKeysByOwner.get(entry.name) ?? new Set<string>()
+    for (const key of identityKeySetForEntry(entry)) keys.add(key)
+    mainIdentityKeysByOwner.set(entry.name, keys)
+  }
+
+  const parsedOthers = Array.isArray(root.otherCharacters) ? root.otherCharacters.flatMap((item): ImportRecoveryTarget[] => {
     if (!isRecord(item)) return []
     const name = decodedLabel(item.name)
     if (name === undefined) return []
-    if (!mainPrimaryNames.has(name) && mainAliasOwners.has(aliasLookupKey(name))) return []
     const note = decodedLabel(item.note)
-    const aliases = normalizeCharacterAliases(item.aliases, name)
+    const extraMerged = excluded.mergedAliasesByTargetKey.get(characterRosterIdentityKey(name)) ?? []
+    const rawAliases = Array.isArray(item.aliases) ? [...item.aliases, ...extraMerged] : extraMerged
+    const aliases = normalizeCharacterAliases(rawAliases, name)
     const evidenceChapters = decodedEvidenceChapters(item.evidenceChapters)
     return [{
       name,
@@ -499,13 +549,45 @@ export function importEndpointRecoveryTargets(
       ...(evidenceChapters ? { evidenceChapters } : {}),
     }]
   }) : []
-  const listed = sortRecoveryTargetsByFrequency(rawListed, castIndex)
+
+  const listed: ImportRecoveryTarget[] = []
+  const otherPrimaryCounts = new Map<string, number>()
+  for (const entry of parsedOthers) {
+    const key = characterRosterIdentityKey(entry.name)
+    otherPrimaryCounts.set(key, (otherPrimaryCounts.get(key) ?? 0) + 1)
+  }
+  const acceptedOtherEntries: CardIdentity[] = []
+  const acceptedOtherIdentityKeysByOwner = new Map<string, Set<string>>()
+  for (const target of parsedOthers) {
+    const key = characterRosterIdentityKey(target.name)
+    if (excluded.aliasMergedKeys.has(key)) continue
+    if (!mainPrimaryNames.has(target.name)) {
+      const mainOwner = mainAliasOwners.get(key)
+      if (mainOwner && !hasDistinctOwnIdentity(target.aliases, mainIdentityKeysByOwner.get(mainOwner) ?? new Set())) {
+        continue
+      }
+    }
+    const acceptedAliasOwners = uniqueAliasOwnerMap(acceptedOtherEntries)
+    const otherOwner = acceptedAliasOwners.get(key)
+    if (
+      otherOwner
+      && characterRosterIdentityKey(otherOwner) !== key
+      && (otherPrimaryCounts.get(key) ?? 0) === 1
+      && !hasDistinctOwnIdentity(target.aliases, acceptedOtherIdentityKeysByOwner.get(otherOwner) ?? new Set())
+    ) {
+      continue
+    }
+    listed.push(target)
+    const identity = { name: target.name, aliases: target.aliases }
+    acceptedOtherEntries.push(identity)
+    const ownerKeys = acceptedOtherIdentityKeysByOwner.get(target.name) ?? new Set<string>()
+    for (const k of identityKeySetForEntry(identity)) ownerKeys.add(k)
+    acceptedOtherIdentityKeysByOwner.set(target.name, ownerKeys)
+  }
+
   const known = new Set([...mainPrimaryNames, ...listed.map(target => target.name)])
   const allAliasOwners = uniqueAliasOwnerMap([
-    ...cards.map(card => {
-      const name = decodedLabel(card.name)
-      return { name, aliases: name ? normalizeCharacterAliases(card.aliases, name) : undefined }
-    }),
+    ...mainIdentities,
     ...listed.map(target => ({ name: target.name, aliases: target.aliases })),
   ])
   const references = new Map<string, number>()
@@ -514,7 +596,9 @@ export function importEndpointRecoveryTargets(
     if (!Array.isArray(relationships)) continue
     for (const relationship of relationships) {
       const target = isRecord(relationship) ? decodedLabel(relationship.target) : undefined
-      if (target !== undefined && !known.has(target) && !allAliasOwners.has(aliasLookupKey(target))) {
+      if (target === undefined) continue
+      const targetKey = characterRosterIdentityKey(target)
+      if (!known.has(target) && !allAliasOwners.has(targetKey) && !excluded.excludedKeys.has(targetKey)) {
         references.set(target, (references.get(target) ?? 0) + 1)
       }
     }
@@ -523,20 +607,17 @@ export function importEndpointRecoveryTargets(
   const unaccounted: ImportRecoveryTarget[] = []
   if (castIndex?.candidates.length) {
     const accountedKeys = new Set<string>()
-    for (const name of known) accountedKeys.add(aliasLookupKey(name))
-    for (const name of dangling) accountedKeys.add(aliasLookupKey(name))
-    for (const card of cards) {
-      const name = decodedLabel(card.name)
-      for (const alias of (name ? normalizeCharacterAliases(card.aliases, name) : undefined) ?? []) {
-        accountedKeys.add(aliasLookupKey(alias))
-      }
+    for (const name of known) accountedKeys.add(characterRosterIdentityKey(name))
+    for (const name of dangling) accountedKeys.add(characterRosterIdentityKey(name))
+    for (const entry of mainIdentities) {
+      for (const alias of entry.aliases ?? []) accountedKeys.add(characterRosterIdentityKey(alias))
     }
     for (const target of listed) {
-      for (const alias of target.aliases ?? []) accountedKeys.add(aliasLookupKey(alias))
+      for (const alias of target.aliases ?? []) accountedKeys.add(characterRosterIdentityKey(alias))
     }
-    for (const excluded of excludedCastKeys(root)) accountedKeys.add(excluded)
+    for (const key of excluded.excludedKeys) accountedKeys.add(key)
     for (const candidate of castIndex.candidates) {
-      const key = aliasLookupKey(candidate.rawName)
+      const key = characterRosterIdentityKey(candidate.rawName)
       if (!key || accountedKeys.has(key)) continue
       accountedKeys.add(key)
       unaccounted.push({
@@ -546,7 +627,8 @@ export function importEndpointRecoveryTargets(
       })
     }
   }
-  return [...listed, ...dangling.map(name => ({ name })), ...unaccounted]
+  const combined = [...listed, ...dangling.map(name => ({ name })), ...unaccounted]
+  return castIndex ? sortRecoveryTargetsByFrequency(combined, castIndex) : combined
 }
 
 export function importRecoveryBatches(
@@ -569,11 +651,11 @@ function parseImportEndpointCorrectionDelta(
   text: UiText,
 ): Array<Record<string, unknown>> {
   const deltaRoot = parseImportInferenceJsonObject(content)
-  assertExactImportEndpointDeltaKeys(deltaRoot, ['characterCards'], '$', text)
+  assertImportEndpointDeltaKeys(deltaRoot, ['characterCards'], '$', text)
   const deltaCards = importInferenceCards(deltaRoot, text)
   for (const [index, deltaCard] of deltaCards.entries()) {
     const path = `characterCards[${index}]`
-    assertImportEndpointDeltaCardKeys(deltaCard, path, text)
+    assertImportEndpointDeltaKeys(deltaCard, IMPORT_ENDPOINT_DELTA_CARD_KEYS, path, text, IMPORT_ENDPOINT_DELTA_OPTIONAL_CARD_KEYS)
     if (Object.hasOwn(deltaCard, 'aliases') && deltaCard.aliases !== undefined
       && (!Array.isArray(deltaCard.aliases) || deltaCard.aliases.some(item => typeof item !== 'string'))) {
       throw new Error(text(
@@ -582,7 +664,7 @@ function parseImportEndpointCorrectionDelta(
       ))
     }
     if (isRecord(deltaCard.currentState)) {
-      assertExactImportEndpointDeltaKeys(
+      assertImportEndpointDeltaKeys(
         deltaCard.currentState,
         IMPORT_ENDPOINT_DELTA_CURRENT_STATE_KEYS,
         `${path}.currentState`,
@@ -593,7 +675,7 @@ function parseImportEndpointCorrectionDelta(
     if (Array.isArray(relationships)) {
       relationships.forEach((relationship, relationshipIndex) => {
         if (isRecord(relationship)) {
-          assertExactImportEndpointDeltaKeys(
+          assertImportEndpointDeltaKeys(
             relationship,
             IMPORT_ENDPOINT_DELTA_RELATIONSHIP_KEYS,
             `${path}.relationships[${relationshipIndex}]`,
@@ -629,18 +711,17 @@ export interface RecoveredImportInference {
   result: ImportInferenceResult
   droppedRelationships: DroppedImportRelationship[]
   missing: ImportRecoveryTarget[]
+  nextBatch: ImportRecoveryTarget[]
   accepted: number
 }
 
 function decodeWithoutDanglingRelationships(
   root: Record<string, unknown>,
   cards: Array<Record<string, unknown>>,
-): Omit<RecoveredImportInference, 'missing' | 'accepted'> {
-  const names = new Set(cards.map(card => decodedLabel(card.name)))
-  const aliasOwners = uniqueAliasOwnerMap(cards.map(card => {
-    const name = decodedLabel(card.name)
-    return { name, aliases: name ? normalizeCharacterAliases(card.aliases, name) : undefined }
-  }))
+): Omit<RecoveredImportInference, 'missing' | 'nextBatch' | 'accepted'> {
+  const identities = extractCardIdentities(cards)
+  const names = new Set(identities.map(item => item.name))
+  const aliasOwners = uniqueAliasOwnerMap(identities)
   const occurrences = nameOccurrences(root)
   const droppedRelationships: DroppedImportRelationship[] = []
   const characterCards = cards.map((card) => {
@@ -663,7 +744,7 @@ function decodeWithoutDanglingRelationships(
         relationships.push(relationship)
         continue
       }
-      const canonicalTarget = aliasOwners.get(aliasLookupKey(rawTarget))
+      const canonicalTarget = aliasOwners.get(characterRosterIdentityKey(rawTarget))
       if (canonicalTarget && names.has(canonicalTarget)) {
         if (canonicalTarget === sourceName && people === 1) continue
         relationships.push({ ...relationship, target: canonicalTarget })
@@ -683,28 +764,77 @@ function decodeWithoutDanglingRelationships(
   }
 }
 
+function reconcileTargetsCoveredByCardAliases(
+  cards: readonly Record<string, unknown>[],
+  targets: readonly ImportRecoveryTarget[],
+  filled: Set<ImportRecoveryTarget>,
+): void {
+  const identities = extractCardIdentities(cards)
+  const primaryNames = new Set(identities.map(item => item.name).filter((name): name is string => name !== undefined))
+  const aliasOwners = uniqueAliasOwnerMap(identities)
+  const targetPrimaryCounts = new Map<string, number>()
+  for (const target of targets) {
+    const key = characterRosterIdentityKey(target.name)
+    targetPrimaryCounts.set(key, (targetPrimaryCounts.get(key) ?? 0) + 1)
+  }
+  const identityKeysByOwner = new Map<string, Set<string>>()
+  for (const entry of identities) {
+    if (!entry.name) continue
+    const keys = identityKeysByOwner.get(entry.name) ?? new Set<string>()
+    for (const key of identityKeySetForEntry(entry)) keys.add(key)
+    identityKeysByOwner.set(entry.name, keys)
+  }
+  for (const target of targets) {
+    if (filled.has(target) || primaryNames.has(target.name)) continue
+    const targetKey = characterRosterIdentityKey(target.name)
+    if ((targetPrimaryCounts.get(targetKey) ?? 0) !== 1) continue
+    const owner = aliasOwners.get(targetKey)
+    if (owner && !hasDistinctOwnIdentity(target.aliases, identityKeysByOwner.get(owner) ?? new Set())) {
+      filled.add(target)
+    }
+  }
+}
+
+export interface DecodeRecoveredImportOptions {
+  batchSize?: number
+  legacyReplay?: boolean
+}
+
 export function decodeRecoveredImportInference(
   original: string,
   deltas: readonly string[],
   text: UiText,
   castIndex?: ManuscriptCastIndex,
-  batchSize = IMPORT_CARD_BATCH_SIZE,
+  batchSizeOrOptions: number | DecodeRecoveredImportOptions = IMPORT_CARD_BATCH_SIZE,
 ): RecoveredImportInference {
+  const options: DecodeRecoveredImportOptions = typeof batchSizeOrOptions === 'number'
+    ? { batchSize: batchSizeOrOptions }
+    : batchSizeOrOptions
+  const batchSize = options.batchSize ?? IMPORT_CARD_BATCH_SIZE
+  const legacyReplay = options.legacyReplay === true
   const root = parseImportInferenceJsonObject(original)
-  let cards = importInferenceCards(root, text)
+  const excluded = parseExcludedCandidates(root)
+  let cards = legacyReplay
+    ? importInferenceCards(root, text)
+    : applyMergedExcludedAliasesToCards(importInferenceCards(root, text), excluded.mergedAliasesByTargetKey)
   const targets = importEndpointRecoveryTargets(original, text, castIndex)
-  const batches = Array.isArray(root.otherCharacters) || Boolean(castIndex)
-    ? importRecoveryBatches(targets, batchSize)
-    : undefined
+  const unbatchedLegacyReplay = legacyReplay && !Array.isArray(root.otherCharacters) && !castIndex
   const filled = new Set<ImportRecoveryTarget>()
+  const attempted = new Set<ImportRecoveryTarget>()
+  const nextBatchForRemaining = (forReplay: boolean) => {
+    const remaining = targets.filter(target => !filled.has(target) && !attempted.has(target))
+    if (remaining.length === 0) return []
+    if (forReplay && unbatchedLegacyReplay) return remaining
+    return importRecoveryBatches(remaining, batchSize)[0] ?? []
+  }
   let accepted = 0
-  for (const [index, delta] of deltas.entries()) {
-    const batch = batches ? batches[index] ?? [] : targets.filter(target => !filled.has(target))
+  for (const delta of deltas) {
+    const batch = nextBatchForRemaining(true)
     let added: Array<Record<string, unknown>>
     let mergedAdded: Array<Record<string, unknown>>
+    const batchFilled = new Set<ImportRecoveryTarget>()
     try {
       added = parseImportEndpointCorrectionDelta(delta, batch, text)
-      const batchFilled = new Set<ImportRecoveryTarget>()
       mergedAdded = added.map(card => {
         const cardName = decodedLabel(card.name)!
         const target = batch.find(item => item.name === cardName && !filled.has(item) && !batchFilled.has(item))
@@ -723,8 +853,18 @@ export function decodeRecoveredImportInference(
       break
     }
     cards = [...cards, ...mergedAdded]
-    for (const card of mergedAdded) filled.add(batch.find(target => target.name === decodedLabel(card.name) && !filled.has(target))!)
+    for (const target of batch) attempted.add(target)
+    for (const target of batchFilled) filled.add(target)
+    if (!legacyReplay && batchSize === IMPORT_CARD_BATCH_SIZE) {
+      reconcileTargetsCoveredByCardAliases(cards, targets, filled)
+    }
     accepted += 1
   }
-  return { ...decodeWithoutDanglingRelationships(root, cards), missing: targets.filter(target => !filled.has(target)), accepted }
+  const missing = targets.filter(target => !filled.has(target))
+  return {
+    ...decodeWithoutDanglingRelationships(root, cards),
+    missing,
+    nextBatch: nextBatchForRemaining(false),
+    accepted,
+  }
 }

@@ -128,7 +128,7 @@ export function CharacterProposalSelectionPanel({ batch, choices, sourceChapter,
         )}
         {matchedNames.length > 0 && (
           <span className="block text-xs text-[var(--ink-3)]">
-            {text(`已有同名角色：${matchedNames.join('、')}`, `Existing match: ${matchedNames.join(', ')}`, `既存の候補：${matchedNames.join('、')}`)}
+            {text(`已有匹配角色：${matchedNames.join('、')}`, `Existing match: ${matchedNames.join(', ')}`, `既存の候補：${matchedNames.join('、')}`)}
           </span>
         )}
         {statePreview && (

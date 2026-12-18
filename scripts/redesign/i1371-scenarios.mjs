@@ -46,7 +46,7 @@ export const I1371_SCENARIOS = {
       assert.equal(await acceptButton.isDisabled(), true, '全项暂不采用时不能提交批准')
       const previewText = (await card.innerText()).replace(/\s+/gu, ' ').trim()
       assert.match(previewText, /来自第 3 章定稿/u)
-      assert.match(previewText, /已有同名角色：林岚/u)
+      assert.match(previewText, /已有匹配角色：林岚/u)
       assert.match(previewText, /第 3 章状态更新/u)
       assert.match(previewText, /位置：灯塔顶层灯室/u)
       assert.match(previewText, /关键物品：父亲的地图、钟绳上的纸条/u)

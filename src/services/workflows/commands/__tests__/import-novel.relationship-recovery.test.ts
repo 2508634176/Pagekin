@@ -699,4 +699,123 @@ describe('InferGlobalSettingsCommand relationship endpoint recovery', () => {
     expect(generateStream).toHaveBeenCalledTimes(2)
     expect(committedEntries(invoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '赵老三'])
   })
+
+  it('merges excluded alias-merged entries, excludes system-ui from dangling recovery, deduplicates internal otherCharacters aliases, sorts the full queue by frequency, and reconciles aliases confirmed by earlier batches', async () => {
+    const invoke = stubSuccessfulImportIpc()
+    const initial = {
+      ...validInference(),
+      characterCards: [
+        {
+          ...card('陆舟', 'protagonist'),
+          relationships: [
+            { target: '书灵系统', relation: '绑定面板' },
+            { target: '高频端点', relation: '死敌' },
+          ],
+        },
+        card('苏绾', 'supporting'),
+        card('顾岩', 'antagonist'),
+      ],
+      otherCharacters: [
+        { name: '陈九', role: 'supporting', note: '当铺掌柜', aliases: ['陈九爷'] },
+        { name: '陈九爷', role: 'supporting', note: '内部重复别名' },
+        { name: '低频路人', role: 'minor', note: '仅出场一章' },
+        { name: '旧港老陈', role: 'supporting', note: '在第一批中被陈九确认为别名' },
+        { name: '白薇', role: 'supporting', note: '药铺女大夫' },
+        { name: '韩铮', role: 'supporting', note: '武馆教头' },
+      ],
+      excludedCandidates: [
+        { rawName: '书灵系统', reason: 'system-ui' },
+        { rawName: '舟哥', reason: 'alias-merged', mergedInto: '陆舟' },
+      ],
+    }
+    const context = createContext('author-manuscript')
+    context.data.importCastIndex = {
+      candidates: [
+        { rawName: '高频端点', chapters: [1, 2, 3, 4, 5], firstChapter: 1, lastChapter: 5, sampleEvents: [], relationHints: [], excerpts: [] },
+        { rawName: '陈九', chapters: [1, 2, 3, 4], firstChapter: 1, lastChapter: 4, sampleEvents: [], relationHints: [], excerpts: [] },
+        { rawName: '白薇', chapters: [1, 2, 3], firstChapter: 1, lastChapter: 3, sampleEvents: [], relationHints: [], excerpts: [] },
+        { rawName: '韩铮', chapters: [1, 2], firstChapter: 1, lastChapter: 2, sampleEvents: [], relationHints: [], excerpts: [] },
+        { rawName: '低频路人', chapters: [2], firstChapter: 2, lastChapter: 2, sampleEvents: [], relationHints: [], excerpts: [] },
+        { rawName: '旧港老陈', chapters: [9], firstChapter: 9, lastChapter: 9, sampleEvents: [], relationHints: [], excerpts: [] },
+      ],
+      chapterSummaries: [],
+    }
+    const batch1 = {
+      characterCards: [
+        card('高频端点', 'antagonist'),
+        { ...card('陈九', 'supporting'), aliases: ['旧港老陈'] },
+        card('白薇', 'supporting'),
+        card('韩铮', 'supporting'),
+        card('低频路人', 'minor'),
+      ],
+    }
+    const generateStream = respondWith([initial, batch1])
+
+    await new InferGlobalSettingsCommand().execute({ step: {}, context, callbacks })
+
+    expect(generateStream).toHaveBeenCalledTimes(2)
+    const entries = committedEntries(invoke)
+    expect(entries.map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '高频端点', '陈九', '白薇', '韩铮', '低频路人'])
+    expect(entries.find(entry => entry.name === '陆舟')?.aliases).toEqual(['舟哥'])
+    expect(entries.find(entry => entry.name === '陈九')?.aliases).toEqual(['陈九爷', '旧港老陈'])
+  })
+
+  it('keeps a deterministic representative for reciprocal aliases, bounds live dangling recovery to five cards, and preserves duplicate same-name targets during alias reconciliation', async () => {
+    const reciprocalInvoke = stubSuccessfulImportIpc()
+    const reciprocalInitial = {
+      ...validInference(),
+      otherCharacters: [
+        { name: 'Alice', role: 'supporting', note: 'harbor clerk', aliases: ['Ally'] },
+        { name: 'Ally', role: 'supporting', note: 'nickname', aliases: ['Alice'] },
+      ],
+    }
+    const reciprocalStream = respondWith([reciprocalInitial, { characterCards: [card('Alice', 'supporting')] }])
+    await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
+    expect(reciprocalStream).toHaveBeenCalledTimes(2)
+    expect(committedEntries(reciprocalInvoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', 'Alice'])
+
+    const danglingInvoke = stubSuccessfulImportIpc()
+    const danglingNames = ['端点1', '端点2', '端点3', '端点4', '端点5', '端点6']
+    const danglingInitial = validInference()
+    danglingInitial.characterCards[0].relationships = danglingNames.map(name => ({ target: name, relation: '旧识' }))
+    const danglingStream = respondWith([
+      danglingInitial,
+      { characterCards: danglingNames.slice(0, 5).map(name => card(name, 'supporting')) },
+      { characterCards: [card('端点6', 'supporting')] },
+    ])
+    await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
+    expect(danglingStream).toHaveBeenCalledTimes(3)
+    expect(committedEntries(danglingInvoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', ...danglingNames])
+
+    const sameNameInvoke = stubSuccessfulImportIpc()
+    const sameNameInitial = {
+      ...validInference(),
+      otherCharacters: [
+        { name: '陈九', role: 'supporting', note: '当铺掌柜' },
+        { name: '甲', role: 'supporting', note: '人物甲' },
+        { name: '乙', role: 'supporting', note: '人物乙' },
+        { name: '丙', role: 'supporting', note: '人物丙' },
+        { name: '丁', role: 'supporting', note: '人物丁' },
+        { name: '老陈', role: 'supporting', note: '码头老船工' },
+        { name: '老陈', role: 'minor', note: '茶馆说书人' },
+      ],
+    }
+    const sameNameStream = respondWith([
+      sameNameInitial,
+      {
+        characterCards: [
+          { ...card('陈九', 'supporting'), aliases: ['老陈'] },
+          card('甲', 'supporting'),
+          card('乙', 'supporting'),
+          card('丙', 'supporting'),
+          card('丁', 'supporting'),
+        ],
+      },
+      { characterCards: [card('老陈', 'supporting')] },
+      { characterCards: [card('老陈', 'minor')] },
+    ])
+    await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
+    expect(sameNameStream).toHaveBeenCalledTimes(4)
+    expect(committedEntries(sameNameInvoke).filter(entry => entry.name === '老陈')).toHaveLength(2)
+  })
 })

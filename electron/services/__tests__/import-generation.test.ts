@@ -477,3 +477,157 @@ it('#974 清空全部蓝图后，还没发请求的旧批次句柄不能再发�
   await expect(execute(old.handle)).rejects.toThrow('GENERATION_IMPORT_EFFECT_STALE')
   expect(f.db.prepare('SELECT COUNT(*) FROM generation_attempts').pluck().get()).toBe(attempts)
 })
+
+it('#1370 Form 2A 进入 global 且未提交时清空全部蓝图，退役旧 import-global-facts 运行并允许续跑补齐蓝图后完成 global', async () => {
+  const f = fixture(async (_r, o) => { o.onVisible({ kind: 'delta', text: '{"facts":"ok"}' }); return { finishReason: 'stop', usage: null } })
+  f.db.prepare("UPDATE import_runs SET status='completed',stage='completed',lease_expires_at=0 WHERE id='导入任务'").run()
+  const chapters = [1, 2].map(number => {
+    const body = `第${number}章 港口\r\n林岚与陈九在第${number}章核对账册。`
+    return { number, title: `港口${number}`, content: body, contentSize: Buffer.byteLength(body), contentFingerprint: createHash('sha256').update(body).digest('hex') }
+  })
+  ImportRunRepository.prepare({
+    runId: 'form2a-clear-global',
+    purpose: 'reference',
+    sourceFingerprint: '9'.repeat(64),
+    locale: 'zh-CN',
+    sourceDisplay: [{ displayName: 'form2a.txt', mediaType: 'text/plain', size: 100 }],
+    chapters,
+  })
+  const execution = ImportRunRepository.startOrResume('form2a-clear-global', '合成执行器').execution
+  const persistedChapters = (f.db.prepare('SELECT chapter_number,title,content_snapshot,content_fingerprint FROM import_run_chapters WHERE run_id=? ORDER BY chapter_number')
+    .all('form2a-clear-global') as Array<{ chapter_number: number; title: string; content_snapshot: string; content_fingerprint: string }>)
+    .map(row => ({ number: row.chapter_number, title: row.title, content: row.content_snapshot, contentSize: Buffer.byteLength(row.content_snapshot), contentFingerprint: row.content_fingerprint }))
+  const [firstCh, secondCh] = persistedChapters
+  const kmCheckpoint = createImportRunChapterBatchCheckpointId(persistedChapters)
+  for (const ch of persistedChapters) {
+    const binding = ImportRunRepository.resolveReferenceImportAuthority('form2a-clear-global', execution, ch.number)
+    const docId = createHash('sha256').update(`reference-import:${binding.stableKey}`).digest('hex')
+    f.db.prepare("INSERT INTO import_reference_documents(document_id,idempotency_key_hash,content_hash,chunk_set_hash,expected_chunk_count,corpus_kind,state) VALUES(?,?,?,?,1,'reference','committed')")
+      .run(docId, createHash('sha256').update(binding.stableKey).digest('hex'), binding.contentFingerprint, createHash('sha256').update(`chunk-${ch.number}`).digest('hex'))
+    ImportRunRepository.commitReferenceImportReceipt('form2a-clear-global', execution, ch.number, docId)
+  }
+  ImportRunRepository.completeBatch('form2a-clear-global', 'knowledge', kmCheckpoint, execution)
+  ImportRunRepository.advanceStage('form2a-clear-global', 'knowledge', 'style', execution)
+  ImportRunRepository.prepareEffectReceipt({
+    runId: 'form2a-clear-global', stage: 'style', batchId: 'done', effectKey: 'writing-style',
+    kind: 'project-writing-style', payload: { writingStyle: '冷峻' },
+  }, execution)
+  ImportRunRepository.commitEffectReceipt('form2a-clear-global', 'style', 'done', execution)
+  ImportRunRepository.advanceStage('form2a-clear-global', 'style', 'blueprints', execution)
+
+  const { BlueprintRepository } = await import('../../repositories/blueprint-repository')
+  BlueprintRepository.upsert({
+    chapterNumber: firstCh.number, title: firstCh.title, role: '起', purpose: '作者预写蓝图', keyEvents: '作者手写第1章',
+    characters: ['林岚', '陈九'], suspenseHook: '来信', userGuidance: '', notes: '', notesUpdatedAt: '',
+  })
+  const ch2Batch = createImportRunChapterBatchCheckpointId([secondCh])
+  const bpSlot = { runId: 'form2a-clear-global', stage: 'blueprints' as const, batchId: ch2Batch }
+  const bpHandle = f.owner.begin({
+    ...f.selection,
+    operation: 'import-blueprints',
+    promptKeys: ['infer_single_chapter_blueprint'],
+    skillStages: ['planning'],
+    output: 'structured-data',
+    importSlot: bpSlot,
+    importExecution: { owner: execution.owner, epoch: execution.epoch },
+  }).handle
+  await f.owner.executeImportGeneration({ execution, handle: bpHandle, ordinal: 0, task: { ...task, purpose: 'import-blueprints' } })
+  ImportRunRepository.prepareEffectReceipt({
+    runId: 'form2a-clear-global', stage: 'blueprints', batchId: ch2Batch, effectKey: `blueprints:${ch2Batch}`,
+    kind: 'chapter-blueprint-range',
+    payload: {
+      mode: 'replace-range',
+      operationId: `import-blueprints-form2a-clear-global-${secondCh.number}-${secondCh.number}`,
+      startChapter: secondCh.number,
+      endChapter: secondCh.number,
+      blueprints: [{
+        chapterNumber: secondCh.number, title: secondCh.title, role: '发展', purpose: '查账', keyEvents: '林岚核对账册',
+        characters: ['林岚', '陈九'], suspenseHook: '账册缺页', userGuidance: '', notes: '', notesUpdatedAt: '',
+      }],
+      generationRunHandle: bpHandle,
+    },
+  }, execution)
+  ImportRunRepository.commitEffectReceipt('form2a-clear-global', 'blueprints', ch2Batch, execution, Date.now(), f.owner.assertImportGenerationSources)
+  ImportRunRepository.advanceStage('form2a-clear-global', 'blueprints', 'global', execution)
+
+  const globalSlot = { runId: 'form2a-clear-global', stage: 'global' as const, batchId: 'done' }
+  const staleGlobal = f.owner.begin({
+    ...f.selection,
+    operation: 'import-global-facts',
+    promptKeys: ['infer_novel_config_with_vectors', 'infer_novel_config'],
+    skillStages: ['planning'],
+    output: 'structured-data',
+    importSlot: globalSlot,
+    importExecution: { owner: execution.owner, epoch: execution.epoch },
+  }).handle
+  await f.owner.executeImportGeneration({ execution, handle: staleGlobal, ordinal: 0, task: { ...task, purpose: 'import-inference' } })
+  ImportRunRepository.fail('form2a-clear-global', 'global', { code: 'IMPORT_RUN_FAILED' }, execution)
+
+  BlueprintRepository.clearAll()
+  expect(ImportRunRepository.get('form2a-clear-global')).toMatchObject({ stage: 'blueprints' })
+
+  const resumed = ImportRunRepository.startOrResume('form2a-clear-global', '续跑执行器').execution
+  const ch1Batch = createImportRunChapterBatchCheckpointId([firstCh])
+  const ch1Slot = { runId: 'form2a-clear-global', stage: 'blueprints' as const, batchId: ch1Batch }
+  const ch1Handle = f.owner.begin({
+    ...f.selection,
+    operation: 'import-blueprints',
+    promptKeys: ['infer_single_chapter_blueprint'],
+    skillStages: ['planning'],
+    output: 'structured-data',
+    importSlot: ch1Slot,
+    importExecution: { owner: resumed.owner, epoch: resumed.epoch },
+  }).handle
+  await f.owner.executeImportGeneration({ execution: resumed, handle: ch1Handle, ordinal: 0, task: { ...task, purpose: 'import-blueprints' } })
+  ImportRunRepository.prepareEffectReceipt({
+    runId: 'form2a-clear-global', stage: 'blueprints', batchId: ch1Batch, effectKey: `blueprints:${ch1Batch}`,
+    kind: 'chapter-blueprint-range',
+    payload: {
+      mode: 'replace-range',
+      operationId: `import-blueprints-form2a-clear-global-${firstCh.number}-${firstCh.number}`,
+      startChapter: firstCh.number,
+      endChapter: firstCh.number,
+      blueprints: [{
+        chapterNumber: firstCh.number, title: firstCh.title, role: '起', purpose: '开篇', keyEvents: '林岚抵港',
+        characters: ['林岚', '陈九'], suspenseHook: '来信', userGuidance: '', notes: '', notesUpdatedAt: '',
+      }],
+      generationRunHandle: ch1Handle,
+    },
+  }, resumed)
+  ImportRunRepository.commitEffectReceipt('form2a-clear-global', 'blueprints', ch1Batch, resumed, Date.now(), f.owner.assertImportGenerationSources)
+  BlueprintRepository.upsert({
+    chapterNumber: secondCh.number, title: secondCh.title, role: '发展', purpose: '查账', keyEvents: '林岚核对账册',
+    characters: ['林岚', '陈九'], suspenseHook: '账册缺页', userGuidance: '', notes: '', notesUpdatedAt: '',
+  })
+  ImportRunRepository.advanceStage('form2a-clear-global', 'blueprints', 'global', resumed)
+
+  const freshGlobal = f.owner.begin({
+    ...f.selection,
+    operation: 'import-global-facts',
+    promptKeys: ['infer_novel_config_with_vectors', 'infer_novel_config'],
+    skillStages: ['planning'],
+    output: 'structured-data',
+    importSlot: globalSlot,
+    importExecution: { owner: resumed.owner, epoch: resumed.epoch },
+  }).handle
+  expect(freshGlobal.runId).not.toBe(staleGlobal.runId)
+})
+
+it('#1370 Form 2A 运行上不匹配 batch-5 的旧 batch-3 补卡产物不会被回退接受', async () => {
+  const f = await globalEffect('legacy-batched-3')
+  f.db.prepare(`INSERT INTO import_effect_ledger(
+    run_id,stage,batch_id,effect_namespace,effect_key,state,evidence_kind,diagnostic_code
+  ) VALUES(?,'prepared','blueprints-before-global','import:reference:导入任务','option:blueprints-before-global','complete','legacy-checkpoint','')`).run(f.slot.runId)
+  const stored = f.db.prepare("SELECT proposal_id,raw_value FROM character_identity_proposals WHERE source_key LIKE 'character-proposal-v1:%'").get() as { proposal_id: string; raw_value: string }
+  const envelope = JSON.parse(stored.raw_value); envelope.proof.provenance = null
+  const cleared = JSON.stringify(envelope)
+  f.db.prepare('UPDATE character_identity_proposals SET raw_value=?,source_hash=? WHERE proposal_id=?').run(cleared, createHash('sha256').update(cleared).digest('hex'), stored.proposal_id)
+  expect(f.owner.characterProposals.listPendingFinalized()).toEqual([])
+  const batch = f.owner.characterProposals.readPendingFinalized(stored.proposal_id)
+  expect(() => f.owner.characterProposals.approve({
+    proposalBatchId: batch.proposalBatchId,
+    expectedRevision: batch.revision,
+    operationId: 'reject-form2a-batch3',
+    selections: batch.items.map(item => ({ selectionKey: item.selectionKey, action: 'create' })),
+  })).toThrow('CHARACTER_PROPOSAL_PROVENANCE_REQUIRED')
+})
