@@ -67,7 +67,12 @@ export function writesCausedDeath(value: string, ownName = ''): boolean {
   const stripped = stripAuthorName(value.trim(), ownName)
   if (UNCERTAIN.test(stripped.replace(CAUSE_WORDS, ' ')) || DOUBTED_DEATH.test(stripped)) return false
   return stripped.split(MAJOR_CLAUSE_BREAK).some(major => {
-    const parts = major.split('、').map(part => part.trim()).filter(Boolean)
-    return parts.some((part, index) => CAUSED_DEATH_END.test(part) && !NON_FACTUAL_CLAUSE.test(parts.slice(0, index + 1).join('、')))
+    for (const rawPart of major.split('、')) {
+      const part = rawPart.trim()
+      if (!part) continue
+      if (NON_FACTUAL_CLAUSE.test(part)) return false
+      if (CAUSED_DEATH_END.test(part)) return true
+    }
+    return false
   })
 }
