@@ -5,19 +5,41 @@ import type { FinalizedSourceIdentity } from '../../src/shared/finalized-continu
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
-export interface ContinuityTrustContext {
+export interface GenerationTrustContext {
   watermark: { generation: number; staleFromChapter: number | null }
-  currentSources: Map<string, { draftVersion: number; projectionGeneration: number }>
   summaryDraftGenerations: Map<number, number>
+}
+
+export interface ContinuityTrustContext extends GenerationTrustContext {
+  currentSources: Map<string, { draftVersion: number; projectionGeneration: number }>
 }
 
 export const finalizedSourceKey = (source: FinalizedSourceIdentity): string =>
   JSON.stringify([source.draftId, source.finalizationId, source.chapterNumber, source.contentHash])
 
-export function readContinuityTrustContext(db: Database.Database): ContinuityTrustContext {
+export function parseContinuityEpochGeneration(continuityEpoch: string | undefined): number | undefined {
+  if (!continuityEpoch) return undefined
+  const separator = continuityEpoch.lastIndexOf(':')
+  if (separator < 0) return undefined
+  const parsed = Number(continuityEpoch.slice(separator + 1))
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined
+}
+
+export function readGenerationTrustContext(db: Database.Database): GenerationTrustContext {
   const watermark = (db.prepare("SELECT generation,stale_from_chapter AS staleFromChapter FROM continuity_projection_meta WHERE id='main'").get() as {
     generation: number; staleFromChapter: number | null
   } | undefined) ?? { generation: 0, staleFromChapter: null }
+  const summaryDraftGenerations = new Map(
+    (db.prepare('SELECT draft_id AS draftId, projection_generation AS projectionGeneration FROM summary_snapshots').all() as {
+      draftId: number; projectionGeneration: number
+    }[]).map(row => [row.draftId, row.projectionGeneration]),
+  )
+  return { watermark, summaryDraftGenerations }
+}
+
+export function readStrictContinuityTrustContext(db: Database.Database): ContinuityTrustContext {
+  const base = readGenerationTrustContext(db)
+  const { watermark } = base
   const currentSources = new Map((db.prepare(`
     SELECT d.id AS draftId,d.chapter_number AS chapterNumber,d.version AS draftVersion,c.body,
            o.finalization_id AS finalizationId,o.content_hash AS contentHash,o.content_snapshot AS contentSnapshot,
@@ -40,44 +62,19 @@ export function readContinuityTrustContext(db: Database.Database): ContinuityTru
     finalizedSourceKey(row),
     { draftVersion: row.draftVersion, projectionGeneration: row.projectionGeneration },
   ] as const))
-  const summaryDraftGenerations = new Map(
-    (db.prepare('SELECT draft_id AS draftId, projection_generation AS projectionGeneration FROM summary_snapshots').all() as {
-      draftId: number; projectionGeneration: number
-    }[]).map(row => [row.draftId, row.projectionGeneration]),
-  )
-  return { watermark, currentSources, summaryDraftGenerations }
+  return { ...base, currentSources }
 }
 
-export interface DerivedNodeTrustOptions {
-  strictSource?: boolean
-  rejectedDerivedSources?: ReadonlySet<string>
-}
-
-export function isDerivedContinuityNodeCurrent(
-  node: ContinuityNode,
-  context: ContinuityTrustContext,
-  options: DerivedNodeTrustOptions = {},
+export function isDerivedGenerationCurrent(
+  source: Pick<FinalizedSourceIdentity, 'draftId' | 'chapterNumber'>,
+  eventGeneration: number | undefined,
+  context: GenerationTrustContext,
 ): boolean {
-  if (node.provenance.kind !== 'derived') return true
-  const { source, projectionGeneration: eventGeneration } = node.provenance
-  const { watermark, currentSources, summaryDraftGenerations } = context
+  const { watermark, summaryDraftGenerations } = context
   if (eventGeneration !== undefined && (!Number.isSafeInteger(eventGeneration) || eventGeneration < 0 || eventGeneration > watermark.generation)) {
     return false
   }
   const staleChapter = watermark.staleFromChapter !== null && source.chapterNumber >= watermark.staleFromChapter
-  if (options.strictSource) {
-    const proof = currentSources.get(finalizedSourceKey(source))
-    if (!proof) return false
-    if (staleChapter && (proof.projectionGeneration < watermark.generation
-      || (watermark.generation > 0 && (eventGeneration === undefined || eventGeneration < watermark.generation)))) {
-      return false
-    }
-    if (eventGeneration !== undefined && eventGeneration !== proof.projectionGeneration) return false
-    if (node.aspect !== 'relation' && options.rejectedDerivedSources?.has(`${node.subjectId}:${node.aspect}:${finalizedSourceKey(source)}`)) {
-      return false
-    }
-    return true
-  }
   const summaryGeneration = summaryDraftGenerations.get(source.draftId)
   if (staleChapter) {
     if (summaryGeneration === undefined || summaryGeneration < watermark.generation) return false
@@ -87,11 +84,39 @@ export function isDerivedContinuityNodeCurrent(
   return true
 }
 
+export interface StrictDerivedNodeTrustOptions {
+  strictSource: true
+  rejectedDerivedSources?: ReadonlySet<string>
+}
+
+export function isDerivedContinuityNodeCurrent(
+  node: ContinuityNode,
+  context: GenerationTrustContext | ContinuityTrustContext,
+  options?: StrictDerivedNodeTrustOptions,
+): boolean {
+  if (node.provenance.kind !== 'derived') return true
+  const { source, projectionGeneration: eventGeneration } = node.provenance
+  if (options?.strictSource) {
+    const strictContext = context as ContinuityTrustContext
+    const proof = strictContext.currentSources.get(finalizedSourceKey(source))
+    if (!proof) return false
+    if (!isDerivedGenerationCurrent(source, eventGeneration, strictContext)) return false
+    if (eventGeneration !== undefined && eventGeneration !== proof.projectionGeneration) return false
+    if (node.aspect !== 'relation' && options.rejectedDerivedSources?.has(`${node.subjectId}:${node.aspect}:${finalizedSourceKey(source)}`)) {
+      return false
+    }
+    return true
+  }
+  return isDerivedGenerationCurrent(source, eventGeneration, context)
+}
+
 export function filterCurrentContinuityNodes<T extends ContinuityNode>(
   db: Database.Database,
   nodes: readonly T[],
-  options: DerivedNodeTrustOptions = {},
-  context: ContinuityTrustContext = readContinuityTrustContext(db),
+  options?: StrictDerivedNodeTrustOptions,
+  context?: GenerationTrustContext | ContinuityTrustContext,
 ): T[] {
-  return nodes.filter(node => isDerivedContinuityNodeCurrent(node, context, options))
+  if (!nodes.some(node => node.provenance.kind === 'derived')) return [...nodes]
+  const resolvedContext = context ?? (options?.strictSource ? readStrictContinuityTrustContext(db) : readGenerationTrustContext(db))
+  return nodes.filter(node => isDerivedContinuityNodeCurrent(node, resolvedContext, options))
 }

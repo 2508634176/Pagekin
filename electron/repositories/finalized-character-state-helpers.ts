@@ -13,6 +13,7 @@ import type {
 } from '../../src/shared/finalized-continuity'
 import type { ProjectEpoch } from '../../src/shared/source-ref'
 import { CHARACTER_STATE_COLUMNS } from './character-continuity-repository'
+import { isDerivedGenerationCurrent, parseContinuityEpochGeneration, readGenerationTrustContext } from './derived-continuity-trust'
 import { hasCharacterIdentitySchema } from './character-repository'
 
 export const FINALIZED_CHARACTER_SNAPSHOT_KIND = 'finalized-character-snapshot:v1'
@@ -257,6 +258,14 @@ export function evaluateFinalizedFieldPatch(
   const authorNodes = nodes.filter(node => node.aspect === actual.field
     && (node.provenance.kind === 'author' || node.provenance.kind === 'adopted'))
   const authorChapters = authorNodes.map(node => node.effectiveChapter)
+  const ownerDraftAuthoritative = actual.provenance.kind === 'derived' && isAuthoritativeSource(db, actual.provenance.source)
+  const ownerGeneration = actual.provenance.kind === 'derived'
+    ? parseContinuityEpochGeneration(actual.sourceOrder?.continuityEpoch)
+    : undefined
+  const ownerGenerationCurrent = actual.provenance.kind !== 'derived'
+    || isDerivedGenerationCurrent(actual.provenance.source, ownerGeneration, readGenerationTrustContext(db))
+  const ownerInvalidatedByWatermark = ownerDraftAuthoritative && !ownerGenerationCurrent
+  const ownerAuthoritative = ownerDraftAuthoritative && ownerGenerationCurrent
   const decision = decideDerivedPatch(actual, {
     projectId: actual.projectId,
     epoch: actual.epoch,
@@ -273,13 +282,18 @@ export function evaluateFinalizedFieldPatch(
     source,
     order: sourceOrder,
     originProjectId,
-    ownerAuthoritative: actual.provenance.kind === 'derived' && isAuthoritativeSource(db, actual.provenance.source),
+    ownerAuthoritative,
     ...(authorChapters.length && { authorEffectiveChapter: Math.max(...authorChapters) }),
   })
   if (decision === 'source-conflict') return { kind: 'source-conflict' }
   if (decision === 'field-conflict') return { kind: 'field-conflict' }
-  if (decision === 'already-applied' || decision === 'later-source-owns') return { kind: 'unchanged' }
-  const authorFilled = decision === 'proposal-required' || actual.provenance.kind === 'author'
+  if (decision === 'later-source-owns') return { kind: 'unchanged' }
+  if (decision === 'already-applied' && !ownerInvalidatedByWatermark) return { kind: 'unchanged' }
+  const reapplyingOverInvalidatedDerived = ownerInvalidatedByWatermark
+    && (decision === 'already-applied'
+      || (decision === 'proposal-required' && authorChapters.every(chapter => chapter < source.chapterNumber)))
+  const effectiveDecision = reapplyingOverInvalidatedDerived ? 'apply-derived' : decision
+  const authorFilled = effectiveDecision === 'proposal-required' || actual.provenance.kind === 'author'
   const before = chapterStart.find(node => node.aspect === actual.field)
   const authorBefore = before !== undefined && before.provenance.kind !== 'derived'
   const guardedDeath = actual.field === 'physicalState' && before !== undefined && (authorBefore || authorChapters.length > 0)
@@ -288,7 +302,7 @@ export function evaluateFinalizedFieldPatch(
     ? Math.max(...authorChapters)
     : actual.provenance.kind === 'author' ? actual.provenance.chapterNumber : 0
   const highestAuthorNodes = authorNodes.filter(node => node.effectiveChapter === highestAuthorChapter)
-  const ownedByUpgradeableAdoption = decision === 'apply-derived'
+  const ownedByUpgradeableAdoption = effectiveDecision === 'apply-derived'
     && actual.provenance.kind === 'author'
     && highestAuthorChapter < source.chapterNumber
     && highestAuthorNodes.length > 0
@@ -298,7 +312,7 @@ export function evaluateFinalizedFieldPatch(
   const blanksAuthor = (authorFilled || authorBefore || guardedDeath) && !value.trim()
   if (repeatsAuthor || blanksAuthor) return { kind: 'unchanged' }
   const hidesDeath = guardedDeath && !isDeathState(value, displayName)
-  if (decision === 'proposal-required' || hidesDeath) {
+  if (effectiveDecision === 'proposal-required' || hidesDeath) {
     return { kind: 'candidate', reason: actual.provenance.kind === 'legacy' ? 'legacy-protected' : 'author-protected' }
   }
   return { kind: 'apply' }

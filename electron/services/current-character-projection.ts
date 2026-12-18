@@ -7,7 +7,7 @@ import { readCharacterContinuityNodes } from '../repositories/character-continui
 import {
   filterCurrentContinuityNodes,
   finalizedSourceKey,
-  readContinuityTrustContext,
+  readStrictContinuityTrustContext,
   type ContinuityTrustContext,
 } from '../repositories/derived-continuity-trust'
 import type { FinalizedSourceIdentity } from '../../src/shared/finalized-continuity'
@@ -24,7 +24,7 @@ function trustedCharacterProjection(
   db: Database.Database,
   projectId: string,
   originProjectId?: string,
-  context: ContinuityTrustContext = readContinuityTrustContext(db),
+  context: ContinuityTrustContext = readStrictContinuityTrustContext(db),
 ): { rows: Record<string, unknown>[]; rejectedDerivedSources: Set<string> } {
   const { watermark, currentSources } = context
   const currentProjects = [projectId, originProjectId].filter((value): value is string => Boolean(value))
@@ -81,7 +81,7 @@ function trustedCharacterProjection(
 }
 
 export function currentCharacterProjection(db: Database.Database, projectId: string, originProjectId?: string): Record<string, unknown>[] {
-  const context = readContinuityTrustContext(db)
+  const context = readStrictContinuityTrustContext(db)
   const { rows, rejectedDerivedSources } = trustedCharacterProjection(db, projectId, originProjectId, context)
   const nodes = filterCurrentContinuityNodes(
     db,

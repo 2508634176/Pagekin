@@ -423,7 +423,7 @@ describe('finalized-generation character proposal currentState preservation (#13
     expect(currentCharacterProjection(f.db, 'project').find(row => row.character_id === zhouId)?.cs_location).toBe('北塔顶层')
   })
 
-  it('never resurrects pre-invalidation derived nodes on notes-only regeneration and avoids clamping fresh ch2 events to invalidated ch3', async () => {
+  it('never resurrects pre-invalidation derived nodes on notes-only regeneration and lets fresh ch2 approval replace invalidated ch3 at chapter 2', async () => {
     const f = createCharacterProposalStateFixture(cleanup, {
       chapters: [
         { chapterNumber: 1, title: '第一章', prose: '林岚离开旧港。', withSummarySnapshot: true },
@@ -450,15 +450,8 @@ describe('finalized-generation character proposal currentState preservation (#13
     })
     const linId = created.created[0]!.characterId
 
-    const oldCh2 = await f.runFinalizedExtraction(f.chapters[1]!, {
+    await f.runFinalizedExtraction(f.chapters[1]!, {
       updates: [{ name: '林岚', currentState: { location: '旧二章灯塔' }, evidence: { text: '林岚抵达北岸灯塔。' } }],
-    })
-    const oldCh2Batch = f.owner.characterProposals.read(oldCh2.proposalBatchId!)
-    f.owner.characterProposals.approve({
-      proposalBatchId: oldCh2Batch.proposalBatchId,
-      expectedRevision: oldCh2Batch.revision,
-      operationId: 'approve-old-ch2',
-      selections: [{ selectionKey: oldCh2Batch.items[0]!.selectionKey, action: 'map', characterId: linId }],
     })
     const oldCh3 = await f.runFinalizedExtraction(f.chapters[2]!, {
       updates: [{ name: '林岚', currentState: { location: '旧三章雾岛' }, evidence: { text: '林岚乘船前往雾岛。' } }],
@@ -493,28 +486,78 @@ describe('finalized-generation character proposal currentState preservation (#13
     expect(writingAfterNotesOnly.some(node => node.value === '旧二章灯塔' || node.value === '旧三章雾岛')).toBe(false)
     expect(preflightAfterNotesOnly.some(node => node.value === '旧二章灯塔' || node.value === '旧三章雾岛')).toBe(false)
 
-    f.db.transaction(() => {
-      writeCharacterStateField(f.db, {
-        characterId: linId,
-        characterName: '林岚',
-        field: 'location',
-        value: '新二章北岸灯塔',
-        origin: {
-          kind: 'derived',
-          source: { draftId: ch2.draftId, finalizationId: ch2.finalizationId, chapterNumber: 2, contentHash: textHash(ch2.prose) },
-          quote: { start: 0, end: 9, text: '林岚抵达北岸灯塔。' },
-          fieldRevision: 9,
-          projectionGeneration: generation,
-        },
-      })
-    })()
+    const freshCh2 = await f.runFinalizedExtraction(ch2, {
+      updates: [{ name: '林岚', currentState: { location: '新二章北岸灯塔' }, evidence: { text: '林岚抵达北岸灯塔。' } }],
+    })
+    const freshCh2Batch = f.owner.characterProposals.read(freshCh2.proposalBatchId!)
+    f.owner.characterProposals.approve({
+      proposalBatchId: freshCh2Batch.proposalBatchId,
+      expectedRevision: freshCh2Batch.revision,
+      operationId: 'approve-fresh-ch2-over-invalidated-ch3',
+      selections: [{ selectionKey: freshCh2Batch.items[0]!.selectionKey, action: 'map', characterId: linId }],
+    })
 
+    const afterFreshCh2 = currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)!
+    expect(afterFreshCh2.cs_location).toBe('新二章北岸灯塔')
     const freshNode = SummaryRepository.readContinuityNodesForWriting([linId], f.db)
       .find(node => node.aspect === 'location' && node.value === '新二章北岸灯塔')
     expect(freshNode?.effectiveChapter).toBe(2)
     const ch3Visible = latestNodesBefore(SummaryRepository.readContinuityNodesForWriting([linId], f.db), 3).states
       .find(node => node.aspect === 'location')
     expect(ch3Visible?.value).toBe('新二章北岸灯塔')
+  })
+
+  it('reapplies identical derived state and relation values in the new generation after continuity invalidation', () => {
+    const f = createCharacterProposalStateFixture(cleanup, {
+      chapters: [
+        { chapterNumber: 1, title: '第一章', prose: '林岚离开旧港。', withSummarySnapshot: true },
+        { chapterNumber: 2, title: '第二章', prose: '林岚与沈砚在北塔结盟。', withSummarySnapshot: true },
+      ],
+      initialCharacters: [
+        { name: '林岚', role: 'protagonist' },
+        { name: '沈砚', role: 'supporting' },
+      ],
+    })
+    const linId = f.seededIds.get('林岚')!
+    const shenId = f.seededIds.get('沈砚')!
+    const ch2 = f.chapters[1]!
+    const evidence = { start: 0, end: ch2.prose.length, text: ch2.prose }
+    const ctx0 = SummaryRepository.readFinalizedCharacterContext(ch2.draftId, { projectId: 'project', epoch: 'epoch' }, f.db)
+    SummaryRepository.commitFinalizedCharacterStates(ctx0, {
+      updates: [{ characterId: linId, currentState: { location: '北塔' }, evidence }],
+      relations: [{ sourceId: linId, targetId: shenId, relation: '盟友', evidence }],
+      unresolved: [],
+    }, f.db)
+
+    invalidateContinuityProjectionFrom(f.db, 2)
+    const generation = f.db.prepare("SELECT generation FROM continuity_projection_meta WHERE id='main'").pluck().get() as number
+    SummaryRepository.saveFinalizedContinuity({
+      draftId: ch2.draftId,
+      chapterNumber: 2,
+      chapterNotes: '重跑第二章摘要',
+      facts: [],
+      projectionGeneration: generation,
+      source: { draftId: ch2.draftId, finalizationId: ch2.finalizationId, chapterNumber: 2, contentHash: textHash(ch2.prose) },
+    }, f.db)
+
+    expect(currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)?.cs_location).toBeUndefined()
+    expect(SummaryRepository.readContinuityNodesForWriting([linId, shenId], f.db)).toEqual([])
+    expect(SummaryRepository.readContinuityNodesForPreflight(f.db)).toEqual([])
+
+    const ctx1 = SummaryRepository.readFinalizedCharacterContext(ch2.draftId, { projectId: 'project', epoch: 'epoch' }, f.db)
+    const recommit = SummaryRepository.commitFinalizedCharacterStates(ctx1, {
+      updates: [{ characterId: linId, currentState: { location: '北塔' }, evidence }],
+      relations: [{ sourceId: linId, targetId: shenId, relation: '盟友', evidence }],
+      unresolved: [],
+    }, f.db)
+    expect(recommit.applied).toBe(1)
+
+    const restored = currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)!
+    expect(restored.cs_location).toBe('北塔')
+    const writingNodes = SummaryRepository.readContinuityNodesForWriting([linId, shenId], f.db)
+    expect(writingNodes.some(node => node.aspect === 'location' && node.value === '北塔')).toBe(true)
+    expect(writingNodes.some(node => node.aspect === 'relation' && node.value === '盟友')).toBe(true)
+    expect(SummaryRepository.readContinuityNodesForPreflight(f.db).some(node => node.aspect === 'relation' && node.value === '盟友')).toBe(true)
   })
 
   it('ignores blank fields, rejects all-keep-unresolved approval, and advances no-notes fallback repeat ownership', async () => {

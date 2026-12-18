@@ -349,7 +349,7 @@ function commitDerivedRelations(db: BetterSqlite3.Database, context: FinalizedCh
   const candidates: FinalizedRelationCandidate[] = []
   for (const { change, matchesAuthor, authorLinesAtExtraction } of oneStatementPerPair(changes, context.authorRelations)) {
     const series = derivedRelationSeries(change.sourceId, change.targetId)
-    const ownLatest = readCharacterContinuityNodes(db, [change.sourceId, change.targetId])
+    const ownLatest = filterCurrentContinuityNodes(db, readCharacterContinuityNodes(db, [change.sourceId, change.targetId]))
       .filter((node): node is CharacterRelationNode => node.aspect === 'relation' && node.relationshipId === series
         && node.provenance.kind === 'derived' && node.provenance.source.finalizationId === source.finalizationId)
       .sort((left, right) => left.seq - right.seq).at(-1)

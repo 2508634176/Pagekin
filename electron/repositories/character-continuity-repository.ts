@@ -5,7 +5,7 @@ import { withoutRelationRestatements, type CharacterContinuityTimeline, type Cha
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from '../../src/shared/character-roster'
 import { WORKING_DRAFT_STATUS_SQL } from '../../src/shared/draft-status'
 import type { FinalizedCharacterEvidence, FinalizedSourceIdentity } from '../../src/shared/finalized-continuity'
-import { isDerivedContinuityNodeCurrent, readContinuityTrustContext } from './derived-continuity-trust'
+import { isDerivedContinuityNodeCurrent, readGenerationTrustContext } from './derived-continuity-trust'
 
 export const CHARACTER_STATE_COLUMNS: Readonly<Record<CharacterStateTextField, string>> = Object.freeze({
   location: 'cs_location', powerLevel: 'cs_power_level', physicalState: 'cs_physical_state',
@@ -67,11 +67,13 @@ function appendNode(db: BetterSqlite3.Database, node: NodeWrite): void {
     ? db.prepare(`${series} WHERE e.subject_id IN (?,?) AND e.aspect='relation' AND json_extract(e.evidence_json,'$.relationshipId')=?`)
       .all(node.subjectId, node.target.id, node.evidence.relationshipId)
     : db.prepare(`${series} WHERE e.subject_id=? AND e.aspect=? AND e.target_id IS NULL`).all(node.subjectId, node.aspect)) as (NodeRow & { valid: number })[]
-  const trust = readContinuityTrustContext(db)
-  const existing = rows.map(row => {
-    const parsed = parseNode(row)
-    return { node: parsed, valid: row.valid === 1 && isDerivedContinuityNodeCurrent(parsed, trust) }
-  })
+  const parsedRows = rows.map(row => ({ node: parseNode(row), draftValid: row.valid === 1 }))
+  const hasDerived = parsedRows.some(item => item.draftValid && item.node.provenance.kind === 'derived')
+  const trust = hasDerived ? readGenerationTrustContext(db) : null
+  const existing = parsedRows.map(item => ({
+    node: item.node,
+    valid: item.draftValid && (!trust || isDerivedContinuityNodeCurrent(item.node, trust)),
+  }))
   const chapter = Math.max(0, ...existing.filter(item => item.valid).map(item => item.node.effectiveChapter))
   const seq = Math.max(0, ...existing.map(item => item.node.seq))
   const preserveChapter = (node.provenance.kind === 'derived' && node.target)
