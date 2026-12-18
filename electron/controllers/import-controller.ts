@@ -60,9 +60,11 @@ const RE_CN_CHAPTER_PREFIX = /^第[一二三四五六七八九十百千零\d]+�
 
 const RE_EN_CHAPTER_HEADING = /^Chapter\s+\d+(?!\d)(?!\s*[,;])/i
 
-const RE_CN_HEADING_TAIL = /^(?:$|。+$|[\s：:·・•、.．"'／/|\p{Pc}\p{Pd}\p{Ps}\p{Pi}])/u
+const RE_CN_LEADING_PROSE_PUNCT = /^(?:[，；]|。(?!。*$))/
 
-const RE_CN_PROSE_TAIL = /^[，；。]|。[\p{Pe}\p{Pf}"']*$/u
+const RE_CN_PROSE_BODY_START = /^[\p{L}\p{N}\p{Pe}\p{Pf}]/u
+
+const RE_CN_PROSE_PERIOD_END = /。[\p{Pe}\p{Pf}"']*$/u
 
 const IMPORT_GRANT_TTL_MS = 5 * 60 * 1000
 
@@ -175,7 +177,8 @@ function isChapterHeading(line: string): boolean {
   const cnMatch = RE_CN_CHAPTER_PREFIX.exec(trimmed)
   if (!cnMatch) return false
   const rest = trimmed.slice(cnMatch[0].length)
-  return RE_CN_HEADING_TAIL.test(rest) || !RE_CN_PROSE_TAIL.test(rest)
+  if (RE_CN_LEADING_PROSE_PUNCT.test(rest)) return false
+  return !(RE_CN_PROSE_BODY_START.test(rest) && RE_CN_PROSE_PERIOD_END.test(rest))
 }
 
 function extractTitle(line: string): string {
