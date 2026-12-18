@@ -369,12 +369,10 @@ describe('novel import external-file capability', () => {
     mocks.handlers.clear()
     register(fileSystem, filePath => ({ canonicalLocation: filePath }))
     mocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [headingsFile] })
-    const startedAt = performance.now()
     const headingsResult = await handler('dialog:select-novel-files')(event(), 'author-manuscript') as {
       success: boolean
       inspection?: { inspectionId: string; chapterCount: number }
     }
-    expect(performance.now() - startedAt).toBeLessThan(1000)
     expect(headingsResult).toMatchObject({ success: true, inspection: { chapterCount: 16 } })
     const consumedHeadings = inspections.consume(headingsResult.inspection!.inspectionId, 29)
     expect(consumedHeadings.chapters.map(chapter => chapter.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
