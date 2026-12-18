@@ -218,13 +218,14 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
         if (outcome.kind === 'all-skipped') {
           this.assertSession(effectiveParams)
           this.assertNotCancelled(effectiveParams.context)
-          effectiveParams.context.data.revisionAllSkipped = true
-          effectiveParams.callbacks.replaceText?.(outcome.summary)
           const handle = effectiveParams.context.mainGenerationRunHandle
           if (handle) {
-            await ignoreFailure('failed to acknowledge all-skipped revision run', () =>
-              ipc.invokeWithProjectSession(session, 'review-revision:acknowledge-noop', { handle }))
+            await ipc.invokeWithProjectSession(session, 'review-revision:acknowledge-noop', { handle })
           }
+          this.assertSession(effectiveParams)
+          this.assertNotCancelled(effectiveParams.context)
+          effectiveParams.context.data.revisionAllSkipped = true
+          effectiveParams.callbacks.replaceText?.(outcome.summary)
           return outcome.summary
         }
         return this.openReceipt(outcome, prepared.context, effectiveParams)

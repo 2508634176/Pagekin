@@ -417,4 +417,36 @@ describe('buildParagraphRevision', () => {
     expect(digest.display).toContain('已修改 1 处')
     expect(digest.display).toContain('未改 1 条意见')
   })
+
+  it('preserves authorReopened on appliedReviewNotes and rejects skipping author-reopened AI findings', () => {
+    const snapshot = snapshotWith([
+      {
+        category: '连续性',
+        severity: 'error',
+        description: '门闩裂纹上一轮没改到位',
+        quote: '裂纹仍在',
+        decision: 'apply',
+        origin: 'ai',
+        authorReopened: true,
+      },
+    ])
+    const notes = appliedReviewNotes(snapshot)
+    expect(notes[0]?.authorReopened).toBe(true)
+    try {
+      buildParagraphRevision({
+        source: SOURCE_LF,
+        rawOutput: JSON.stringify({
+          edits: [],
+          skipped: [{ id: 1, reason: '模型认为无需再改。' }],
+        }),
+        appliedNotes: notes,
+        wordsPerChapter: 800,
+        uiLocale: 'zh-CN',
+      })
+      expect.unreachable('should have thrown AUTHOR_NOTE_SKIPPED')
+    } catch (error) {
+      expect(error).toBeInstanceOf(ParagraphRevisionError)
+      expect((error as ParagraphRevisionError).code).toBe('AUTHOR_NOTE_SKIPPED')
+    }
+  })
 })

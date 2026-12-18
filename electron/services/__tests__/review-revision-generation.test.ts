@@ -1709,6 +1709,10 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const unacked = s.owner.listRecovery().reviews
     expect(unacked).toHaveLength(1)
     expect(unacked[0]?.recovery).toMatchObject({ canResume: false, allSkipped: true })
+
+    s.f.db.prepare('UPDATE contents SET body=? WHERE id=1').run(`${revised} 作者又手改了一句。`)
+    expect(() => s.owner.acknowledgeReviewRevisionNoop(handle)).toThrow('GENERATION_REVIEW_SOURCE_CHANGED')
+    expect(s.owner.listRecovery().reviews).toHaveLength(1)
   })
 
   it('按段修稿部分跳过：readRevisionSkippedNotes 读出 skippedNotes，合并后自动复查将其透传为 FollowUpAsk.skipReason（#1351）', async () => {

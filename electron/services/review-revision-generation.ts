@@ -386,12 +386,14 @@ export class ReviewRevisionGeneration {
   acknowledgeNoop(
     handle: MainGenerationRunHandle,
     snapshot: (run: DurableGenerationRun) => MainGenerationSnapshot | undefined,
+    assertSources: (handle: MainGenerationRunHandle) => void,
   ): void {
     const run = this.requireRun(handle), context = this.context(run)
     if (context.operation !== 'refine-from-review' || run.binding.sourceManifest.outputContract !== 'structured-data') {
       throw new Error('GENERATION_REVIEW_COMMIT_INVALID')
     }
     this.assertMutable(run.runId)
+    assertSources(handle)
     const latest = snapshot(run)
     const confirmationSnapshot = context.confirmation?.snapshot
     if (!latest || !confirmationSnapshot) throw new Error('GENERATION_REVIEW_COMMIT_INVALID')

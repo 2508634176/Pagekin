@@ -54,6 +54,7 @@ export interface AppliedReviewNote {
   readonly id: number
   readonly itemIndex: number
   readonly origin: 'ai' | 'author'
+  readonly authorReopened?: true
   readonly category: string
   readonly description: string
   readonly quote?: string
@@ -208,6 +209,7 @@ export function appliedReviewNotes(snapshot: HumanConfirmedReviewSnapshot): Appl
       id: result.length + 1,
       itemIndex,
       origin: item.origin,
+      ...(item.authorReopened ? { authorReopened: true as const } : {}),
       category: item.category,
       description: item.description,
       ...(item.quote?.trim() ? { quote: item.quote } : {}),
@@ -485,18 +487,18 @@ function assembleParagraphs(
 export function buildParagraphRevision(input: {
   source: string
   rawOutput: string
-  appliedNotes: readonly Pick<AppliedReviewNote, 'id' | 'origin'>[]
+  appliedNotes: readonly Pick<AppliedReviewNote, 'id' | 'origin' | 'authorReopened'>[]
   authorGuidance?: string
   wordsPerChapter: number
   uiLocale: InterfaceLocale
 }): ParagraphRevisionResult {
   const doc = indexParagraphs(input.source)
   const patch = parseParagraphRevisionPatch(input.rawOutput, doc, input.appliedNotes.length)
-  const authorNoteIds = new Set(
-    input.appliedNotes.filter(item => item.origin === 'author').map(item => item.id),
+  const nonSkippableNoteIds = new Set(
+    input.appliedNotes.filter(item => item.origin === 'author' || item.authorReopened === true).map(item => item.id),
   )
   for (const skip of patch.skipped) {
-    if (authorNoteIds.has(skip.id)) {
+    if (nonSkippableNoteIds.has(skip.id)) {
       throw new ParagraphRevisionError('AUTHOR_NOTE_SKIPPED', `Author note ${skip.id} cannot be placed in skipped`)
     }
   }
