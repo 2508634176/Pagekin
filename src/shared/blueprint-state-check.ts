@@ -8,6 +8,7 @@ import {
   type CharacterRelationNode, type CharacterStateNode, type ContinuityNode,
 } from './character-continuity'
 import { characterRosterIdentityKey } from './character-roster'
+import { estimateMaterialTokens } from './generation-owner-contract'
 import type { DatabaseChannels } from './ipc-channels'
 import { writingLanguageText, type WritingLanguage } from './writing-language'
 
@@ -119,21 +120,35 @@ export function stateCheckWindow(blueprints: readonly BlueprintData[], after: nu
     .map(continuityCheckChapter)
 }
 
+const utf8Bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
+const PROMPT_OVERHEAD_TOKENS = 1024
+
 export function stateCheckScope(input: {
   after: number
   blueprints: readonly BlueprintData[]
   finalized: ReadonlySet<number>
   nodes: readonly ContinuityNode[]
   history: readonly StateCheckRun[]
+  inputTokens?: number
 }): StateCheckMaterial {
+  const inputTokens = input.inputTokens ?? Infinity
   const window = stateCheckWindow(input.blueprints, input.after, input.finalized)
   const picked = new Map<number, StateCheckContinuityNode[]>()
   const wanted: ChapterInForce[] = []
+  const seenNodes = new Set<string>()
+  let bytes = 0
   for (const chapter of window) {
     const inForce = stateNodesInForce(input.nodes, chapter.chapterNumber)
     const checked = checkedFor(chapter, input.history)
     const fresh = inForce.filter(node => !checked.has(node.eventId) && appears(chapter, node))
     if (fresh.length === 0) continue
+    const addedNodes = fresh.filter(node => !seenNodes.has(node.eventId))
+    const addedBytes = Number.isFinite(inputTokens)
+      ? utf8Bytes(chapter) + addedNodes.reduce((sum, node) => sum + utf8Bytes(continuityCheckNode(node)), 0)
+      : 0
+    if (wanted.length > 0 && PROMPT_OVERHEAD_TOKENS + estimateMaterialTokens(bytes + addedBytes) > inputTokens) break
+    bytes += addedBytes
+    for (const node of addedNodes) seenNodes.add(node.eventId)
     picked.set(chapter.chapterNumber, fresh)
     wanted.push({ chapter, inForce, ids: new Set(inForce.map(node => node.eventId)) })
   }

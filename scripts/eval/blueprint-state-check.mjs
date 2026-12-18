@@ -111,14 +111,33 @@ const isUsableCache = (cached, cacheKey) => cached?.cacheKey === cacheKey
   && cached.httpStatus >= 200 && cached.httpStatus < 300
   && typeof cached.finishReason === "string" && !cached.error
 
+function evaluateReply(production, scope, entry, raw) {
+  let findings = null
+  let droppedFindings = null
+  if (raw.httpStatus >= 200 && raw.httpStatus < 300 && raw.finishReason === "stop" && typeof raw.content === "string") {
+    try {
+      const parsed = production.parseBlueprintContinuityCheck(raw.content, scope.chapters, scope.nodes)
+      const byId = new Map(scope.nodes.map(node => [node.eventId, node]))
+      droppedFindings = parsed.droppedFindings
+      findings = parsed.findings.map(finding => ({ chapterNumber: finding.chapterNumber, issue: finding.points[0].issue,
+        basis: finding.eventIds.map(id => ({ subjectName: byId.get(id).subjectName, aspect: byId.get(id).aspect, value: byId.get(id).value })) }))
+    } catch {
+      findings = null
+      droppedFindings = null
+    }
+  }
+  const outcome = { ...raw, droppedFindings, findings }
+  return { ...outcome, verdict: judge(entry, outcome) }
+}
+
 async function runOnce(production, name, entry, book, run) {
   const file = path.join(OUT, `${name}.run${run}.json`)
   const scope = production.stateCheckScope({ after: book.after, blueprints: book.blueprints,
     finalized: new Set(Array.from({ length: book.after }, (_, index) => index + 1)), nodes: book.nodes, history: [] })
   const task = production.buildBlueprintStateCheckTask({ writingLanguage: "zh-CN", ...scope })
-  const cacheKey = createHash("sha256").update(JSON.stringify({ model: MODEL, messages: task.messages, expect: entry.expect })).digest("hex")
+  const cacheKey = createHash("sha256").update(JSON.stringify({ model: MODEL, messages: task.messages })).digest("hex")
   const cached = await readFile(file, "utf8").then(JSON.parse, () => null)
-  if (isUsableCache(cached, cacheKey)) return cached
+  if (isUsableCache(cached, cacheKey)) return evaluateReply(production, scope, entry, cached)
   const started = Date.now()
   let record
   try {
@@ -130,26 +149,15 @@ async function runOnce(production, name, entry, book, run) {
     })
     const json = await response.json()
     const content = json.choices?.[0]?.message?.content ?? ""
-    let findings = null
-    let droppedFindings = null
-    if (response.ok && json.choices?.[0]?.finish_reason === "stop") {
-      try {
-        const parsed = production.parseBlueprintContinuityCheck(content, scope.chapters, scope.nodes)
-        const byId = new Map(scope.nodes.map(node => [node.eventId, node]))
-        droppedFindings = parsed.droppedFindings
-        findings = parsed.findings.map(finding => ({ chapterNumber: finding.chapterNumber, issue: finding.points[0].issue,
-          basis: finding.eventIds.map(id => ({ subjectName: byId.get(id).subjectName, aspect: byId.get(id).aspect, value: byId.get(id).value })) }))
-      } catch {
-        findings = null
-        droppedFindings = null
-      }
-    }
-    record = { name, run, cacheKey, model: MODEL, ms: Date.now() - started, finishReason: json.choices?.[0]?.finish_reason ?? null, httpStatus: response.status, usage: json.usage ?? null,
-      scope: { chapters: scope.chapters.map(chapter => chapter.chapterNumber), nodes: scope.nodes.length }, droppedFindings, findings, content }
+    record = evaluateReply(production, scope, entry, {
+      name, run, cacheKey, model: MODEL, ms: Date.now() - started,
+      finishReason: json.choices?.[0]?.finish_reason ?? null, httpStatus: response.status, usage: json.usage ?? null,
+      scope: { chapters: scope.chapters.map(chapter => chapter.chapterNumber), nodes: scope.nodes.length }, content,
+    })
   } catch (error) {
     record = { name, run, cacheKey, model: MODEL, ms: Date.now() - started, error: String(error?.name ?? error), scope: { chapters: scope.chapters.map(chapter => chapter.chapterNumber), nodes: scope.nodes.length }, droppedFindings: null, findings: null }
+    record.verdict = judge(entry, record)
   }
-  record.verdict = judge(entry, record)
   await writeFile(file, JSON.stringify(record, null, 2))
   return record
 }

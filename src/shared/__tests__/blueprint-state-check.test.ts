@@ -166,6 +166,14 @@ describe('stateCheckScope', () => {
     const material = scope([state('裴远舟', 'physicalState', '腰侧中刀', 2), healed], [blueprint(4, '裴远舟撑篙')])
     expect(sent(material)).toEqual([healed.eventId])
   })
+
+  it('超过模型输入预算时截断后续章，至少保留第一章，未进本次的章下次继续查', () => {
+    const rows = [4, 5, 6].map(chapter => blueprint(chapter, `温若${'在船头探水'.repeat(120)}`))
+    const first = stateCheckScope({ after: 3, blueprints: rows, finalized: new Set([1, 2, 3]), nodes: [dead], history: [], inputTokens: 1200 })
+    expect(chapters(first)).toEqual([4])
+    const next = stateCheckScope({ after: 3, blueprints: rows, finalized: new Set([1, 2, 3]), nodes: [dead], history: [checked(first)], inputTokens: 1200 })
+    expect(chapters(next)).toEqual([5])
+  })
 })
 
 describe('buildBlueprintStateCheckTask', () => {

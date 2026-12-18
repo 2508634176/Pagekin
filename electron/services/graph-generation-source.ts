@@ -70,7 +70,7 @@ export function captureGraphGenerationContext(db: Database.Database, input: Grap
     const window = stateCheckWindow(blueprints, after, finalized)
     if (window.length === 0) throw new Error('GENERATION_GRAPH_STATE_CHECK_NOTHING_NEW')
     const history = readStateCheckHistory?.(new Map(window.map(chapter => [chapter.chapterNumber, chapter]))) ?? []
-    const material = stateCheckScope({ after, blueprints, finalized, nodes, history })
+    const material = stateCheckScope({ after, blueprints, finalized, nodes, history, inputTokens: continuityInputTokens })
     if (material.chapters.length === 0) throw new Error('GENERATION_GRAPH_STATE_CHECK_NOTHING_NEW')
     return { ...base, kind: 'state-check', ...material }
   }
