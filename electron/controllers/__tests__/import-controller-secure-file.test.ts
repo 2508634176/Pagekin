@@ -335,6 +335,14 @@ describe('novel import external-file capability', () => {
       '第九段',
       'Chapter 10: The End.',
       '第十段',
+      '第11章：再见。',
+      '第十一段',
+      '第12章、终局。',
+      '第十二段',
+      'Chapter 13  : The End.',
+      '第十三段',
+      `Chapter 14${' '.repeat(20_000)}The End`,
+      '第十四段',
     ].join('\n')
     fs.writeFileSync(headingsFile, headingsContent, 'utf8')
 
@@ -359,13 +367,15 @@ describe('novel import external-file capability', () => {
     mocks.handlers.clear()
     register(fileSystem, filePath => ({ canonicalLocation: filePath }))
     mocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [headingsFile] })
+    const startedAt = performance.now()
     const headingsResult = await handler('dialog:select-novel-files')(event(), 'author-manuscript') as {
       success: boolean
       inspection?: { inspectionId: string; chapterCount: number }
     }
-    expect(headingsResult).toMatchObject({ success: true, inspection: { chapterCount: 10 } })
+    expect(performance.now() - startedAt).toBeLessThan(1000)
+    expect(headingsResult).toMatchObject({ success: true, inspection: { chapterCount: 14 } })
     const consumedHeadings = inspections.consume(headingsResult.inspection!.inspectionId, 29)
-    expect(consumedHeadings.chapters.map(chapter => chapter.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    expect(consumedHeadings.chapters.map(chapter => chapter.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
   })
 
   it('tells the author to finish open imports when too many inspections are pending (#474)', async () => {
