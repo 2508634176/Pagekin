@@ -49,7 +49,7 @@ import type { DamagedReviewCycle } from '../../src/shared/damaged-review-cycle'
 import { readReviewProof, reviewProofFields, sealReviewContext } from '../../src/shared/review-proof'
 import { isReviewCycleRecheckVersion } from '../../src/shared/review-cycle'
 import { readReviewReportRule } from '../../src/shared/review-generation-report'
-import { isFollowUpVerdict } from '../../src/shared/human-confirmed-review'
+import { isFollowUpVerdict, parseFollows } from '../../src/shared/human-confirmed-review'
 import { isReviewFollowUp } from '../../src/shared/review-follow-up'
 import { BLUEPRINT_BRIDGE_FIELDS } from '../../src/shared/blueprint-bridge-fields'
 import {
@@ -647,11 +647,7 @@ function assertReviewContext(value: unknown): Record<string, unknown> {
       reviewTextFields(item, ['category', 'severity', 'description', 'quote', 'stableFactKey',
         'goalId', 'findingId', 'decision', 'origin'])
       reviewIntegerFields(item, ['sourceChapter'])
-      if (item.follows !== undefined) {
-        const follows = object(item.follows, ['item', 'severity'])
-        safeInteger(follows.item)
-        safeString(follows.severity)
-      }
+      if (item.follows !== undefined && !parseFollows(object(item.follows, ['item', 'severity']))) fail('PORTABLE_UNSAFE_PROJECTION')
       if (item.verdict !== undefined && !isFollowUpVerdict(item.verdict)) fail('PORTABLE_UNSAFE_PROJECTION')
       if (item.change !== undefined) safeInteger(item.change, 1)
     }

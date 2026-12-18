@@ -134,7 +134,7 @@ function parseItem(value: unknown, schemaVersion: 1 | 2): HumanConfirmedReviewIt
   })
 }
 
-function parseFollows(value: unknown): { item: number; severity: string } | null {
+export function parseFollows(value: unknown): { item: number; severity: string } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const { item, severity } = value as Record<string, unknown>
   const label = nonEmptyString(severity)

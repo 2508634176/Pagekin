@@ -475,7 +475,7 @@ describe('portable project export service', () => {
       expect(items.length).toBeGreaterThan(0)
       expect(items.map(item => ({ follows: item.follows, verdict: item.verdict, change: item.change }))).toEqual(items.map(() => marks))
     } finally { restored.close() }
-    for (const [name, extra] of [['verdict', { verdict: 'done' }], ['follows', { follows: { item: -1, severity: 'error' } }], ['change', { change: 0 }], ['extra key', { follows: { item: 0, severity: 'error', path: 'C:/secret' } }]] as const) {
+    for (const [name, extra] of [['verdict', { verdict: 'done' }], ['follows', { follows: { item: -1, severity: 'error' } }], ['severity', { follows: { item: 0, severity: '' } }], ['change', { change: 0 }], ['extra key', { follows: { item: 0, severity: 'error', path: 'C:/secret' } }]] as const) {
       const invalid = fixture()
       seedMarked(invalid, extra)
       await expect(exportPortableProject(input(invalid)), name).rejects.toThrow('PORTABLE_UNSAFE_PROJECTION')
