@@ -1581,6 +1581,27 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       await expect.element(page.getByRole('button', { name: '重新复查' })).toBeVisible()
     })
 
+    it('上次复查因正文无改动失败后，再改正文保存使仓库投影回到 none：不再沿用旧失败，摆出重新复查', async () => {
+      const draft = backend.addDraft({ status: 'revised' })
+      const review = backend.addReview(draft)
+      const cycleId = `cycle-${review.id}`
+      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending, followUp: 'unchanged' })
+      useFollowUpRuns.getState().record(cycleId, { runId: `follow-up-unchanged-${review.id}` })
+      useWorkflowStore.setState({ history: [{ id: `follow-up-unchanged-${review.id}`, status: 'failed', failure: { code: 'GENERATION_REVIEW_FOLLOW_UP_UNCHANGED' } } as never] })
+      await mount()
+      await openDraft(draft.id)
+      await vi.waitFor(() => expect(chapterHint()).toBe('合并没有改动正文，没有复查。'))
+
+      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending, followUp: 'none' })
+      await act(async () => useEditorStore.getState().updateTabContent(activeTab()!.id, `${ORIGINAL}\n\n他回头了。`))
+      await userEvent.click(document.querySelector('.cm-line')!)
+      await userEvent.keyboard(IS_MAC ? '{Meta>}s{/Meta}' : '{Control>}s{/Control}')
+
+      await vi.waitFor(() => expect(chapterHint()).toBe('还没复查。'))
+      await openReport()
+      await expect.element(page.getByRole('button', { name: '重新复查' })).toBeVisible()
+    })
+
     it('点「重新复查」时正文有未保存修改：先保存再按最新正文发起复查', async () => {
       const { draft, review } = await openFollowUpPending(false)
       await openReport()
