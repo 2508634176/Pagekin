@@ -97,7 +97,7 @@ function SessionSuggestions({ session }: { session: ProjectSessionContext }) {
           {proposals.batch && proposals.choices && (
             <li className="cast-suggestion cast-suggestion-open" data-kind="decision">
               <CharacterProposalSelectionPanel batch={proposals.batch} choices={proposals.choices}
-                onChange={proposals.setChoices} disabled={busy} />
+                sourceChapter={proposals.sourceChapter} onChange={proposals.setChoices} disabled={busy} />
               <div className="cast-suggestion-decide">
                 <Button variant="text" size="sm" disabled={busy} onClick={() => { void proposals.decide('cancel') }}>{text('拒绝这些决策', 'Reject decisions', 'これらの案を拒否')}</Button>
                 <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void proposals.decide('approve') }}>{text('接受这些决策', 'Accept decisions', 'これらの案を採用')}</Button>

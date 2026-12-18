@@ -1,9 +1,11 @@
 import { directoryProposalChapter, type CharacterProposalBatch } from '../../shared/character-proposal'
+import { CHARACTER_STATE_TEXT_FIELDS } from '../../shared/character-roster'
 import { CHARACTER_ROLES, getCharacterRoleLabels } from '../../shared/character-role'
 import { adoptedRelationships, type CharacterProposalChoices } from '../../services/character-proposal-choices'
-import { proposalRelations, sameRelationship } from '../../shared/character-proposal-preview'
+import { extractProposalStatePreview, proposalRelations, sameRelationship } from '../../shared/character-proposal-preview'
 import { useLocaleStore } from '../../stores/locale-store'
 import { NativeSelect } from '../ui/NativeSelect'
+import { STATE_FIELD_LABELS } from './use-pending-state-candidates'
 
 const editableFields = [
   ['name', '姓名', 'Name', '名前'], ['gender', '性别', 'Gender', '性別'], ['age', '年龄', 'Age', '年齢'],
@@ -12,9 +14,10 @@ const editableFields = [
   ['motivation', '动机', 'Motivation', '動機'], ['arc', '弧光', 'Arc', 'キャラクターアーク'], ['notes', '备注', 'Notes', 'メモ'],
 ] as const
 
-export function CharacterProposalSelectionPanel({ batch, choices, onChange, disabled = false }: {
+export function CharacterProposalSelectionPanel({ batch, choices, sourceChapter, onChange, disabled = false }: {
   batch: CharacterProposalBatch
   choices: CharacterProposalChoices
+  sourceChapter?: number
   onChange(choices: CharacterProposalChoices): void
   disabled?: boolean
 }) {
@@ -41,10 +44,54 @@ export function CharacterProposalSelectionPanel({ batch, choices, onChange, disa
         if (Object.keys(changed).length) edits.push({ selectionKey: item.selectionKey, fields: changed })
         onChange({ ...choices, edits })
       }
-      return <div className="block space-y-1" key={item.selectionKey}>
+      const statePreview = extractProposalStatePreview(batch.source.kind, item.rawValue)
+      const stateFields = statePreview
+        ? CHARACTER_STATE_TEXT_FIELDS.filter(field => Object.hasOwn(statePreview.fields, field))
+        : []
+      const candidateIds = item.resolution.status === 'resolved' ? [] : item.resolution.candidateIds
+      const matchedNames = batch.source.kind === 'finalized-generation' && candidateIds.length > 0
+        ? identities.filter(identity => candidateIds.includes(identity.characterId)).map(identity => identity.name)
+        : []
+      const subtitle = item.fields.background
+        || (batch.source.kind === 'directory'
+          ? text(`第 ${directoryProposalChapter(item.selectionKey)} 章蓝图首次出场`, `First appears in the chapter ${directoryProposalChapter(item.selectionKey)} blueprint`, `第${directoryProposalChapter(item.selectionKey)}章のブループリントで初登場`)
+          : batch.source.kind === 'finalized-generation'
+            ? sourceChapter !== undefined
+              ? text(`来自第 ${sourceChapter} 章定稿`, `From finalized chapter ${sourceChapter}`, `第${sourceChapter}章の定稿より`)
+              : text('来自定稿章节', 'From finalized chapter', '定稿の章より')
+            : item.sourceId)
+      return <div className="block space-y-2" key={item.selectionKey}>
         <span>{item.fields.name} · {roleLabel(item.fields.role) ?? text('角色候选', 'Character candidate', 'キャラクター候補')}</span>
-        <span className="block text-xs text-[var(--ink-2)]">{item.fields.background || (batch.source.kind === 'directory'
-          ? text(`第 ${directoryProposalChapter(item.selectionKey)} 章蓝图首次出场`, `First appears in the chapter ${directoryProposalChapter(item.selectionKey)} blueprint`, `第${directoryProposalChapter(item.selectionKey)}章のブループリントで初登場`) : item.sourceId)}</span>
+        <span className="block text-xs text-[var(--ink-2)]">{subtitle}</span>
+        {matchedNames.length > 0 && (
+          <span className="block text-xs text-[var(--ink-3)]">
+            {text(`已有同名角色：${matchedNames.join('、')}`, `Existing match: ${matchedNames.join(', ')}`, `既存の候補：${matchedNames.join('、')}`)}
+          </span>
+        )}
+        {statePreview && stateFields.length > 0 && (
+          <div className="space-y-1 rounded-[var(--radius)] border border-[var(--rule)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink-2)]">
+            <div className="font-medium text-[var(--ink)]">
+              {batch.source.kind === 'finalized-generation'
+                ? sourceChapter !== undefined
+                  ? text(`第 ${sourceChapter} 章状态更新`, `Chapter ${sourceChapter} state update`, `第${sourceChapter}章の状態更新`)
+                  : text('本章状态更新', 'Chapter state update', '本章の状態更新')
+                : statePreview.updatedAtChapter && statePreview.updatedAtChapter > 0
+                  ? text(`当前状态（第 ${statePreview.updatedAtChapter} 章）`, `Current state (Chapter ${statePreview.updatedAtChapter})`, `現在の状態（第${statePreview.updatedAtChapter}章）`)
+                  : text('当前状态', 'Current state', '現在の状態')}
+            </div>
+            <ul className="space-y-1">
+              {stateFields.map(field => (
+                <li key={field}>
+                  <span className="text-[var(--ink-3)]">{text(...STATE_FIELD_LABELS[field])}{text('：', ': ', '：')}</span>
+                  <span className="text-[var(--ink)]">{statePreview.fields[field]}</span>
+                </li>
+              ))}
+            </ul>
+            {statePreview.evidenceText && (
+              <blockquote className="border-l-2 border-[var(--rule)] pl-2 text-[var(--ink-2)]">{statePreview.evidenceText}</blockquote>
+            )}
+          </div>
+        )}
         <NativeSelect aria-label={text(`采用方式：${item.fields.name} · ${item.selectionKey}`, `Adoption: ${item.fields.name} · ${item.selectionKey}`, `採用方法：${item.fields.name} · ${item.selectionKey}`)} disabled={disabled || batch.status !== 'pending-approval'}
           value={choice?.action === 'map' ? `map:${choice.characterId}` : choice?.action ?? 'keep-unresolved'}
           onChange={event => {

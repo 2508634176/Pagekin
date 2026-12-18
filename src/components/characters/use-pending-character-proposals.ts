@@ -15,6 +15,7 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
   const [summaries, setSummaries] = useState<PendingFinalizedCharacterProposalSummary[]>([])
   const [batch, setBatch] = useState<CharacterProposalBatch | null>(null)
   const [choices, setChoices] = useState<CharacterProposalChoices | null>(null)
+  const [sourceChapter, setSourceChapter] = useState<number | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -36,7 +37,7 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
   }, [loadSummaries, rosterRevision])
 
   async function read(summary: PendingFinalizedCharacterProposalSummary) {
-    setBusy(true); setError(''); setBatch(null); setChoices(null)
+    setBusy(true); setError(''); setBatch(null); setChoices(null); setSourceChapter(undefined)
     try {
       const [next, snapshot] = await Promise.all([
         ipc.invokeWithProjectSession(session, 'character-proposal:read-pending-finalized', { proposalBatchId: summary.proposalBatchId }),
@@ -46,6 +47,7 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
       const saved = snapshot.characters.filter(character => !character.retired)
         .map(character => ({ characterId: character.characterId, name: character.fields.name, role: character.fields.role }))
       setBatch(next); setChoices(createCharacterProposalChoices(next, saved))
+      setSourceChapter(summary.finalizationId !== undefined ? summary.chapterNumber : undefined)
     } catch (cause) {
       if (isProjectSessionCurrent(session)) setError(failureText(cause))
     } finally {
@@ -67,16 +69,16 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
       })
       if (!isProjectSessionCurrent(session)) return
       if (action === 'approve') await useCharacterStore.getState().load(session.projectPath, session)
-      setBatch(null); setChoices(null)
+      setBatch(null); setChoices(null); setSourceChapter(undefined)
       await loadSummaries()
     } catch (cause) {
       if (!isProjectSessionCurrent(session)) return
-      setBatch(null); setChoices(null)
+      setBatch(null); setChoices(null); setSourceChapter(undefined)
       await loadSummaries(failureText(cause))
     } finally {
       if (isProjectSessionCurrent(session)) setBusy(false)
     }
   }
 
-  return { summaries, batch, choices, setChoices, busy, error, read, decide, reload: loadSummaries }
+  return { summaries, batch, choices, sourceChapter, setChoices, busy, error, read, decide, reload: loadSummaries }
 }

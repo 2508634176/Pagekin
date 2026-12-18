@@ -42,6 +42,14 @@
 - 作者手填「从第 N 章起」，以及采用生成或导入的关系：第 N 章开头就成立。后者的 `adopted` 没有 `source`。
 - 从第 N 章定稿采纳的状态：那一章写完后的结果，重新生成第 N 章蓝图时还没发生。它的 `adopted` 带 `source`。按 `source.chapterNumber` 算，不按生效章：作者已经写过更晚的章时，采纳的结果会存到那一章（不早于同字段已有节点），按生效章算会在重写那一章时退回作者的旧值。
 
+### 采用角色提议时保留 `currentState`（2026-12-18，#1371）
+
+`import` 与 `finalized-generation` 角色提议经作者显式批准（`CharacterProposalService.approve`）时，在同一写事务里、刷新投影前落盘 `currentState`，全部经 `writeCharacterStateField` 写入状态列并追加连续性节点，不改现有待审信封的 `sourceHash`，不迁移数据库：
+
+- `import` 提议：从 `rawValue.currentState` 提取非空字段，滤除空白与占位词（`（待确认）`、`(待确认)`、`待确认`、`(to be confirmed)`、`(unknown)`）。`updatedAtChapter` 落在当前已定稿章号范围内（`1..maxFinalized`）时取该章号，否则取基线 `0`，使后续定稿提议按原文证据升级字段。写入无 `source` 的 `adopted` 事件与 `{ kind: 'author', chapterNumber, revision }` 来源；映射到已有角色时仅补空字段，不覆盖已有的作者、legacy 或派生状态。`legacy-roster-generation` 仍不采用旧 Markdown 状态。
+- `finalized-generation` 提议：对新建和映射均复用 `SummaryRepository` 的 `decideDerivedPatch`、作者保护、legacy 保护和死亡保护规则。该定稿草稿存在当前有效的 `summary_snapshots` 行时写成 `derived`（匹配 `trustedCharacterProjection`）；缺少该行时降级为带 `source` 的 `adopted`（`cs_provenance` 记 `{ kind: 'author', chapterNumber: source.chapterNumber, revision }`），确保写稿投影可读。历史无 `fcs:<finalizationId>` 快照或新建角色不在快照里却遇到受保护冲突时，保留原值并跳过写入候选，不中断整批批准。同一批多条映射到同一角色时按条目顺序合并字段，不重复递进修订号。
+- 作者原稿导入（`FinalizedDraftImportRepository.commit`）在写 `finalization_outbox_all` 的同一事务里调用 `freezeFinalizedCharacterSnapshot`，与正常定稿对齐。`finalized-generation` 在 `resolveItems` 中启用项目级别名回查，只填 `candidateIds`、保持 `unresolved` 且不自动合并；无档案字段的 `finalized-generation` 条目在界面默认选「暂不采用，保留候选」，并展示来源章号与状态摘要。
+
 `firstVisibleChapter` 把两种都算成第 N 章。蓝图提示词、蓝图预检里的关系反转和写正文的人物时间线，都先过 `knownBeforeWriting` 再往下算，几处对「从哪章起看得到」口径相同（2026-12-18，#1346 补齐写正文和关系）。死亡提醒仍用 `withoutOutcomesAdoptedFrom`，只去掉采纳自本章及以后定稿的结果，被推迟存的采纳仍按存储章算：采纳的复活推迟存时，中间几章仍会提醒，留待后续统一。
 
 - 采纳自第 N 章及以后定稿的结果去掉。从第 N 章定稿采用的关系存成作者节点、不带 `source`，靠操作号前缀 `finalized-relation:accept:` 认出，来源章取同一操作号里最早的生效章，连同这次解除的旧行一起去掉。
