@@ -358,9 +358,21 @@ export function useReviewChecklist({
     setChecklistError(null)
   }
 
+  const reopenedDescription = (item: EditableReviewItem) => {
+    if (item.verdict !== 'fixed' || !item.goalId) return item.description
+    return goalReview?.items.find(goal => goal.id === item.goalId)?.text || item.description.split('\n')[0]?.trim() || item.description
+  }
+
   const markOpen = (itemId: string) => {
     setItems(current => current.map(item => item.id === itemId && item.follows
-      ? { ...item, severity: normalizeSeverity(item.follows.severity), verdict: 'open', decision: 'apply' }
+      ? {
+        ...item,
+        severity: normalizeSeverity(item.follows.severity),
+        description: reopenedDescription(item),
+        verdict: 'open',
+        decision: 'apply',
+        ...(item.verdict === 'fixed' ? { authorReopened: true as const } : {}),
+      }
       : item))
     setEditingChecklist(true)
   }
@@ -492,6 +504,7 @@ export function useReviewChecklist({
             ...(findingId ? { findingId } : {}),
             ...(item.follows ? { follows: item.follows } : {}),
             ...(item.verdict ? { verdict: item.verdict } : {}),
+            ...(item.authorReopened ? { authorReopened: true as const } : {}),
             ...(item.change ? { change: item.change } : {}),
             decision: item.decision,
             origin: item.origin,

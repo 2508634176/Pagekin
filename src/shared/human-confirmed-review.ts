@@ -24,6 +24,7 @@ export interface HumanConfirmedReviewItem {
   findingId?: string
   follows?: { item: number; severity: string }
   verdict?: FollowUpItemVerdict
+  authorReopened?: true
   change?: number
   decision: HumanConfirmedReviewDecision
   origin: HumanConfirmedReviewOrigin
@@ -96,6 +97,7 @@ function parseItem(value: unknown, schemaVersion: 1 | 2): HumanConfirmedReviewIt
   const findingId = record.findingId === undefined ? undefined : nonEmptyString(record.findingId)
   const follows = record.follows === undefined ? undefined : parseFollows(record.follows)
   const verdict = record.verdict
+  const authorReopened = record.authorReopened
   const change = record.change
   const decision = record.decision
   const origin = record.origin
@@ -113,7 +115,8 @@ function parseItem(value: unknown, schemaVersion: 1 | 2): HumanConfirmedReviewIt
   if (findingId === null) return null
   if (sourceChapter !== undefined && !positiveSafeInteger(sourceChapter)) return null
   if (follows === null || change !== undefined && !positiveSafeInteger(change)
-    || verdict !== undefined && !isFollowUpVerdict(verdict)) return null
+    || verdict !== undefined && !isFollowUpVerdict(verdict)
+    || authorReopened !== undefined && (authorReopened !== true || verdict !== 'open' || follows === undefined)) return null
   if (schemaVersion === 1 && (findingId !== undefined || decision === 'waive')) return null
   if (decision === 'waive' && (schemaVersion !== 2 || origin !== 'ai' || findingId === undefined)) return null
 
@@ -128,6 +131,7 @@ function parseItem(value: unknown, schemaVersion: 1 | 2): HumanConfirmedReviewIt
     ...(findingId === undefined ? {} : { findingId }),
     ...(follows === undefined ? {} : { follows }),
     ...(verdict === undefined ? {} : { verdict: verdict as FollowUpItemVerdict }),
+    ...(authorReopened ? { authorReopened: true as const } : {}),
     ...(change === undefined ? {} : { change: change as number }),
     decision,
     origin,
@@ -268,7 +272,12 @@ export function renderHumanConfirmedReviewBrief(
           : ''
         const origin = writingLanguageText(writingLanguage,
           item.origin === 'author' ? '作者亲写' : 'AI 意见', item.origin === 'author' ? 'Author-written' : 'AI suggestion')
-        return `${index + 1}. [${item.category} / ${item.severity}] [${origin}] ${item.description}${quote}`
+        const reopened = item.authorReopened
+          ? writingLanguageText(writingLanguage,
+              ' [作者标为没改好：复查曾判已改好，但作者确认仍未解决，请按未解决修改]',
+              ' [Author marked not fixed: follow-up judged this fixed, but the author confirmed it is still open; fix it]')
+          : ''
+        return `${index + 1}. [${item.category} / ${item.severity}] [${origin}]${reopened} ${item.description}${quote}`
       }),
     ].join('\n'))
   }
