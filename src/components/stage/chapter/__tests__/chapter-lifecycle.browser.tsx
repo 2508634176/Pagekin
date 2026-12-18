@@ -17,7 +17,6 @@ import { useStageStore } from '../../../../stores/navigation/stage-store'
 import { openChapterPlan } from '../../../../stores/navigation/stage-navigation'
 import { useProjectStore } from '../../../../stores/project-store'
 import { useWorkflowStore } from '../../../../stores/workflow-store'
-import { useFollowUpRuns } from '../../../../services/workflows/review-follow-up-run'
 import { draftAIResourceClaims } from '../../../../services/workflows/chapter-workflow'
 import { openDraftTab } from '../../../../stores/open-draft-tab'
 import { toast } from '../../../ui/Toast'
@@ -88,7 +87,6 @@ beforeEach(async () => {
   useStageStore.setState({ work: { session: SESSION, architecture: {}, blueprints: [{ chapterNumber: 3, title: BLUEPRINT.title }] }, spineFacts: SESSION, chapterRequest: null, writeRequest: null, sheet: null })
   useLLMStore.setState({ models: [generationModel('glm'), generationModel('grok')], defaultModelId: 'grok', loaded: true })
   useWorkflowStore.setState({ activeRuns: [], history: [], startWorkflow: startWorkflow as never, addLog: vi.fn() as never, getResourceConflict: (() => null) as never })
-  useFollowUpRuns.setState({ byCycle: {} })
 })
 
 afterEach(async () => {
@@ -533,8 +531,7 @@ describe('单章视图的主按钮随五种状态变化', () => {
 
   it('合并后的复查还在跑：定稿照样能点，确认后先停下复查，等它退出再定稿', async () => {
     const draft = backend.addDraft({ status: 'revised' })
-    useFollowUpRuns.getState().record('cycle-1', { runId: 'follow-up-run' })
-    const followUp = { id: 'follow-up-run', type: 'chapter_creation', status: 'running', title: '第 3 章 · 复查', projectPath: SESSION.projectPath,
+    const followUp = { id: 'follow-up-run', followUpCycleId: 'cycle-1', type: 'chapter_creation', status: 'running', title: '第 3 章 · 复查', projectPath: SESSION.projectPath,
       resourceKeys: draftAIResourceClaims(3).resourceKeys, steps: [], logs: [], startedAt: 0, currentStepIndex: 0 }
     const order: string[] = []
     const cancelWorkflow = vi.fn((runId: string) => {
@@ -1486,7 +1483,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     await expect.element(page.getByRole('complementary', { name: /审稿/ }).getByText('前后矛盾').first()).toBeVisible()
   }
   const chapterHint = () => document.querySelector('.stage-ch-hint')?.textContent
-  const followUpRunning = (runId: string) => useWorkflowStore.setState({ activeRuns: [{ id: runId, type: 'chapter_creation', status: 'running', title: '第 3 章 · 复查',
+  const followUpRunning = (runId: string, followUpCycleId: string) => useWorkflowStore.setState({ activeRuns: [{ id: runId, followUpCycleId, type: 'chapter_creation', status: 'running', title: '第 3 章 · 复查',
     projectPath: SESSION.projectPath, resourceKeys: draftAIResourceClaims(3).resourceKeys, steps: [], logs: [], currentStepIndex: 0 }] as never })
 
   it('恢复前的循环合并过、没复查：提示指向整章重审，审稿报告里没有「重新复查」', async () => {
@@ -1501,8 +1498,8 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     const { review } = await openFollowUpPending(false)
     await expect.element(page.getByText('还没复查。', { exact: true }).first()).toBeVisible()
     await openReport()
-    startWorkflow.mockImplementation(async (definition: { runId: string }) => {
-      followUpRunning(definition.runId)
+    startWorkflow.mockImplementation(async (definition: { followUpCycleId?: string }) => {
+      followUpRunning('follow-up-retry', definition.followUpCycleId!)
       return new Promise(() => {})
     })
     await click('重新复查')
@@ -1531,15 +1528,14 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     const draft = backend.addDraft({ status: 'revised' })
     const review = backend.addReview(draft)
     backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
-    useFollowUpRuns.getState().record(`cycle-${review.id}`, { runId: 'follow-up-run' })
-    followUpRunning('follow-up-run')
+    followUpRunning('follow-up-run', `cycle-${review.id}`)
     await mount()
     await openDraft(draft.id)
     await vi.waitFor(() => expect(chapterHint()).toBe('正在复查这次改动…'))
     backend.addFollowUp(draft, review, JSON.stringify({ summary: '上次勾选 1 条：已改好 1，没改好 0，说不准 0。改动处新问题 0 条。', items: [
       { category: '前后矛盾', severity: 'pass', description: '封关日期不对。', follows: { item: 0, severity: 'error' }, verdict: 'fixed' },
     ], followUp: { cycleId: `cycle-${review.id}`, changes: 1 } }))
-    useWorkflowStore.setState({ activeRuns: [], history: [{ id: 'follow-up-run', status: 'completed' } as never] })
+    useWorkflowStore.setState({ activeRuns: [], history: [{ id: 'follow-up-run', followUpCycleId: `cycle-${review.id}`, status: 'completed' } as never] })
     await act(async () => globalEventBus.emit('WORKFLOW_COMPLETE', { type: 'review', projectPath: SESSION.projectPath, projectSession: SESSION, runId: 'follow-up-run' }))
     const sheet = page.getByRole('complementary', { name: '复查结果' })
     await expect.element(sheet.getByText('上次勾选 1 条：已改好 1，没改好 0，说不准 0', { exact: true })).toBeVisible()
@@ -1550,8 +1546,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     const draft = backend.addDraft({ status: 'revised' })
     const review = backend.addReview(draft)
     backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
-    useFollowUpRuns.getState().record(`cycle-${review.id}`, { runId: 'follow-up-run' })
-    followUpRunning('follow-up-run')
+    followUpRunning('follow-up-run', `cycle-${review.id}`)
     const cancel = vi.spyOn(useWorkflowStore.getState(), 'cancelWorkflow').mockImplementation(() => {})
     await mount()
     await openDraft(draft.id)
@@ -1579,8 +1574,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       const draft = backend.addDraft({ status: 'revised' })
       const review = backend.addReview(draft)
       backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
-      useFollowUpRuns.getState().record(`cycle-${review.id}`, { runId: `follow-up-${review.id}` })
-      useWorkflowStore.setState({ history: [{ id: `follow-up-${review.id}`, ...run } as never] })
+      useWorkflowStore.setState({ history: [{ id: `follow-up-${review.id}`, followUpCycleId: `cycle-${review.id}`, ...run } as never] })
       await mount()
       await openDraft(draft.id)
       await vi.waitFor(() => expect(chapterHint()).toBe(expected))
@@ -1603,11 +1597,30 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
     })
 
-    it('合并没有改动正文且内存留着 unchanged 标记，保存改过的正文后：改用仓库投影并摆出重新复查', async () => {
+    it('同一循环先失败后重跑被取消：只看最新一条历史，不回显旧失败原因', async () => {
+      const draft = backend.addDraft({ status: 'revised' })
+      const review = backend.addReview(draft)
+      const cycleId = `cycle-${review.id}`
+      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
+      useWorkflowStore.setState({
+        history: [
+          { id: 'follow-up-new', followUpCycleId: cycleId, status: 'cancelled' } as never,
+          { id: 'follow-up-old', followUpCycleId: cycleId, status: 'failed', failure: { code: 'PROJECT_NOT_OPEN' } } as never,
+        ],
+      })
+      await mount()
+      await openDraft(draft.id)
+      await vi.waitFor(() => expect(chapterHint()).toBe('复查已取消。'))
+      await openReport()
+      const sheet = page.getByRole('complementary', { name: /审稿/ })
+      await expect.element(sheet.getByText('复查已取消。', { exact: true })).toBeVisible()
+      expect(sheet.element().querySelector('.pi-notice-text')?.textContent ?? '').toBe('')
+    })
+
+    it('合并没有改动正文，保存改过的正文后：仓库投影回到 none 并摆出重新复查', async () => {
       const draft = backend.addDraft({ status: 'revised' })
       const review = backend.addReview(draft)
       backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending, followUp: 'unchanged' })
-      useFollowUpRuns.getState().record(`cycle-${review.id}`, { unchanged: true })
       await mount()
       await openDraft(draft.id)
       await vi.waitFor(() => expect(chapterHint()).toBe('合并没有改动正文，没有复查。'))
@@ -1627,8 +1640,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       const review = backend.addReview(draft)
       const cycleId = `cycle-${review.id}`
       backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending, followUp: 'unchanged' })
-      useFollowUpRuns.getState().record(cycleId, { runId: `follow-up-unchanged-${review.id}` })
-      useWorkflowStore.setState({ history: [{ id: `follow-up-unchanged-${review.id}`, status: 'failed', failure: { code: 'GENERATION_REVIEW_FOLLOW_UP_UNCHANGED' } } as never] })
+      useWorkflowStore.setState({ history: [{ id: `follow-up-unchanged-${review.id}`, followUpCycleId: cycleId, status: 'failed', failure: { code: 'GENERATION_REVIEW_FOLLOW_UP_UNCHANGED' } } as never] })
       await mount()
       await openDraft(draft.id)
       await vi.waitFor(() => expect(chapterHint()).toBe('合并没有改动正文，没有复查。'))
@@ -1650,8 +1662,8 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       await act(async () => useEditorStore.getState().updateTabContent(activeTab()!.id, edited))
       expect(activeTab()?.dirty).toBe(true)
 
-      startWorkflow.mockImplementation(async (definition: { runId: string }) => {
-        followUpRunning(definition.runId)
+      startWorkflow.mockImplementation(async (definition: { followUpCycleId?: string }) => {
+        followUpRunning('follow-up-retry', definition.followUpCycleId!)
         return new Promise(() => {})
       })
       await click('重新复查')

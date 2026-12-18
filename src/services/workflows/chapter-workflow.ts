@@ -317,6 +317,7 @@ export function createReviewOnlyWorkflow(
     projectSession: workflowProjectSession(params.projectPath, sourceProjectSession),
     uiLocale,
     ...draftAIResourceClaims(params.chapterNumber),
+    ...(params.followUpCycleId ? { followUpCycleId: params.followUpCycleId } : {}),
     backgroundNotice: { stage: 'review', chapterNumber: params.chapterNumber },
     title: params.followUpCycleId
       ? localize(uiLocale, `第 ${params.chapterNumber} 章 · 复查`, `Chapter ${params.chapterNumber} · Follow-up review`)

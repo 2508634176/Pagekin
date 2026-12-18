@@ -37,7 +37,6 @@ import { forgetMergeChoices, mergeChoicesKey } from './merge-segments'
 import type { EditorInlineAnnotation } from '../../shared/editor-inline-generation'
 import { guardRepairPostProcess } from '../../services/workflow-guards'
 import { LatestRequestGate } from '../../shared/latest-request-gate'
-import { useFollowUpRuns } from '../../services/workflows/review-follow-up-run'
 import {
   captureProjectSession,
   isProjectSessionCurrent,
@@ -214,9 +213,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     && r.resourceKeys?.includes(workflowResourceKey('chapter', meta.chapterNumber))
   )
   const isChapterBusy = !!activeChapterRun
-  const followUpRuns = useFollowUpRuns(state => state.byCycle)
-  const followUpRunId = activeChapterRun && Object.values(followUpRuns).some(launch => 'runId' in launch && launch.runId === activeChapterRun.id)
-    ? activeChapterRun.id : undefined
+  const followUpRunId = activeChapterRun?.followUpCycleId ? activeChapterRun.id : undefined
   const isDirty = editorTab?.dirty ?? false
   const restoredKey = meta && currentProject?.sessionLease ? restoredPublicationKey(currentProject.sessionLease, meta.id) : null
   const restored = useRestoredPublicationStore(state => (restoredKey ? state[restoredKey] : undefined))

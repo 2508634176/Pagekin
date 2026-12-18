@@ -7,7 +7,6 @@ import { ReviewChapterCommand, canCommitRecoveredReview } from './commands/revie
 import { RefineDraftCommand } from './commands/refine-draft.command'
 import { RefineFromReviewCommand } from './commands/refine-from-review.command'
 import { runStepName } from '../../shared/run-step-names'
-import { useFollowUpRuns } from './review-follow-up-run'
 
 export async function createReviewRevisionRecoveryWorkflow(projectSession: ProjectSessionContext,
   selectedHandle: MainGenerationRunHandle): Promise<WorkflowDefinition> {
@@ -27,15 +26,11 @@ export async function createReviewRevisionRecoveryWorkflow(projectSession: Proje
   const requestsReview = frozen.operation === 'review-chapter' && !recovery.saved && !canCommitRecoveredReview(recovery)
   const name = { key: requestsReview ? 'chapter.review-again' : 'chapter.recover-review-or-revision', params: { chapter: source.chapterNumber } } as const
   const followUpCycleId = frozen.operation === 'review-chapter' ? frozen.followUp?.cycleId : undefined
-  const followUpRunId = followUpCycleId ? crypto.randomUUID() : undefined
   return { type: 'chapter_creation', title: runStepName(frozen.uiLocale, name), projectPath: session.projectPath, projectSession: session,
     generationModelId: recovery.modelId, uiLocale: frozen.uiLocale,
     resourceKeys: [workflowResourceKey('chapter', source.chapterNumber)],
     backgroundNotice: { stage: frozen.operation === 'review-chapter' ? 'review' : 'revise', chapterNumber: source.chapterNumber },
-    ...(followUpRunId && followUpCycleId ? {
-      runId: followUpRunId,
-      onStarted: () => useFollowUpRuns.getState().record(followUpCycleId, { runId: followUpRunId }),
-    } : {}),
+    ...(followUpCycleId ? { followUpCycleId } : {}),
     steps: [{ name,
       executor: (step, context, callbacks) => command.execute({ step, context, callbacks }) }] }
 }

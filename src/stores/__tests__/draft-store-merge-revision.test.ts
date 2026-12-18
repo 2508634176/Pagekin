@@ -66,7 +66,6 @@ vi.mock('../locale-store', () => ({
 }))
 
 import { useDraftStore } from '../draft-store'
-import { useFollowUpRuns } from '../../services/workflows/review-follow-up-run'
 import { failureText } from '../../i18n/app-errors'
 import { note } from '../../shared/failure'
 import { shown } from '../../i18n/__tests__/shown-locale'
@@ -265,9 +264,8 @@ describe('draft-store merged revision persistence', () => {
     expect(startWorkflow).toHaveBeenCalledTimes(1)
     const mergeOrder = invokeWithProjectSession.mock.invocationCallOrder[invokeWithProjectSession.mock.calls.findIndex(call => call[1] === 'db:revision-merge')]!
     expect(startWorkflow.mock.invocationCallOrder[0]).toBeGreaterThan(mergeOrder)
-    expect(startWorkflow.mock.calls[0]?.[0]).toMatchObject({ projectPath, title: '第 1 章 · 复查', steps: [{ name: { key: 'chapter.review' } }] })
+    expect(startWorkflow.mock.calls[0]?.[0]).toMatchObject({ projectPath, title: '第 1 章 · 复查', followUpCycleId: 'cycle-1', steps: [{ name: { key: 'chapter.review' } }] })
     expect(startWorkflow.mock.calls[0]?.[1]).toBe(false)
-    expect(useFollowUpRuns.getState().byCycle['cycle-1']).toEqual({ runId: startWorkflow.mock.calls[0]?.[0].runId })
   })
 
   it('同一次合并重复提交（库里认作幂等）：已经发起过复查就不再发第二次', async () => {
@@ -293,7 +291,6 @@ describe('draft-store merged revision persistence', () => {
   })
 
   it('重启后内存记录已清空、重放已提交的幂等合并：不重复自动发起复查', async () => {
-    useFollowUpRuns.setState({ byCycle: {} })
     invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
       if (channel === 'db:revision-merge') return { success: true, receipt: { revisionId: 1, targetDraftId: 11,
         status: 'revised', wordCount: 4, idempotent: true, chapterNumber: 1, version: 1,
@@ -327,8 +324,8 @@ describe('draft-store merged revision persistence', () => {
       const result = await useDraftStore.getState().applyMergedRevision(1,
         'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession)
       expect(result.postCommitError).toBeUndefined()
-      const runId = startWorkflow.mock.calls[0]?.[0].runId as string
-      workflowHistory.push({ id: runId, status: 'failed' })
+      const runId = 'follow-up-run'
+      workflowHistory.push({ id: runId, status: 'failed', followUpCycleId: 'cycle-1' })
       finish(runId)
       await new Promise(resolve => setTimeout(resolve, 20))
       expect(unhandled).toEqual([])
@@ -350,7 +347,6 @@ describe('draft-store merged revision persistence', () => {
       'ai-novel://draft/11', 'ai-novel://revision/1', '原稿', '原稿', projectPath, projectSession)
     expect(result).toMatchObject({ success: true })
     expect(startWorkflow).not.toHaveBeenCalled()
-    expect(useFollowUpRuns.getState().byCycle['cycle-2']).toEqual({ unchanged: true })
   })
 
   it.each(['reject', 'failed-history'] as const)('合并后复查没启动（%s）：说合并已保存，不说合并失败 without claiming the durable merge failed', async failure => {

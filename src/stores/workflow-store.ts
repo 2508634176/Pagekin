@@ -117,6 +117,7 @@ export interface WorkflowRun {
   promptBudgetReport?: PromptBudgetReport
   pauseRequested?: boolean
   finalizeOutcome?: FinalizeOutcome
+  followUpCycleId?: string
 }
 
 export type WorkflowType =
@@ -195,6 +196,7 @@ export interface WorkflowDefinition {
   onComplete?: WorkflowCompleteAction
   backgroundNotice?: BackgroundNotice
   withoutWritingSkills?: true
+  followUpCycleId?: string
 }
 
 function isCurrentWorkflowSession(
@@ -384,6 +386,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
           : null,
         writingLanguage,
         uiLocale,
+        ...(definition.followUpCycleId ? { followUpCycleId: definition.followUpCycleId } : {}),
         type: definition.type,
         title: definition.title,
         status: 'failed',
@@ -425,6 +428,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
         ...(chapterWordsTarget ? { chapterWordsTarget } : {}),
         ...(resourceKeys ? { resourceKeys } : {}),
         ...(readResourceKeys ? { readResourceKeys } : {}),
+        ...(definition.followUpCycleId ? { followUpCycleId: definition.followUpCycleId } : {}),
         type: definition.type,
         title: definition.title,
         status: 'failed',
@@ -453,6 +457,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
       ...(chapterWordsTarget ? { chapterWordsTarget } : {}),
       ...(resourceKeys ? { resourceKeys } : {}),
       ...(readResourceKeys ? { readResourceKeys } : {}),
+      ...(definition.followUpCycleId ? { followUpCycleId: definition.followUpCycleId } : {}),
       type: definition.type,
       title: definition.title,
       status: 'running',

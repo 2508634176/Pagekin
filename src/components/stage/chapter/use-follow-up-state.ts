@@ -1,7 +1,6 @@
 import type { LocalizedText } from '../../../i18n/core'
 import { failureText } from '../../../i18n/app-errors'
 import type { ErrorDisplayLocale } from '../../../i18n/types'
-import { useFollowUpRuns } from '../../../services/workflows/review-follow-up-run'
 import type { ReviewCycleProjection } from '../../../shared/review-cycle'
 import { useWorkflowStore } from '../../../stores/workflow-store'
 
@@ -17,13 +16,11 @@ const FAILURE_STATES: Record<string, FollowUpState> = {
 export function useFollowUpState(cycle: ReviewCycleProjection | null | undefined): FollowUpState | null {
   const due = cycle?.revisionStatus === 'merge-committed' && !cycle.restoredHistory && cycle.recheckDisposition !== 'completed'
     && (cycle.followUp === 'none' || cycle.followUp === 'unchanged')
-  const launch = useFollowUpRuns(state => (due && cycle.followUp === 'none' ? state.byCycle[cycle.cycleId] : undefined))
-  const runId = launch && 'runId' in launch ? launch.runId : undefined
-  const active = useWorkflowStore(state => Boolean(runId && state.activeRuns.some(run => run.id === runId)))
-  const ended = useWorkflowStore(state => (runId ? state.history.find(run => run.id === runId) : undefined))
+  const cycleId = due && cycle.followUp === 'none' ? cycle.cycleId : undefined
+  const active = useWorkflowStore(state => Boolean(cycleId && state.activeRuns.some(run => run.followUpCycleId === cycleId)))
+  const ended = useWorkflowStore(state => (cycleId ? state.history.find(run => run.followUpCycleId === cycleId) : undefined))
   if (!due) return null
   if (cycle.followUp === 'unchanged') return 'unchanged'
-  if (!runId) return 'missing'
   if (active) return 'running'
   if (!ended) return 'missing'
   if (ended.status === 'cancelled') return 'cancelled'
@@ -32,14 +29,18 @@ export function useFollowUpState(cycle: ReviewCycleProjection | null | undefined
 }
 
 export function cancelFollowUp(cycle: ReviewCycleProjection | null | undefined): void {
-  const launch = cycle ? useFollowUpRuns.getState().byCycle[cycle.cycleId] : undefined
-  if (launch && 'runId' in launch) useWorkflowStore.getState().cancelWorkflow(launch.runId)
+  if (!cycle) return
+  const run = useWorkflowStore.getState().activeRuns.find(candidate => candidate.followUpCycleId === cycle.cycleId)
+  if (run) useWorkflowStore.getState().cancelWorkflow(run.id)
 }
 
 export function useFollowUpFailureReason(cycle: ReviewCycleProjection | null | undefined, locale: ErrorDisplayLocale): string | null {
-  const launch = useFollowUpRuns(state => (cycle ? state.byCycle[cycle.cycleId] : undefined))
-  const runId = launch && 'runId' in launch ? launch.runId : undefined
-  const failure = useWorkflowStore(state => (runId ? state.history.find(run => run.id === runId && run.status === 'failed')?.failure : undefined))
+  const cycleId = cycle?.cycleId
+  const failure = useWorkflowStore(state => {
+    if (!cycleId || state.activeRuns.some(run => run.followUpCycleId === cycleId)) return undefined
+    const latest = state.history.find(run => run.followUpCycleId === cycleId)
+    return latest?.status === 'failed' ? latest.failure : undefined
+  })
   return failure && !FAILURE_STATES[failure.code ?? ''] ? failureText(locale, failure) : null
 }
 

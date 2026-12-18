@@ -7,7 +7,6 @@ import { createReviewOnlyWorkflow, createChapterWorkflow, createRepairFinalizeWo
 import { createBatchChapterWorkflow } from '../../services/workflows/batch-chapter-workflow'
 import { createDraftRecoveryWorkflow } from '../../services/workflows/draft-recovery-workflow'
 import { createReviewRevisionRecoveryWorkflow } from '../../services/workflows/review-revision-recovery-workflow'
-import { useFollowUpRuns } from '../../services/workflows/review-follow-up-run'
 
 const projectPath = 'C:\\test-project'
 const session = { projectId: 'test-project', leaseId: 'lease-test-project', projectPath }
@@ -36,7 +35,6 @@ beforeEach(() => {
   })
   vi.stubGlobal('window', { aiNovelAPI: { invoke, on: vi.fn(() => () => {}), once: vi.fn() } })
   useWorkflowStore.setState({ activeRuns: [], history: [], globalLogs: [], waitingRuns: {} })
-  useFollowUpRuns.setState({ byCycle: {} })
   useProjectStore.setState({ currentProject: { id: 'test-project', name: 'Test', path: projectPath, sessionLease: 'lease-test-project', novelConfig: {} } as never })
   useLocaleStore.setState({ locale: 'zh-CN', initialized: true })
 })
