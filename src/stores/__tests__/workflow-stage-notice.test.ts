@@ -145,4 +145,27 @@ describe('从运行侧页继续的单章运行同样通知', () => {
     await useWorkflowStore.getState().startWorkflow(withStep(await recoveredAction('refine-draft'), async () => 'ok'))
     expect(notices()).toEqual([{ title: '第 6 章修稿完成', body: '回到书童查看结果。' }])
   })
+
+  it('恢复带 followUp 的复查时在 WorkflowRun 上携带 followUpCycleId（含前置失败），普通审稿恢复不带', async () => {
+    reviewRecovery = {
+      handle, saved: false, sourceStatus: 'current', canResume: true, modelId: 'model',
+      context: {
+        operation: 'review-chapter', uiLocale: 'zh-CN', blueprints: [],
+        source: { id: 9, chapterNumber: 6, content: '正文' },
+        followUp: { version: 1, cycleId: 'cycle-9', asked: [], skipped: [], goals: [], changes: [{ before: '旧', after: '新' }] },
+      },
+    }
+    const followUpDef = await createReviewRevisionRecoveryWorkflow(session, handle)
+    expect(followUpDef).toMatchObject({ followUpCycleId: 'cycle-9' })
+    await useWorkflowStore.getState().startWorkflow(withStep(followUpDef, async () => 'ok'))
+    expect(useWorkflowStore.getState().history[0]).toMatchObject({ followUpCycleId: 'cycle-9', status: 'completed' })
+
+    useProjectStore.setState({ currentProject: null })
+    await useWorkflowStore.getState().startWorkflow(withStep(followUpDef, async () => 'ok'))
+    expect(useWorkflowStore.getState().history[0]).toMatchObject({ followUpCycleId: 'cycle-9', status: 'failed' })
+
+    useProjectStore.setState({ currentProject: { id: 'test-project', name: 'Test', path: projectPath, sessionLease: 'lease-test-project', novelConfig: {} } as never })
+    await useWorkflowStore.getState().startWorkflow(withStep(await recoveredAction('review-chapter'), async () => 'ok'))
+    expect((useWorkflowStore.getState().history[0] as { followUpCycleId?: string }).followUpCycleId).toBeUndefined()
+  })
 })

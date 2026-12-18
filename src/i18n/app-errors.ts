@@ -186,7 +186,7 @@ const ERROR_KEYS = {
   GENERATION_REVIEW_LINEAGE_UNPROVEN: 'error.generationReviewLineageUnproven',
   GENERATION_REVIEW_RESTORED_HISTORY: 'error.generationReviewRestoredHistory',
   GENERATION_REVIEW_FOLLOW_UP_UNCHANGED: 'error.generationReviewFollowUpUnchanged',
-  GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE: 'error.generationSourceChanged',
+  GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE: 'error.generationReviewFollowUpUnavailable',
   GENERATION_REVIEW_SOURCE_DELETED: 'error.generationReviewSourceDeleted',
   GENERATION_DRAFT_DEPENDENCY_STALE: 'error.generationDraftDependencyStale',
   GENERATION_DRAFT_DEPENDENCY_INVALID: 'error.generationDraftDependencyInvalid',

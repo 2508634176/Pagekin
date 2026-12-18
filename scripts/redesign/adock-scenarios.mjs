@@ -141,7 +141,7 @@ export const ADOCK_SCENARIOS = {
     await review.waitFor({ state: 'visible', timeout: 60_000 })
 
     fake.gate.hold()
-    await chapterView.view(page).getByRole('button', { name: '重新审稿', exact: true }).click()
+    await chapterView.view(page).getByRole('button', { name: '整章重审', exact: true }).click()
     for (let i = 0; fake.gate.waiting === 0; i++) { assert.ok(i < 600, '审稿请求停在假模型的门上'); await page.waitForTimeout(100) }
     await review.getByRole('button', { name: '接受全部' }).click()
     const alert = review.getByRole('alert')

@@ -673,6 +673,7 @@
 .stage-ch-issue-text {
   color: var(--ink-2);
   line-height: 1.65;
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 
@@ -741,6 +742,55 @@
   color: var(--danger);
 }
 
+.stage-ch-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  font-size: var(--fs-11);
+  color: var(--ink-2);
+}
+
+.stage-ch-verdict[data-verdict="fixed"] {
+  color: var(--ok);
+}
+
+.stage-ch-verdict[data-verdict="open"] {
+  color: var(--warn);
+}
+
+.stage-ch-followup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.stage-ch-followup-head {
+  margin: 0;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.stage-ch-followup-scope {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stage-ch-issue-quote-label {
+  font-family: var(--font-ui);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
+}
+
+.stage-ch-issue-aside {
+  margin: 6px 0 0 24px;
+}
+
 .stage-ch-issue-fields {
   display: flex;
   flex-direction: column;
@@ -757,6 +807,8 @@
 
 .stage-ch-issue-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--s-1);
   margin-top: 6px;

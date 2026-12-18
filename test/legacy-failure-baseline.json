@@ -36,7 +36,6 @@
     "appErrorMessage": 2
   },
   "src/components/editor/review-checklist.ts": {
-    "authorOwned": 1,
     "displayedErrorMessage": 1
   },
   "src/components/editor/use-architecture-overview.ts": {

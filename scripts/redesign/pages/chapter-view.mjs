@@ -6,6 +6,7 @@ export const title = page => view(page).getByRole('heading', { level: 1 })
 export const versionButton = page => view(page).getByRole('button', { name: /^本章版本：/ })
 export const lifecycleCurrent = page => view(page).locator('.pi-life [aria-current="step"]')
 export const reviewSheet = page => page.getByRole('complementary', { name: '审稿报告' })
+export const followUpSheet = page => page.getByRole('complementary', { name: '复查结果' })
 export const merge = page => page.getByRole('region', { name: '修稿合并' })
 export const postProcess = page => page.getByRole('region', { name: '定稿后处理' })
 export const finalizeDialog = (page, chapterNumber) => page.getByRole('dialog', { name: `定稿第 ${chapterNumber} 章？` })
@@ -48,6 +49,7 @@ export async function review(page) {
 }
 
 export const reviseButton = page => view(page).getByRole('button', { name: /^按 \d+ 项意见修稿$/ })
+export const reviseChecked = page => view(page).getByRole('button', { name: '按勾选修稿' })
 
 export async function finalize(page, chapterNumber, { untilReadOnly = true, beforeConfirm } = {}) {
   const button = view(page).getByRole('button', { name: '定稿', exact: true })
@@ -71,3 +73,14 @@ export async function postProcessSteps(page) {
 }
 
 export const lineIndents = editorContent => editorContent.locator('.cm-line').evaluateAll(lines => lines.map(line => [line.textContent, getComputedStyle(line).textIndent]))
+
+export async function followUpResult(page) {
+  const sheet = followUpSheet(page)
+  return {
+    summary: await sheet.locator('.stage-ch-sheet-summary').innerText(),
+    stats: (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u),
+    verdicts: await sheet.locator('.stage-ch-verdict').allTextContents(),
+    sections: (await sheet.locator('.stage-ch-followup-head, details > summary').allInnerTexts()).filter(head => /^(上次|这次|另有)/u.test(head)),
+    hint: await hint(page).innerText(),
+  }
+}

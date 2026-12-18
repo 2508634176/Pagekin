@@ -8,7 +8,7 @@ import { describeKnowledgeUse } from '../../src/shared/knowledge-use'
 import type { BeginGenerationRequest, MaterialDecisionReceipt } from '../../src/shared/generation-owner-contract'
 import type { PrepareReviewRevisionRequest, PreparedReviewRevisionContext, ReviewGenerationCommitRequest,
   RevisionGenerationCommitRequest, ReviewRevisionCommitReceipt, ReviewRevisionContext, ReviewRevisionMaterials, ReviewRevisionRecovery } from '../../src/shared/review-revision-generation'
-import { reviewWordsPerChapter } from '../../src/shared/review-revision-generation'
+import { REVIEW_REQUESTS_PER_PURPOSE, reviewWordsPerChapter } from '../../src/shared/review-revision-generation'
 import { CURRENT_REVIEW_REPORT_VERSION, findPreviousChapterItems, readReviewReportRule, type StoredReviewReportRule } from '../../src/shared/review-generation-report'
 import { buildFrozenReviewReport } from '../../src/shared/review-follow-up'
 import { readReviewProof } from '../../src/shared/review-proof'
@@ -330,7 +330,7 @@ export class ReviewRevisionGeneration {
     const materialDecision = run.binding.sourceManifest.materialDecision as MaterialDecisionReceipt | undefined
     let canResume = current
     if (!saved && context.operation === 'review-chapter' && latestArtifactFinishReason === 'length'
-      && attemptedPurposes.filter(purpose => purpose === 'review-chapter').length >= 2
+      && attemptedPurposes.filter(purpose => purpose === 'review-chapter').length >= REVIEW_REQUESTS_PER_PURPOSE
       && !attemptedPurposes.includes('review-chapter-rebuild')) canResume = false
     if (!saved && context.operation !== 'review-chapter' && composition && lastCompositionFinishReason === 'stop') {
       try {

@@ -77,7 +77,7 @@ node scripts/redesign/drive.mjs --scenario stage-open-sample --dump-dom --consol
 
 类名选择器只出现在 `scripts/redesign/pages/`，按任务域分文件：`shell`（启动、外壳就绪、完成提示、关窗）、`bookshelf`（新建作品）、`chapter-view`（单章视图）、`materials`（角色卡导入）、`stage`（流程脊、章节列表、标签条、Ctrl K 与 Ctrl P、保存状态、沉浸写作、书房）、`run-sheet`（运行侧页），其余按页面各一个文件。外壳替换后只改这些页面对象，场景 `scripts/redesign/scenarios.mjs` 不动。
 
-假模型在 `scripts/redesign/fake-model.mjs`，按提示词特征返回正文、短细纲（与正文同一段文字，但不参与定速流出）、审稿 JSON、修稿正文、角色状态 JSON 或角色提取 JSON。
+假模型在 `scripts/redesign/fake-model.mjs`，按提示词特征返回正文、短细纲（与正文同一段文字，但不参与定速流出）、审稿 JSON、修稿正文、角色状态 JSON 或角色提取 JSON。合并后的复查（#1351）另认：提示词里有「【上一轮意见】」（英文「[Previous notes]」）就记作 `follow-up`，默认把上次勾选的每条都判已改好；`fake.replyFollowUp(build)` 可改，build 收到提示词和 `{ notes, now }`，返回文本就回它，返回空值照默认答。
 
 `/.claude/` 在 `.gitignore` 里，提交 skill 的任何改动（正文和 `references/`）都用 `git add -f .claude/skills/verify`。
 

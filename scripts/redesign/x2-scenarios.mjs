@@ -8,6 +8,7 @@ import { FAKE_MODEL } from './fake-model.mjs'
 import * as architecture from './pages/architecture.mjs'
 import * as blueprint from './pages/blueprint.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
+import { selectEveryNote } from './followup-scenarios.mjs'
 import * as refs from './pages/refs.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
@@ -458,7 +459,7 @@ export const X2_SCENARIOS = {
     return measured
   } },
 
-  'x2-recheck': { model: true, setup: seedStageSample, run: async ({ page, fake, shoot }) => {
+  'x2-followup': { model: true, setup: seedStageSample, run: async ({ page, fake, shoot }) => {
     fake.replyReview(JSON.stringify({ summary: '本章目标还没落地。', items: [
       { category: '连续性', severity: 'warning', description: '核对钟声提前一刻与潮位的关系。', quote: '他给林岚倒了一杯很淡的茶' },
     ], goalReviews: [{ id: 'ch4:keyEvents:1', status: 'unmet', description: '林岚还没有在灯塔里找到新的线索。',
@@ -466,6 +467,7 @@ export const X2_SCENARIOS = {
     await chapterView.open(page, 4)
     await chapterView.review(page)
     await waitRunDone(page)
+    await selectEveryNote(chapterView.reviewSheet(page))
     await chapterView.reviseButton(page).click()
     await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
     await waitRunDone(page)
@@ -473,21 +475,23 @@ export const X2_SCENARIOS = {
     await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
     await chapterView.view(page).getByRole('button', { name: '定稿', exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
     const deadline = Date.now() + 60_000
-    while (fake.chats.length < 3) {
-      assert.ok(Date.now() < deadline, `60 秒内没有发出合并后的复验（对话请求 ${fake.chats.map(chat => chat.kind).join('、')}）`)
+    while (!fake.chats.some(chat => chat.kind === 'follow-up')) {
+      assert.ok(Date.now() < deadline, `60 秒内没有发出合并后的复查（对话请求 ${fake.chats.map(chat => chat.kind).join('、')}）`)
       await page.waitForTimeout(250)
     }
     await stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])').waitFor({ state: 'detached', timeout: 90_000 })
-    await page.waitForTimeout(3000)
-    const hint = await chapterView.hint(page).innerText()
-    await chapterView.more(page, '审稿报告')
-    await chapterView.reviewSheet(page).waitFor({ state: 'visible' })
-    await shoot('x2-recheck-sheet')
-    const statuses = await chapterView.reviewSheet(page).getByText(/^复验：/).allInnerTexts()
-    const measured = { hint, statuses }
-    const counted = [...hint.matchAll(/(\d+) 项([^，]+)/g)].flatMap(([, count, label]) => Array(Number(count)).fill(`复验：${label}`))
-    assert.ok(statuses.length > 0, JSON.stringify(measured))
-    assert.deepEqual(counted.sort(), [...statuses].sort(), JSON.stringify(measured))
+    const sheet = chapterView.followUpSheet(page)
+    await sheet.waitFor({ state: 'visible', timeout: 30_000 })
+    await shoot('x2-followup-sheet')
+    const summary = await sheet.locator('.stage-ch-sheet-summary').innerText()
+    const verdicts = await sheet.locator('.stage-ch-verdict').allTextContents()
+    const measured = { hint: await chapterView.hint(page).innerText(), summary, verdicts }
+    const counts = summary.match(/^上次勾选 (\d+) 条：已改好 (\d+)，没改好 (\d+)，说不准 (\d+)$/u)
+    assert.ok(counts, JSON.stringify(measured))
+    const [, ticked, ...tally] = counts.map(Number)
+    const shown = ['已改好', '没改好', '说不准'].map(label => verdicts.filter(verdict => verdict === label).length)
+    assert.deepEqual({ ticked, tally }, { ticked: verdicts.length, tally: shown }, JSON.stringify(measured))
+    assert.deepEqual(measured, { hint: '没有未解决的严重问题，可以定稿', summary: '上次勾选 2 条：已改好 2，没改好 0，说不准 0', verdicts: ['已改好', '已改好'] }, JSON.stringify(measured))
     return measured
   } },
 

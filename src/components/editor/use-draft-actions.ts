@@ -31,7 +31,7 @@ import { retryFinalizationPublication } from '../../services/finalization-client
 import { captureFinalizationSnapshot } from '../../services/finalization-snapshot'
 import { countDraftUnits } from '../../shared/draft-units'
 import { globalEventBus } from '../../shared/event-bus'
-import { sameProjectSessionContext } from '../../shared/project-session-context'
+import { sameProjectPathKey, sameProjectSessionContext } from '../../shared/project-session-context'
 import type { SaveOutcome } from './save-feedback'
 import { forgetMergeChoices, mergeChoicesKey } from './merge-segments'
 import type { EditorInlineAnnotation } from '../../shared/editor-inline-generation'
@@ -213,6 +213,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     && r.resourceKeys?.includes(workflowResourceKey('chapter', meta.chapterNumber))
   )
   const isChapterBusy = !!activeChapterRun
+  const followUpRunId = activeChapterRun?.followUpCycleId ? activeChapterRun.id : undefined
   const isDirty = editorTab?.dirty ?? false
   const restoredKey = meta && currentProject?.sessionLease ? restoredPublicationKey(currentProject.sessionLease, meta.id) : null
   const restored = useRestoredPublicationStore(state => (restoredKey ? state[restoredKey] : undefined))
@@ -267,7 +268,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
         const settledTab = useEditorStore.getState().tabs.find(tab => tab.id === currentTab.id)
         setSaveOutcome(settledTab?.dirty ? 'idle' : 'saved')
       }
-      if (pendingRevisions.length > 0) reload()
+      if (pendingRevisions.length > 0 || status === 'revised') reload()
     } catch (error) {
       if (isProjectSessionCurrent(projectSession)) {
         setSaveOutcome('failed')
@@ -290,7 +291,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
       const result = await ipc.invokeWithProjectSession(projectSession, 'db:annotation-commit', { draftId: meta.id, expectedSaved: savedTab.savedContent, before, after, annotations }, projectSession.projectPath)
       if (!result.success) throw new Error(resultFailure(result)?.code ?? 'ANNOTATION_COMMIT_FAILED')
       if (!isProjectSessionCurrent(projectSession)) return
-      if (pendingRevisions.length > 0) reload()
+      if (pendingRevisions.length > 0 || status === 'revised') reload()
       const current = annotationTab()
       if (!current || current.content !== before) return
       onBodyChange(after)
@@ -370,11 +371,19 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     definition: Pick<WorkflowDefinition, 'projectPath' | 'resourceKeys' | 'readResourceKeys'>,
     action: OccupiedAction,
     draftSaved = false,
+    ignoreRunIds?: ReadonlySet<string>,
   ): boolean => {
-    const run = useWorkflowStore.getState().getResourceConflict(definition)
+    const run = useWorkflowStore.getState().getResourceConflict(definition, ignoreRunIds)
     if (run && meta) explainChapterOccupied(run, meta.chapterNumber, action, text, draftSaved)
     return Boolean(run)
   }
+
+  const liveChapterFollowUpRuns = (chapterNumber: number) => useWorkflowStore.getState().activeRuns.filter(run =>
+    sameProjectPathKey(run.projectPath, projectKey)
+    && run.type === 'chapter_creation'
+    && Boolean(run.followUpCycleId)
+    && run.resourceKeys?.includes(workflowResourceKey('chapter', chapterNumber)),
+  )
 
   const refine = async (userRefinePrompt: string) => {
     const projectSession = captureProjectSession(currentProject)
@@ -430,11 +439,24 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     }
   }
 
-  const canFinalize = Boolean(projectMatches && currentProject && meta && !isChapterBusy && !finalizationConflict && !finalizationPending)
+  const canFinalize = Boolean(projectMatches && currentProject && meta && (!isChapterBusy || followUpRunId) && !finalizationConflict && !finalizationPending)
 
   const requestFinalize = (openConfirm: () => void) => {
-    if (meta && explainIfOccupied({ projectPath: projectKey, ...finalizeResourceClaims(meta.chapterNumber) }, 'finalize')) return
+    if (meta) {
+      const ignore = new Set(liveChapterFollowUpRuns(meta.chapterNumber).map(run => run.id))
+      if (followUpRunId) ignore.add(followUpRunId)
+      if (explainIfOccupied({ projectPath: projectKey, ...finalizeResourceClaims(meta.chapterNumber) }, 'finalize', false, ignore.size ? ignore : undefined)) return
+    }
     openConfirm()
+  }
+
+  const stopFollowUp = async (runId: string) => {
+    useWorkflowStore.getState().cancelWorkflow(runId)
+    const deadline = Date.now() + 30_000
+    while (useWorkflowStore.getState().activeRuns.some(run => run.id === runId)) {
+      if (Date.now() >= deadline) throw authorError(currentInterfaceLocale(), { note: note('复查没能及时停下，请稍后再定稿。', 'The follow-up review did not stop in time. Try finalizing again shortly.', '再確認が止まりませんでした。少し待ってから定稿してください。') })
+      await new Promise<void>(resolve => setTimeout(resolve, 50))
+    }
   }
 
   const finalize = async (confirmedTitle: string): Promise<string | undefined> => {
@@ -464,6 +486,12 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
         projectSession,
         chapterTitle,
       })
+      if (!isProjectSessionCurrent(projectSession)) return
+      const activeFollowUps = liveChapterFollowUpRuns(meta.chapterNumber)
+      const ignore = new Set(activeFollowUps.map(run => run.id))
+      if (followUpRunId) ignore.add(followUpRunId)
+      if (explainIfOccupied({ projectPath: projectSession.projectPath, ...finalizeResourceClaims(meta.chapterNumber) }, 'finalize', false, ignore.size ? ignore : undefined)) return
+      for (const run of activeFollowUps) await stopFollowUp(run.id)
       if (!isProjectSessionCurrent(projectSession)) return
       const definition = createFinalizeWorkflow({
         projectPath: projectSession.projectPath,
@@ -661,9 +689,9 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
         }))
         toast.success(text('合并完成，草稿已更新', 'Merge complete. The draft is updated.', 'マージが完了し、草稿を更新しました。'))
         if (result.postCommitError) toast.warning(text(
-          '合并已持久化，但自动复验未启动；请从审稿报告重试。',
-          'The merge is durable, but the automatic recheck did not start. Retry it from the review report.',
-          'マージは保存されましたが、自動の再検証を開始できませんでした。レビューレポートから再試行してください。',
+          '合并已保存，复查没启动，可在审稿报告里重试。',
+          'The merge is saved, but the follow-up review did not start. Retry it from the review report.',
+          'マージは保存しましたが、再確認を開始できませんでした。レビューレポートから再試行してください。',
         ))
         reload()
         return true

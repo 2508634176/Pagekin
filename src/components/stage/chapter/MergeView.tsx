@@ -109,9 +109,9 @@ export default function MergeView({ data, versionLabel, recheck, onComplete, onL
       </div>
       {recheck && <p className="stage-ch-merge-note">
         {text(
-          '合并后会自动复验这些意见是否已解决，结果写回审稿报告；没复验完时，报告里会出现「重试合并后复验」。',
-          'After the merge, a recheck checks whether these notes were resolved and writes the result to the review report. If it does not finish, the report offers “Retry post-merge recheck”.',
-          'マージ後は指摘が解決したかを自動で再検証し、結果をレビューレポートに記録します。再検証が完了していない場合は、レポートに「マージ後の再検証を再試行」が表示されます。',
+          '合并后会自动复查这次改动',
+          'After the merge, the changes are rechecked automatically',
+          'マージ後、今回の変更を自動で再確認します',
         )}
       </p>}
     </section>

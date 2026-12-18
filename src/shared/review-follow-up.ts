@@ -2,7 +2,7 @@ import type { Locale } from '../i18n/types'
 import { chapterGoalReviewItems, isChapterAvoidGoalId, isChapterGoalCoverageNote, isChapterThreadGoalId, parseChapterGoalReview, threadOutcomeLabel,
   unjudgedChapterGoal, type ChapterGoalEvidence, type ChapterGoalReview, type ChapterGoalReviewItem, type FrozenChapterGoals } from './chapter-goal-review'
 import { mergeConsistencyFindingsIntoReview, type ConsistencyFinding, type ReviewLike } from './consistency-preflight'
-import type { HumanConfirmedReviewItem } from './human-confirmed-review'
+import { isFollowUpVerdict, type FollowUpItemVerdict, type HumanConfirmedReviewItem } from './human-confirmed-review'
 import { computeSegments } from './merge-segments'
 import { createQuoteLocator, type LocatedQuote, type QuoteLocator } from './quote-locator'
 import { buildReviewGenerationReport, parseReviewJson, type StoredReviewReportRule } from './review-generation-report'
@@ -11,10 +11,9 @@ import { writingLanguageText, type WritingLanguage } from './writing-language'
 
 const MAX_NEW_PROBLEMS = 10
 const SEVERITIES = ['error', 'warning', 'unknown'] as const
-const VERDICTS = ['fixed', 'open', 'unsure', 'skipped'] as const
 
 export type FollowUpSeverity = typeof SEVERITIES[number]
-export type FollowUpVerdict = typeof VERDICTS[number]
+export type FollowUpVerdict = FollowUpItemVerdict
 export interface FollowUpNote {
   item: number
   category: string
@@ -73,7 +72,7 @@ export function isFollowUpItem(item: Readonly<Record<string, unknown>>, changes:
   if (item.follows === undefined && item.verdict === undefined) return true
   const follows = record(item.follows)
   return !!follows && onlyKeys(follows, ['item', 'severity']) && count(follows.item) && isSeverity(follows.severity)
-    && VERDICTS.includes(item.verdict as FollowUpVerdict) && (item.verdict === 'fixed') === (item.severity === 'pass')
+    && isFollowUpVerdict(item.verdict) && (item.verdict === 'fixed') === (item.severity === 'pass')
 }
 
 const located = (goal: ChapterGoalReviewItem, locator: QuoteLocator): ChapterGoalEvidence[] =>
@@ -88,6 +87,10 @@ function changesBetween(before: string, after: string): ReviewFollowUp['changes'
   if (lastChanges?.before !== before || lastChanges.after !== after) lastChanges = { before, after, changes: computeSegments(before, after).flatMap(({ hunk }) => hunk
     ? [{ before: hunk.originalLines.join('\n'), after: hunk.modifiedLines.join('\n') }] : []) }
   return structuredClone(lastChanges.changes)
+}
+
+export function hasFollowUpChanges(before: string, after: string): boolean {
+  return changesBetween(before, after).length > 0
 }
 
 export function planReviewFollowUp(input: {

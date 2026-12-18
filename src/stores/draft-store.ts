@@ -14,9 +14,10 @@ import { useProjectStore } from './project-store'
 import { requireIpcSuccess } from '../services/ipc-result'
 import { countDraftUnits } from '../shared/draft-units'
 import { useEditorStore } from './editor-store'
-import { currentInterfaceLocale } from './locale-store'
-import { authorError, catalogNote, caughtFailure } from '../i18n/app-errors'
-import { note, type Failure } from '../shared/failure'
+import { hasFollowUpChanges } from '../shared/review-follow-up'
+import { startFollowUp } from '../services/workflows/review-follow-up-run'
+import { catalogNote, caughtFailure } from '../i18n/app-errors'
+import type { Failure } from '../shared/failure'
 
 let loadAllDraftsRequestSequence = 0
 
@@ -314,30 +315,19 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
         return { success: true, receipt: committedReceipt, postCommitError: staleProjectError().error }
       }
 
-      if (merged.receipt?.reviewCycle?.disposition === 'required') {
-        const { createReviewOnlyWorkflow } = await import('../services/workflows/chapter-workflow')
-        const { useWorkflowStore } = await import('./workflow-store')
-        if (!isDraftProjectSessionCurrent(projectSession)) {
-          return { success: true, receipt: committedReceipt, postCommitError: staleProjectError().error }
-        }
+      const receipt = merged.receipt
+      const cycle = receipt?.reviewCycle
+      if (receipt && cycle && !receipt.idempotent && hasFollowUpChanges(expectedDraftContent, mergedText)) {
         const mergedTab = useEditorStore.getState().tabs.find(tab => tab.projectKey === expectedProjectPath && tab.filePath === filePath)
-        let started: (() => void) | undefined
-        const admission = new Promise<void>(resolve => { started = resolve })
-        const definition = createReviewOnlyWorkflow({
+        await startFollowUp({
           projectPath: expectedProjectPath,
-          chapterNumber: merged.receipt.chapterNumber,
+          chapterNumber: receipt.chapterNumber,
           draftPath: filePath,
           draftContent: mergedText,
-          sourceDraft: { id: merged.receipt.targetDraftId, chapterNumber: merged.receipt.chapterNumber,
-            version: merged.receipt.version, status: 'revised', contentRevision: mergedTab?.contentRevision ?? 0 },
-          reviewCycleId: merged.receipt.reviewCycle.cycleId,
-          expectedMergedHash: merged.receipt.reviewCycle.mergedHash,
+          sourceDraft: { id: receipt.targetDraftId, chapterNumber: receipt.chapterNumber,
+            version: receipt.version, status: 'revised', contentRevision: mergedTab?.contentRevision ?? 0 },
+          cycleId: cycle.cycleId,
         }, projectSession)
-        definition.onStarted = started
-        await Promise.race([admission, useWorkflowStore.getState().startWorkflow(definition, false).then(runId => {
-          const run = useWorkflowStore.getState().history.find(item => item.id === runId)
-          if (run?.status === 'failed') throw authorError(currentInterfaceLocale(), run.failure ?? { note: note('合并后复验没有启动。', 'The post-merge recheck did not start.', 'マージ後の再検証を開始できませんでした。') })
-        })])
       }
 
       return { success: true, receipt: committedReceipt }

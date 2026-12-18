@@ -2,7 +2,7 @@ import type { LocalizedText } from '../../i18n/core'
 import type { Locale } from '../../i18n/types'
 import type { MainGenerationRunHandle, MainGenerationRunView } from '../../services/generation/generation-runtime'
 import type { GenerationBudgetDiagnostic } from '../../services/generation/task-budget-planner'
-import { canCommitRecoveredReview } from '../../services/workflows/commands/review-chapter.command'
+import { canCommitRecoveredReview, nextReviewPurpose } from '../../services/workflows/commands/review-chapter.command'
 import { withoutDraftReconciliationArtifacts } from '../../shared/draft-reconciliation'
 import { DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, splitDraftReply } from '../../shared/draft-visible-text'
 import type { EditorInlineRecovery } from '../../shared/editor-inline-generation'
@@ -14,7 +14,7 @@ import type { RecoveryCandidate } from '../../shared/recovery-candidate'
 import { buildReviewCycleRecheckReport, recheckCommitPolicy, type ReviewCycleRecheckContext } from '../../shared/review-cycle'
 import { buildFrozenReviewReport } from '../../shared/review-follow-up'
 import { CURRENT_REVIEW_REPORT_VERSION, parseReviewGenerationResult } from '../../shared/review-generation-report'
-import type { ReviewRevisionRecovery } from '../../shared/review-revision-generation'
+import { REVIEW_REQUESTS_PER_PURPOSE, type ReviewRevisionRecovery } from '../../shared/review-revision-generation'
 import { workflowResourceKey, type WorkflowRun } from '../../stores/workflow-store'
 import type { NoticeTone } from '../ui/Notice'
 
@@ -363,12 +363,15 @@ function reviewDigest(text: string, locale: Locale): string {
   return [`${report.summary}${countLabel}`, ...points].join('\n')
 }
 
+const FOLLOW_UP_ORDER: Record<string, number> = { error: 0, warning: 1, unknown: 2 }
+
 function followUpDigest(text: string, context: ReviewRevisionRecovery['context'], locale: Locale): string {
   const t = lang(locale)
   try {
     const report = buildFrozenReviewReport({ ...context, uiLocale: locale }, text, { reportVersion: CURRENT_REVIEW_REPORT_VERSION })
     const label: Record<string, string> = { error: t('问题', 'Issue'), warning: t('建议', 'Suggestion'), unknown: t('待核实', 'Needs verification') }
-    const points = (report.items as RecheckItems).filter(item => item.severity !== 'pass' && item.verdict !== 'skipped' && (item.verdict ?? item.change ?? item.goalId) !== undefined).slice(0, 2)
+    const points = (report.items as RecheckItems).filter(item => item.severity !== 'pass' && item.verdict !== 'skipped' && (item.verdict ?? item.change ?? item.goalId) !== undefined)
+      .sort((a, b) => (FOLLOW_UP_ORDER[String(a.severity)] ?? 3) - (FOLLOW_UP_ORDER[String(b.severity)] ?? 3)).slice(0, 2)
       .map(item => t(`${label[String(item.severity)]} · ${item.category}：${item.description}`, `${label[String(item.severity)]} · ${item.category}: ${item.description}`))
     return [report.summary, ...points].join('\n')
   } catch {
@@ -406,7 +409,8 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
   const digest = (item: RecoveryText) => followUp ? followUpDigest(item.text, recovery.context, locale) : recheck ? recheckDigest(recheckItems(item, recovery, recheck, locale), locale) : reviewDigest(item.text, locale)
   const shown = (item: RecoveryText): ReviewText => ({ ...item, display: review ? digest(item) : item.text })
   const requestsReview = review && !recovery.saved && !canCommitRecoveredReview(recovery)
-  const exhausted = requestsReview && recovery.attemptedPurposes.filter(purpose => purpose === 'review-chapter-rebuild').length >= 2
+  const nextPurpose = requestsReview ? nextReviewPurpose(recovery) : undefined
+  const exhausted = recovery.attemptedPurposes.filter(purpose => purpose === nextPurpose).length >= REVIEW_REQUESTS_PER_PURPOSE
   const canResume = reviewCanResume(view, recovery) && !exhausted
   const current = recovery.sourceStatus === 'current'
   const live = view.status !== 'cancelled'
@@ -417,7 +421,8 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
     current && !recovery.saved && !recovery.canResume && !review
       && t('候选未通过保存校验；可复制保留，请从原稿重新发起任务。', 'The candidate failed save validation. Copy it if needed, then start a new action from the source draft.'),
     current && live && !recovery.saved && (!recovery.canResume || exhausted) && review
-      && t('当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。', 'This task has used all review attempts. The source draft is preserved. Start a new review task from the source draft.'),
+      && (followUp ? t('这次复查的请求次数已用尽。原稿保留，可在审稿侧页重新复查。', 'This follow-up review has used all its attempts. The source draft is preserved. Retry it from the review panel.')
+        : t('当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。', 'This task has used all review attempts. The source draft is preserved. Start a new review task from the source draft.')),
     requestsReview && canResume
       && (followUp ? t('尚无完整复查结果。重新复查会重新调用模型；原稿保留。', 'No complete follow-up result is available. Trying again sends a new model request; the source draft is preserved.')
         : t('尚无完整审稿报告。重新审稿会重新调用模型；原稿保留。', 'No complete review report is available. Reviewing again sends a new model request; the source draft is preserved.')),

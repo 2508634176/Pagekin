@@ -25,10 +25,12 @@ export async function createReviewRevisionRecoveryWorkflow(projectSession: Proje
       : new RefineDraftCommand(params)
   const requestsReview = frozen.operation === 'review-chapter' && !recovery.saved && !canCommitRecoveredReview(recovery)
   const name = { key: requestsReview ? 'chapter.review-again' : 'chapter.recover-review-or-revision', params: { chapter: source.chapterNumber } } as const
+  const followUpCycleId = frozen.operation === 'review-chapter' ? frozen.followUp?.cycleId : undefined
   return { type: 'chapter_creation', title: runStepName(frozen.uiLocale, name), projectPath: session.projectPath, projectSession: session,
     generationModelId: recovery.modelId, uiLocale: frozen.uiLocale,
     resourceKeys: [workflowResourceKey('chapter', source.chapterNumber)],
     backgroundNotice: { stage: frozen.operation === 'review-chapter' ? 'review' : 'revise', chapterNumber: source.chapterNumber },
+    ...(followUpCycleId ? { followUpCycleId } : {}),
     steps: [{ name,
       executor: (step, context, callbacks) => command.execute({ step, context, callbacks }) }] }
 }

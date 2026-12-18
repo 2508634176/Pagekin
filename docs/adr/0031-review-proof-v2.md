@@ -14,7 +14,7 @@
 ## 决定
 
 1. **新写入的证明是 v2，只留保存与续跑要读的字段。**
-   - 字段：`version: 2`、`operation`、`source`、`sourceHash`、`writingLanguage`、`uiLocale`、`authorInputs`、`frozenGoals`、`preflightFindings`、`wordsPerChapter`、`confirmation?`、`recheck?`、`inputHash`。
+   - 字段：`version: 2`、`operation`、`source`、`sourceHash`、`writingLanguage`、`uiLocale`、`authorInputs`、`frozenGoals`、`preflightFindings`、`wordsPerChapter`、`confirmation?`、`recheck?`、`followUp?`（决定 10）、`inputHash`。
    - `inputHash` 是主进程捕获的整份材料（原 v1 去掉 `version` 的全部字段）的 SHA-256。前文原文、配置、蓝图等不再进证明。
    - 体积不随前文章数增长，只随本章正文、确认清单和预检命中条数增长。
 2. **材料每次用时都从数据库重新捕获，冻结成 v2 再与证明比对。**
@@ -67,6 +67,7 @@
    - 报告条目多三个键：`follows`（上一份确认清单的下标和原严重程度）、`verdict`、`change`（第几处改动）。报告根上多 `followUp: { cycleId, changes }`。报告规则仍是版本 3：有没有 `followUp` 已经能区分。M03、导出与保存共用同一个构建函数和形状校验。
    - 整份回包不合格时重试一次，仍不行就不保存。`checks` 缺失或为空算不合格；不要求逐处覆盖，实测 85 份回包、492 处改动没有漏过。
    - 复查不计入使用统计的审稿次数。
+   - 复查进行中正文只读，跑完即可编辑；想马上改可点取消（底栏「取消复查」）。和审稿、修稿运行时一致；定稿照常可点，点了先取消复查再定稿。保存时正文变了不落库、显示「正文改过，这次复查没保存。」只剩切作品这类边角会走到。
    - 不加表，不升库版本，旧的定向复核和它的提示词不变。
    - 实测退回 v1.5.6（用真实复查产出的书，2026-12-18）：作品和复查报告照常打开。这一章显示「修稿已合并，可以定稿」，没有按这份报告修稿的入口；旧复验没做完的书，复查后也不再显示「重试合并后复验」；重新审稿一次就能接着修稿。导出本地存档时提示那一章有审稿记录损坏、没放进存档，正文逐字完整，v1.5.6 自己写的循环仍在存档里。新版导出的存档 v1.5.6 恢复不了，只提示「出了意外问题」，用新版能恢复。之后回到新版，每条循环都验得过，导出没有遗漏。
 
@@ -129,7 +130,7 @@
 - `problem`：来自原保存审稿的不可变人类可读问题陈述（原文：Immutable human-readable problem statement from the original saved review.）
 - `expected`：合并稿必须真正满足的可选原目标语义（原文：Optional original goal semantics that the merged draft must actually satisfy.）
 - `mustShow`：作者应用的显式目标，没有旧稿引文，原行保持未验证（原文：Author-applied explicit goal with no old-draft quote; the original row remains unverified.）
-- `version`：v1 在引文锚定后信任模型的肯定语义判断，v2 让它保持待作者核实（原文：v1 trusted a model's positive semantic judgment after quote anchoring; v2 keeps it pending author verification.）。v3 沿用 v2，另允许「本章不要写」（`chN:avoid:M`）判已解决时引文为空：删段后没有可引的新句子，这一条落待作者核实并保留模型理由，同一次复核的其他条目照常判定；v1、v2 仍要求每条都有引文（#1192 第 3 项）。各版规则在 `RECHECK_CONTRACTS` 一张表里。改为合并后发起复查之后，新合并不再发起定向复核，这里只用于核对和续跑旧复核，见决定 10。
+- `version`：v1 在引文锚定后信任模型的肯定语义判断，v2 让它保持待作者核实（原文：v1 trusted a model's positive semantic judgment after quote anchoring; v2 keeps it pending author verification.）。v3 沿用 v2，另允许「本章不要写」（`chN:avoid:M`）判已解决时引文为空：删段后没有可引的新句子，这一条落待作者核实并保留模型理由，同一次复核的其他条目照常判定；v1、v2 仍要求每条都有引文（#1192 第 3 项）。各版规则在 `RECHECK_CONTRACTS` 一张表里。#1351 起合并后由界面发起复查（`followUpCycleId`），新合并不再发起定向复核；回执里的 `disposition` 不再决定发不发起。这里只用于核对和续跑旧复核，见决定 10。
 - `sourceContent`：仅用于未展示的 mustShow 目标，拒绝原稿里已有的证据（原文：Present only for unshown mustShow goals, to reject evidence already in the original draft.）
 - `unshownMustShowRecheckFindings`：来自原保存目标与作者确认的窄投影，绝不伪造旧引文（原文：A narrow projection from the original saved goal and author confirmation, never a fabricated old quote.）
 - `classifyFindingEvidenceChange`：只做确定性准入：未改动或有歧义的证据绝不花模型请求（原文：Deterministic admission only: unchanged or ambiguous evidence never spends a model request.）

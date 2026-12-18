@@ -56,7 +56,7 @@ vi.mock('../editor-store', () => ({
 }))
 
 vi.mock('../workflow-store', () => ({
-  useWorkflowStore: { getState: () => ({ startWorkflow, history: workflowHistory }) },
+  useWorkflowStore: { getState: () => ({ startWorkflow, history: workflowHistory, getResourceConflict: () => null }) },
   workflowResourceKey: (...parts: unknown[]) => parts.join(':'),
 }))
 
@@ -243,7 +243,7 @@ describe('draft-store merged revision persistence', () => {
     )
   })
 
-  it('starts exactly one targeted recheck only when the merge receipt requires it', async () => {
+  it.each(['required', 'not-required'] as const)('合并属于一条审修循环就在合并提交之后发起一次复查，不看旧复验要不要做（%s）', async disposition => {
     startWorkflow.mockImplementation(async definition => {
       definition.onStarted()
       return new Promise<string>(() => {})
@@ -253,20 +253,118 @@ describe('draft-store merged revision persistence', () => {
     invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
       if (channel === 'db:revision-merge') return { success: true, receipt: { revisionId: 1, targetDraftId: 11,
         status: 'revised', wordCount: 4, idempotent: false, chapterNumber: 1, version: 1,
-        reviewCycle: { cycleId: 'cycle-1', mergedHash: 'a'.repeat(64), disposition: 'required' } } }
+        reviewCycle: { cycleId: 'cycle-1', mergedHash: 'a'.repeat(64), disposition } } }
       if (channel === 'db:draft-list') return []
       return { success: true }
     })
     const result = await useDraftStore.getState().applyMergedRevision(1,
       'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession)
     expect(result.failure).toBeUndefined()
-    expect(result).toMatchObject({ success: true, receipt: { reviewCycle: { disposition: 'required' } } })
+    expect(result.postCommitError).toBeUndefined()
     expect(startWorkflow).toHaveBeenCalledTimes(1)
-    expect(startWorkflow.mock.calls[0]?.[0]).toMatchObject({ projectPath, steps: [{ name: { key: 'chapter.review' } }] })
+    const mergeOrder = invokeWithProjectSession.mock.invocationCallOrder[invokeWithProjectSession.mock.calls.findIndex(call => call[1] === 'db:revision-merge')]!
+    expect(startWorkflow.mock.invocationCallOrder[0]).toBeGreaterThan(mergeOrder)
+    expect(startWorkflow.mock.calls[0]?.[0]).toMatchObject({ projectPath, title: '第 1 章 · 复查', followUpCycleId: 'cycle-1', steps: [{ name: { key: 'chapter.review' } }] })
     expect(startWorkflow.mock.calls[0]?.[1]).toBe(false)
   })
 
-  it.each(['reject', 'failed-history'] as const)('reports a post-commit recheck launch %s without claiming the durable merge failed', async failure => {
+  it('同一次合并重复提交（库里认作幂等）：已经发起过复查就不再发第二次', async () => {
+    startWorkflow.mockImplementation(async definition => {
+      definition.onStarted()
+      return new Promise<string>(() => {})
+    })
+    const receipt = (idempotent: boolean) => ({ success: true, receipt: { revisionId: 1, targetDraftId: 11,
+      status: 'revised', wordCount: 4, idempotent, chapterNumber: 1, version: 1,
+      reviewCycle: { cycleId: 'cycle-1', mergedHash: 'a'.repeat(64), disposition: 'required' } } })
+    let again = false
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+      if (channel === 'db:revision-merge') return receipt(again)
+      if (channel === 'db:draft-list') return []
+      return { success: true }
+    })
+    const merge = () => useDraftStore.getState().applyMergedRevision(1,
+      'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession)
+    expect((await merge()).postCommitError).toBeUndefined()
+    again = true
+    expect((await merge()).postCommitError).toBeUndefined()
+    expect(startWorkflow).toHaveBeenCalledTimes(1)
+  })
+
+  it('重启后内存记录已清空、重放已提交的幂等合并：不重复自动发起复查', async () => {
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+      if (channel === 'db:revision-merge') return { success: true, receipt: { revisionId: 1, targetDraftId: 11,
+        status: 'revised', wordCount: 4, idempotent: true, chapterNumber: 1, version: 1,
+        reviewCycle: { cycleId: 'cycle-1', mergedHash: 'a'.repeat(64), disposition: 'required' } } }
+      if (channel === 'db:draft-list') return []
+      return { success: true }
+    })
+    const result = await useDraftStore.getState().applyMergedRevision(1,
+      'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession)
+    expect(result.postCommitError).toBeUndefined()
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('复查已经开跑、后来才失败：不往外抛，也不留未处理的拒绝', async () => {
+    let finish: (id: string) => void = () => {}
+    startWorkflow.mockImplementation(async definition => {
+      definition.onStarted()
+      return new Promise<string>(resolve => { finish = resolve })
+    })
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+        if (channel === 'db:revision-merge') return { success: true, receipt: { revisionId: 1, targetDraftId: 11,
+          status: 'revised', wordCount: 4, idempotent: false, chapterNumber: 1, version: 1,
+          reviewCycle: { cycleId: 'cycle-1', mergedHash: 'a'.repeat(64), disposition: 'required' } } }
+        if (channel === 'db:draft-list') return []
+        return { success: true }
+      })
+      const result = await useDraftStore.getState().applyMergedRevision(1,
+        'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession)
+      expect(result.postCommitError).toBeUndefined()
+      const runId = 'follow-up-run'
+      workflowHistory.push({ id: runId, status: 'failed' })
+      finish(runId)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+      workflowHistory.length = 0
+    }
+  })
+
+  it('合并没有改动正文：不发起复查，记下这次没有改动', async () => {
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+      if (channel === 'db:revision-merge') return { success: true, receipt: { revisionId: 1, targetDraftId: 11,
+        status: 'revised', wordCount: 2, idempotent: false, chapterNumber: 1, version: 1,
+        reviewCycle: { cycleId: 'cycle-2', mergedHash: 'a'.repeat(64), disposition: 'not-required' } } }
+      if (channel === 'db:draft-list') return []
+      return { success: true }
+    })
+    const result = await useDraftStore.getState().applyMergedRevision(1,
+      'ai-novel://draft/11', 'ai-novel://revision/1', '原稿', '原稿', projectPath, projectSession)
+    expect(result).toMatchObject({ success: true })
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('原稿带末尾空行且合并结果全选原稿（仅差末尾空行）：按无实质改动不发起复查', async () => {
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+      if (channel === 'db:revision-merge') return { success: true, receipt: { revisionId: 1, targetDraftId: 11,
+        status: 'revised', wordCount: 6, idempotent: false, chapterNumber: 1, version: 1,
+        reviewCycle: { cycleId: 'cycle-2', mergedHash: 'a'.repeat(64), disposition: 'required' } } }
+      if (channel === 'db:draft-list') return []
+      return { success: true }
+    })
+    const result = await useDraftStore.getState().applyMergedRevision(1,
+      'ai-novel://draft/11', 'ai-novel://revision/1', '第一段。\n\n第二段。', '第一段。\n\n第二段。\n\n', projectPath, projectSession)
+    expect(result).toMatchObject({ success: true })
+    expect(result.postCommitError).toBeUndefined()
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it.each(['reject', 'failed-history'] as const)('合并后复查没启动（%s）：说合并已保存，不说合并失败 without claiming the durable merge failed', async failure => {
     editorTabs.push({ id: 'draft-11', filePath: 'ai-novel://draft/11', projectKey: projectPath,
       content: '原稿', contentRevision: 2, dirty: false })
     invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
@@ -281,7 +379,7 @@ describe('draft-store merged revision persistence', () => {
 
     await expect(useDraftStore.getState().applyMergedRevision(1,
       'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession))
-      .resolves.toMatchObject({ success: true, receipt: { reviewCycle: { disposition: 'required' } },
+      .resolves.toMatchObject({ success: true, receipt: { reviewCycle: { cycleId: 'cycle-1' } },
         postCommitError: expect.any(String) })
   })
 })

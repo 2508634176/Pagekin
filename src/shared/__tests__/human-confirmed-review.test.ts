@@ -33,6 +33,72 @@ describe('human-confirmed review snapshot contract', () => {
     expect(parseHumanConfirmedReviewSnapshot(JSON.stringify({ ...input, kind: 'human-confirmed-review', schemaVersion: 1 }))).toBeNull()
   })
 
+  it('复查结果确认后仍记得每条对应上次哪一条、判成什么、来自第几处改动', () => {
+    const snapshot = createHumanConfirmedReviewSnapshot({ sourceReviewId: 42, sourceDraft, cycleId: 'cycle-2', summary: '', authorGuidance: '',
+      items: [
+        { category: '连续性', severity: 'error', description: '封关日期不对。', follows: { item: 0, severity: 'error' }, verdict: 'open', decision: 'apply', origin: 'ai' },
+        { category: '角色', severity: 'warning', description: '老莫又出场。', follows: { item: 2, severity: 'warning' }, verdict: 'open', decision: 'apply', origin: 'ai' },
+        { category: '节奏', severity: 'warning', description: '改动处重复。', change: 1, decision: 'apply', origin: 'ai' },
+        { category: '措辞', severity: 'warning', description: '上次没勾。', follows: { item: 3, severity: 'warning' }, verdict: 'skipped', decision: 'ignore', origin: 'ai' },
+      ] })!
+    const reread = parseHumanConfirmedReviewSnapshot(serializeHumanConfirmedReviewSnapshot(snapshot))!
+    expect(reread.items.map(({ follows, verdict, change }) => ({ follows, verdict, change }))).toEqual([
+      { follows: { item: 0, severity: 'error' }, verdict: 'open', change: undefined },
+      { follows: { item: 2, severity: 'warning' }, verdict: 'open', change: undefined },
+      { follows: undefined, verdict: undefined, change: 1},
+      { follows: { item: 3, severity: 'warning' }, verdict: 'skipped', change: undefined },
+    ])
+    const item = { category: '连续性', severity: 'error', description: '封关日期不对。', decision: 'apply', origin: 'ai' }
+    for (const bad of [{ verdict: 'maybe' }, { follows: { item: -1, severity: 'error' } }, { change: 0 }]) {
+      expect(parseHumanConfirmedReviewSnapshot(JSON.stringify({ ...snapshot, items: [{ ...item, ...bad }] }))).toBeNull()
+    }
+  })
+
+  it('作者把复查判已改好的意见标为没改好：快照保留标记，中英文修稿简报都明确写明作者驳回已改好判断', () => {
+    const base = {
+      kind: 'human-confirmed-review',
+      schemaVersion: 2,
+      cycleId: 'cycle-2',
+      sourceReviewId: 42,
+      sourceDraft,
+      summary: '',
+      authorGuidance: '',
+    }
+    const reopened = parseHumanConfirmedReviewSnapshot(JSON.stringify({
+      ...base,
+      items: [{
+        category: '本章目标',
+        goalId: 'ch3:keyEvents:1',
+        severity: 'error',
+        description: '林岚找到钟绳上的纸条',
+        quote: '林岚把船票收进口袋，决定留下。',
+        follows: { item: 0, severity: 'error' },
+        verdict: 'open',
+        authorReopened: true,
+        decision: 'apply',
+        origin: 'ai',
+      }],
+    }))!
+    expect(reopened).not.toBeNull()
+    expect(reopened.items[0]).toMatchObject({ verdict: 'open', authorReopened: true })
+    expect(parseHumanConfirmedReviewSnapshot(serializeHumanConfirmedReviewSnapshot(reopened))).toEqual(reopened)
+    const zhBrief = renderHumanConfirmedReviewBrief(reopened, 'zh-CN')
+    const enBrief = renderHumanConfirmedReviewBrief(reopened, 'en-US')
+    expect(zhBrief).toContain('作者标为没改好')
+    expect(zhBrief).toContain('林岚找到钟绳上的纸条')
+    expect(enBrief).toContain('Author marked not fixed')
+    expect(enBrief).toContain('林岚找到钟绳上的纸条')
+
+    const item = { category: '连续性', severity: 'error', description: '封关日期不对。', decision: 'apply', origin: 'ai' }
+    for (const bad of [
+      { follows: { item: 0, severity: 'error' }, verdict: 'open', authorReopened: false },
+      { follows: { item: 0, severity: 'error' }, verdict: 'fixed', severity: 'pass', authorReopened: true },
+      { verdict: 'open', authorReopened: true },
+    ]) {
+      expect(parseHumanConfirmedReviewSnapshot(JSON.stringify({ ...base, items: [{ ...item, ...bad }] }))).toBeNull()
+    }
+  })
+
   it('keeps v1 ignore distinct from an explicit v2 finding waiver', () => {
     const legacy = createHumanConfirmedReviewSnapshot({
       sourceReviewId: 42,

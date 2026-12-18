@@ -474,16 +474,10 @@ function revisedText(chapter) {
 }
 
 export function installReviewCycleReplies(fake) {
-  const sent = { write: 0, review: 0, revision: 0, recheck: 0 }
+  const sent = { write: 0, review: 0, revision: 0, followUp: 0 }
   fake.replyCharacterState(characterStates)
+  fake.replyFollowUp(() => { sent.followUp++; return null })
   fake.replyReview(prompt => {
-    const anchors = prompt.split('【需复核的原始证据锚点】')[1]
-    if (anchors) {
-      sent.recheck++
-      const findings = JSON.parse(anchors.slice(anchors.indexOf('['), anchors.indexOf(']\n\n') + 1))
-      return JSON.stringify({ summary: '复核：已补潮位核对。', items: findings.map(({ findingId, targetId }) => ({
-        findingId, targetId, resolved: true, evidenceQuote: '又核对了一遍潮位表', reason: '修稿补了潮位核对。' })) })
-    }
     const revising = prompt.includes('【已确认纳入本次修稿的审稿项】')
     if (revising || prompt.includes('goalReviews')) {
       const chapter = Number(/ch(\d+):keyEvents/u.exec(prompt)?.[1] ?? /第(\d+)夜的潮水退得很慢。/u.exec(prompt)?.[1])
@@ -529,11 +523,11 @@ export async function reviewCycleChapter(context, chapter, sent) {
     await chapterView.merge(page).waitFor({ state: 'visible', timeout: 120_000 })
     await settled('revision')
   })
-  const merge = await step('merge-recheck', async () => {
+  const merge = await step('merge-followup', async () => {
     await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
     await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
     await chapterView.view(page).getByRole('button', { name: '定稿', exact: true }).waitFor({ state: 'visible', timeout: 120_000 })
-    await settled('recheck')
+    await settled('followUp')
   })
   const finalize = await step('finalize', async () => {
     await chapterView.finalize(page, chapter)
@@ -541,7 +535,7 @@ export async function reviewCycleChapter(context, chapter, sent) {
     await stage.root(page).locator(RUNNING).waitFor({ state: 'detached', timeout: 120_000 })
   })
   assert.deepEqual(Object.fromEntries(Object.entries(sent).map(([kind, count]) => [kind, count - before[kind]])),
-    { write: 1, review: 1, revision: 1, recheck: 1 }, `第 ${chapter} 章的四类模型请求应各发一次`)
+    { write: 1, review: 1, revision: 1, followUp: 1 }, `第 ${chapter} 章的四类模型请求应各发一次`)
   return { write, review, revise, merge, finalize }
 }
 

@@ -185,7 +185,7 @@ describe('流程脊', () => {
     const chapters = [...list.querySelectorAll<HTMLButtonElement>('button')]
     expect(chapters).toHaveLength(12)
     expect(chapters.slice(0, 6).map(row => [row.dataset.phase, row.textContent])).toEqual([
-      ['final', '1第1章标题'], ['final', '2第2章标题'], ['reviewed', '3第3章标题待修稿'], ['revised', '4第4章标题待定稿'], ['draft', '5第5章标题待审稿'], ['todo', '6第6章标题生成中'],
+      ['final', '1第1章标题'], ['final', '2第2章标题'], ['reviewed', '3第3章标题已审稿'], ['revised', '4第4章标题待定稿'], ['draft', '5第5章标题待审稿'], ['todo', '6第6章标题生成中'],
     ])
     expect(chapters[0].querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('定稿')
     expect(chapters.map(row => row.getAttribute('aria-current'))).toEqual([null, null, 'page', ...Array(9).fill(null)])

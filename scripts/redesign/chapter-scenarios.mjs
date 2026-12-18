@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 
-import { FIXTURE_PROSE } from './fake-model.mjs'
+import { FIXTURE_PROSE, lastSentence } from './fake-model.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
+import { selectEveryNote } from './followup-scenarios.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
 import { contrastFailures, firstLine, seedStageSample } from './scenarios.mjs'
@@ -107,10 +108,11 @@ export async function writeChapter3(page) {
   await chapterView.prose(page).getByText(firstLine(FIXTURE_PROSE)).first().waitFor({ state: 'visible', timeout: 30_000 })
 }
 
-async function reviewAndRevise(page) {
+async function reviewAndRevise(page, { every = false } = {}) {
   const reviewing = await runsStarted(page)
   await chapterView.review(page)
   await waitRunDone(page, reviewing)
+  if (every) await selectEveryNote(chapterView.reviewSheet(page))
   const revising = await runsStarted(page)
   await chapterView.reviseButton(page).click()
   await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
@@ -173,12 +175,12 @@ export async function rereviewChapter3({ app, page, fake }, { unsaved = false } 
   const reviewRequests = () => fake.chats.filter(chat => chat.kind === 'review').length - reviewsBefore
   if (unsaved) {
     await holdChannel(app, COMMIT_REVIEW)
-    await chapterView.view(page).getByRole('button', { name: '重新审稿', exact: true }).click()
+    await chapterView.view(page).getByRole('button', { name: '整章重审', exact: true }).click()
     await untilHeld(app, COMMIT_REVIEW, 60_000)
     return { reviewRequests: reviewRequests() }
   }
   const started = await runsStarted(page)
-  await chapterView.view(page).getByRole('button', { name: '重新审稿', exact: true }).click()
+  await chapterView.view(page).getByRole('button', { name: '整章重审', exact: true }).click()
   await waitRunDone(page, started)
   const reportShown = await chapterView.reviewSheet(page).getByRole('button', { name: '添加我的意见' })
     .waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false)
@@ -400,7 +402,7 @@ export const CHAPTER_SCENARIOS = {
   'chapter-rereview-legacy': { model: true, setup: seed(), run: async context => {
     const saved = await rereviewChapter3(context)
     assert.deepEqual(saved, { reviewRequests: 1, reportShown: true, rawIpcError: 0 },
-      '重新审稿请求了模型并写回审稿报告，运行侧页没有原始 IPC 错误')
+      '整章重审请求了模型并写回审稿报告，运行侧页没有原始 IPC 错误')
     const unsaved = await rereviewChapter3(context, { unsaved: true })
     await reopenRunSheet(context)
     const card = runSheet.recovery(context.page).getByRole('article').filter({ hasText: '第3章审稿候选' })
@@ -421,49 +423,47 @@ export const CHAPTER_SCENARIOS = {
     return after
   } },
 
-  'chapter-recheck-digest': { model: true, setup: seed(), run: async context => {
+  'chapter-followup-digest': { model: true, setup: seed(), run: async context => {
     const { app, page, fake, shoot } = context
-    const summary = '复验：铺垫已压缩，仍需作者核对。'
     const firstReview = JSON.stringify({ summary: '本章目标还没落地。', items: [
       { category: '连续性', severity: 'warning', description: '核对钟声提前一刻与潮位的关系。', quote: '他给林岚倒了一杯很淡的茶' },
     ], goalReviews: [{ id: 'ch4:keyEvents:1', status: 'unmet', description: '林岚还没有在灯塔里找到新的线索。',
       evidence: [{ quote: '守塔人的屋子在灯塔背风的一侧' }] }] })
-    fake.replyReview(prompt => {
-      const anchors = prompt.split('【需复核的原始证据锚点】')[1]
-      if (!anchors) return prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? firstReview : null
-      const findings = JSON.parse(anchors.slice(anchors.indexOf('['), anchors.indexOf(']\n\n') + 1))
-      return JSON.stringify({ summary, items: findings.map(({ findingId, targetId }) => ({
-        findingId, targetId, resolved: true, evidenceQuote: '又核对了一遍潮位表', reason: '第二段铺垫已压缩到两句。',
-      })) })
+    fake.replyReview(prompt => prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? firstReview : null)
+    fake.replyFollowUp((_prompt, { notes, now }) => {
+      const quote = lastSentence(now.find(text => text && text !== '（已删除）') ?? '')
+      return JSON.stringify({ previous: notes.map(note => ({ id: note.id, status: JSON.stringify(note).includes('连续性') ? 'fixed' : 'open',
+        quote, removed: false, description: '对照改后的正文。' })), checks: now.map((_, index) => ({ change: index + 1, facts: '改了措辞', against: '前后文', ok: true })),
+      items: [], summary: '复查：一条改好，一条没改好。' })
     })
     await chapterView.open(page, 4)
-    await reviewAndRevise(page)
+    await reviewAndRevise(page, { every: true })
     await holdChannel(app, COMMIT_REVIEW)
     await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
     await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
     await chapterView.view(page).getByRole('button', { name: '定稿', exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
     const deadline = Date.now() + 60_000
-    while (!fake.chats.some(chat => JSON.stringify(chat.messages).includes('需复核的原始证据锚点'))) {
-      assert.ok(Date.now() < deadline, `60 秒内没有发出合并后的复验（对话请求 ${fake.chats.map(chat => chat.kind).join('、')}）`)
+    while (!fake.chats.some(chat => chat.kind === 'follow-up')) {
+      assert.ok(Date.now() < deadline, `60 秒内没有发出合并后的复查（对话请求 ${fake.chats.map(chat => chat.kind).join('、')}）`)
       await page.waitForTimeout(250)
     }
     await untilHeld(app, COMMIT_REVIEW, 60_000)
     await reopenRunSheet(context)
-    const card = runSheet.recovery(page).getByRole('article').filter({ hasText: '复核未能确认全部意见已解决' })
+    const card = runSheet.recovery(page).getByRole('article').filter({ hasText: '第4章复查候选' })
     await card.waitFor({ state: 'visible' })
-    const zh = { rawJson: await card.getByText('"summary"').count(), modelSummary: await card.getByText(summary).count(), count: await card.getByText(/（1 条意见）/).count(),
-      pending: await card.getByText(/待核实/).count() }
-    assert.deepEqual(zh, { rawJson: 0, modelSummary: 0, count: 1, pending: 1 }, '中文恢复卡显示复验摘要，模型判为已解决的写待核实')
+    const zh = { rawJson: await card.getByText('"previous"').count(), modelSummary: await card.getByText('复查：一条改好，一条没改好。').count(),
+      tally: await card.getByText('上次勾选 2 条：已改好 1，没改好 1，说不准 0。改动处新问题 0 条。').count(), retry: await card.getByRole('button', { name: '重新复查' }).count() }
+    assert.deepEqual(zh, { rawJson: 0, modelSummary: 0, tally: 1, retry: 0 }, '中文恢复卡显示复查摘要')
     await card.scrollIntoViewIfNeeded()
-    await shoot('chapter-recheck-digest-zh')
+    await shoot('chapter-followup-digest-zh')
 
     await reopenRunSheetEn(context)
-    const cardEn = runSheet.recovery(page).getByRole('article').filter({ hasText: 'The recheck could not confirm that every note is resolved' })
+    const cardEn = runSheet.recovery(page).getByRole('article').filter({ hasText: 'Chapter 4 follow-up candidate' })
     await cardEn.waitFor({ state: 'visible' })
     await cardEn.scrollIntoViewIfNeeded()
-    const en = { rawJson: await cardEn.getByText('"summary"').count(), item: await cardEn.getByText(/\(1 item\)/).count(),
-      pending: await cardEn.getByText(/Needs verification/).count() }
-    assert.deepEqual(en, { rawJson: 0, item: 1, pending: 1 }, '英文恢复卡显示英文复验摘要')
+    const en = { rawJson: await cardEn.getByText('"previous"').count(), tally: await cardEn.getByText('Of 2 selected: 1 fixed, 1 not fixed, 0 unclear. New issues in the changes: 0.').count() }
+    assert.deepEqual(en, { rawJson: 0, tally: 1 }, '英文恢复卡显示英文复查摘要')
+    await shoot('chapter-followup-digest-en')
     return { zh, en }
   } },
 

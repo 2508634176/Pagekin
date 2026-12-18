@@ -317,11 +317,11 @@ export function createReviewOnlyWorkflow(
     projectSession: workflowProjectSession(params.projectPath, sourceProjectSession),
     uiLocale,
     ...draftAIResourceClaims(params.chapterNumber),
+    ...(params.followUpCycleId ? { followUpCycleId: params.followUpCycleId } : {}),
     backgroundNotice: { stage: 'review', chapterNumber: params.chapterNumber },
-    title: localize(uiLocale,
-      `第 ${params.chapterNumber} 章 · 审稿`,
-      `Chapter ${params.chapterNumber} · Review`,
-    ),
+    title: params.followUpCycleId
+      ? localize(uiLocale, `第 ${params.chapterNumber} 章 · 复查`, `Chapter ${params.chapterNumber} · Follow-up review`)
+      : localize(uiLocale, `第 ${params.chapterNumber} 章 · 审稿`, `Chapter ${params.chapterNumber} · Review`),
     steps: [
       {
         name: { key: 'chapter.review' },
@@ -343,11 +343,9 @@ export function createReviewOnlyWorkflow(
     ],
     onComplete: {
       mode: 'open',
-      message: localize(
-        uiLocale,
-        `第${params.chapterNumber}章审稿完成`,
-        `Chapter ${params.chapterNumber} review completed`,
-      ),
+      message: params.followUpCycleId
+        ? localize(uiLocale, `第${params.chapterNumber}章复查完成`, `Chapter ${params.chapterNumber} follow-up review completed`)
+        : localize(uiLocale, `第${params.chapterNumber}章审稿完成`, `Chapter ${params.chapterNumber} review completed`),
     },
   }
 }

@@ -15,9 +15,12 @@ export class SourceDraftChangedError extends Error {
 export function throwIfSourceDraftChanged(
   result: { errorCode?: SourceDraftGuardErrorCode },
   uiLocale: Locale,
-  operation: 'refine' | 'review',
+  operation: 'refine' | 'review' | 'follow-up',
 ): void {
   if (result.errorCode !== SOURCE_DRAFT_CHANGED) return
+  if (operation === 'follow-up') {
+    throw new SourceDraftChangedError(uiLocale === 'zh-CN' ? '正文改过，这次复查没保存。' : 'The text changed, so this follow-up review was not saved.')
+  }
   if (uiLocale === 'zh-CN') {
     throw new SourceDraftChangedError(operation === 'refine'
       ? '源草稿在 AI 修稿期间已变化。修订未保存，请重新打开当前草稿后再次执行 AI 修稿。'

@@ -1364,6 +1364,11 @@ describe('修稿停下之后再点一次（#1300）', () => {
         sourceDraft: { ...saved.source, status: 'revised', contentRevision: 2 },
         reviewCycleId: cycle.cycle_id, expectedMergedHash: cycle.merged_hash }), dispatches, undefined)
     }
+    const followUp = (dispatches: Dispatch[]) => {
+      const cycle = f.db.prepare('SELECT cycle_id FROM review_cycles').pluck().get() as string
+      return start(new ReviewChapterCommand({ draftPath: 'ai-novel://draft/1', draftContent: revised, chapterNumber: 1,
+        sourceDraft: { ...saved.source, status: 'revised', contentRevision: 2 }, followUpCycleId: cycle }), dispatches, 'synthetic')
+    }
     const merge = () => {
       const id = f.db.prepare("SELECT id FROM revisions WHERE status='pending'").pluck().get() as number
       RevisionRepository.mergeIntoDraft({ revisionId: id, targetDraftId: 1, expectedDraftContent: source,
@@ -1371,7 +1376,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     }
     const restart = () => { epoch = 'epoch-2'; owner = f.makeOwner(epoch); openProject(); const next = owner; cleanup.unshift(() => next.suspendForProjectClose()) }
     const ledger = () => owner.read(original.handle).ledger!
-    return { f, get owner() { return owner }, original, revise, refine, recheck, merge, restart, ledger,
+    return { f, get owner() { return owner }, original, revise, refine, recheck, followUp, merge, restart, ledger,
       spendBeforeRequest: (ms: number) => { elapsedBeforeRequest = ms }, loseLedgerOnRefusal: () => { ledgerLostOnRefusal = true } }
   }
   const hang: Dispatch = () => new Promise(() => {})
@@ -1503,37 +1508,37 @@ describe('修稿停下之后再点一次（#1300）', () => {
     expect(await s.revise([answer(revised)]).done).toEqual({ text: revised, requests: 1 })
   })
 
-  it('用满 32 次后不再发请求，也不留空运行，提示去点「重新审稿」', async () => {
+  it('用满 32 次后不再发请求，也不留空运行，提示去点「整章重审」', async () => {
     const s = await reviewed()
     for (let request = 2; request <= 32; request++) await s.revise([crash]).done
     expect(s.ledger().physicalRequests).toBe(32)
     const runs = () => s.f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()
     const before = runs()
-    expect(await s.revise([answer(revised)]).done).toEqual({ error: '这份审稿用满次数了。请点正文上方「重新审稿」。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '这份审稿用满次数了。请点正文上方「整章重审」。',
       code: 'GENERATION_REVIEW_REQUESTS_EXHAUSTED', requests: 0 })
     expect(runs()).toBe(before)
   })
 
-  it('续写途中用满 32 次，同样提示去点「重新审稿」', async () => {
+  it('续写途中用满 32 次，同样提示去点「整章重审」', async () => {
     const s = await reviewed()
     for (let request = 2; request <= 31; request++) await s.revise([crash]).done
     expect(await s.revise([answer(revised.slice(0, 60), 'length')]).done).toMatchObject({
-      error: '这份审稿用满次数了。请点正文上方「重新审稿」。', requests: 1 })
+      error: '这份审稿用满次数了。请点正文上方「整章重审」。', requests: 1 })
   })
 
-  it('写入失败停掉的审稿不放行：码原样带出，提示去点「重新审稿」', async () => {
+  it('写入失败停掉的审稿不放行：码原样带出，提示去点「整章重审」', async () => {
     const s = await reviewed()
     s.f.db.prepare("UPDATE generation_roots SET blocked_code='GENERATION_STORAGE_FAILED'").run()
-    expect(await s.revise([answer(revised)]).done).toEqual({ error: '没存下来。查磁盘空间、文件夹权限，再点正文上方「重新审稿」。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '没存下来。查磁盘空间、文件夹权限，再点正文上方「整章重审」。',
       code: 'GENERATION_STORAGE_FAILED', requests: 0 })
     expect(s.ledger().blockedCode).toBe('GENERATION_STORAGE_FAILED')
   })
 
-  it('审稿记录坏了时不放行：码原样带出，提示去点「重新审稿」', async () => {
+  it('审稿记录坏了时不放行：码原样带出，提示去点「整章重审」', async () => {
     const s = await reviewed()
     s.f.db.prepare("UPDATE generation_roots SET budget_json='{坏'").run()
     admitGenerationLedger(s.f.db)
-    expect(await s.revise([answer(revised)]).done).toEqual({ error: '正文没受影响，但审稿记录坏了。请点正文上方「重新审稿」。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '正文没受影响，但审稿记录坏了。请点正文上方「整章重审」。',
       code: 'GENERATION_LEDGER_UNREADABLE', requests: 0 })
   })
 
@@ -1642,7 +1647,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const last = s.revise([crash]); await last.done
     s.f.db.prepare("UPDATE generation_roots SET blocked_code='GENERATION_STORAGE_FAILED'").run()
     expect(await s.revise([], 'synthetic', first.context.mainGenerationRunHandle).done).toMatchObject({
-      error: '没存下来。查磁盘空间、文件夹权限，再点正文上方「重新审稿」。', code: 'GENERATION_STORAGE_FAILED', requests: 0 })
+      error: '没存下来。查磁盘空间、文件夹权限，再点正文上方「整章重审」。', code: 'GENERATION_STORAGE_FAILED', requests: 0 })
   })
 
   it('查停下的原因时读不到记录，仍显示原来的错误', async () => {
@@ -1660,13 +1665,21 @@ describe('修稿停下之后再点一次（#1300）', () => {
     expect(await s.revise([answer(revised)], 'revision-model').done).toEqual({ text: revised, requests: 1 })
   })
 
+  it('合并后的复查满 1 小时：说模型太慢、换模型再点重新复查', async () => {
+    const s = await reviewed()
+    await s.revise([answer(revised)]).done
+    s.merge()
+    s.spendBeforeRequest(HOUR - 100)
+    expect(await s.followUp([hang]).done).toMatchObject({ error: '模型太慢，1 小时没复查完。换个模型再点「重新复查」。', requests: 1 })
+  })
+
   it('合并后的复验取消过或满过 1 小时，重试都能做完，整条审修循环仍然有效', async () => {
     const s = await reviewed()
     await s.revise([answer(revised)]).done
     s.merge()
     const first = s.recheck([hang]); await first.requested; await first.cancel(); await first.done
     s.spendBeforeRequest(HOUR - 100)
-    expect(await s.recheck([hang]).done).toMatchObject({ error: '模型太慢，1 小时没复验完。换模型后点正文上方「重新审稿」。', requests: 1 })
+    expect(await s.recheck([hang]).done).toMatchObject({ error: '模型太慢，1 小时没复验完。换模型后点正文上方「整章重审」。', requests: 1 })
     const findings = s.f.db.prepare('SELECT finding_id,target_id FROM review_findings').all() as { finding_id: string; target_id: string | null }[]
     const result = JSON.stringify({ summary: '复核完成。', items: findings.map(finding => ({ findingId: finding.finding_id,
       targetId: finding.target_id, resolved: true, evidenceQuote: '门闩上的裂纹已经抹平', reason: '已修好。' })) })

@@ -540,11 +540,13 @@ describe('合并后的复查（#1351）', () => {
   const effects = (db: Database.Database) => db.prepare("SELECT COUNT(*) FROM generation_attempts WHERE json_extract(usage_receipt_json,'$.reviewRevisionEffect') IS NOT NULL").pluck().get()
 
   async function confirmReport(db: Database.Database, saved: { id: number; content: string; source: DraftState & { id: number; chapterNumber: number; version: number } },
-    ticked: (item: Record<string, unknown>) => boolean): Promise<Confirmed> {
+    ticked: (item: Record<string, unknown>) => boolean, mark: (item: Record<string, unknown>) => Record<string, unknown> = item => item): Promise<Confirmed> {
     const cycle = ReviewCycleRepository.getByReviewId(saved.id, db)!
-    const items = (JSON.parse(saved.content) as { items: Array<Record<string, unknown>> }).items.map((item, index) => ({
+    const items = (JSON.parse(saved.content) as { items: Array<Record<string, unknown>> }).items.map(mark).map((item, index) => ({
       category: String(item.category), severity: String(item.severity), description: String(item.description),
       ...(item.quote ? { quote: String(item.quote) } : {}), ...(item.goalId ? { goalId: String(item.goalId) } : {}),
+      ...(item.follows ? { follows: item.follows as { item: number; severity: 'error' } } : {}),
+      ...(item.verdict ? { verdict: item.verdict as 'open' } : {}), ...(item.change ? { change: Number(item.change) } : {}),
       findingId: cycle.findings.find(finding => finding.reviewItemIndex === index)?.findingId,
       decision: ticked(item) ? 'apply' as const : 'ignore' as const, origin: 'ai' as const }))
     const snapshot = createHumanConfirmedReviewSnapshot({ sourceReviewId: saved.id, sourceDraft: saved.source, cycleId: cycle.cycleId, summary: '作者确认', authorGuidance: '', items })!
@@ -607,6 +609,44 @@ describe('合并后的复查（#1351）', () => {
     expect(JSON.parse(owner.commitReview(second.commit).content)).toMatchObject({ goalReview: { items: [{ status: 'completed' }] },
       items: [{ verdict: 'open', severity: 'warning', description: '石蜡从哪来没交代。' }, { verdict: 'skipped' }, { goalId: 'ch1:keyEvents:1', severity: 'pass' }] })
     expect(inspectM03ReviewCycles(db)).toEqual({ structureOk: true, unprovable: [] })
+  })
+
+  it('作者把判成已改好的一条标为没改好再修稿合并：快照记着对应关系，下一轮复查按原来的严重度再问它', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(owner, db)
+    const saved = owner.commitReview((await runFollowUp(owner, cycleId, revised, fixedReply)).commit)
+    outputs = [reinforced]
+    const markOpen = (item: Record<string, unknown>) => item.verdict === 'fixed'
+      ? { ...item, severity: (item.follows as { severity: string }).severity, verdict: 'open' } : item
+    const next = await confirmReport(db, savedReview(db, saved.id), item => item.verdict === 'open' || item.change !== undefined, markOpen)
+    expect(next.snapshot.items.map(item => [item.severity, item.verdict, item.follows?.item, item.change, item.decision])).toEqual([
+      ['warning', undefined, undefined, 1, 'apply'], ['warning', 'skipped', 0, undefined, 'ignore'], ['error', 'open', 2, undefined, 'apply']])
+    const revision = await reviseFromConfirmation(owner, next, reinforced)
+    merge(db, revision.id, revised, reinforced)
+    const second = await runFollowUp(owner, latestCycle(db), reinforced, reply([{ id: 1, status: 'fixed', quote: '门闩上的裂纹已用铁箍加固', description: '交代了。' },
+      { id: 2, status: 'open', quote: '门闩上的裂纹已用铁箍加固', description: '还是没交代。' }]), 'follow-up-2')
+    expect(second.prepared.context.followUp!.asked.map(ask => [ask.kind, ask.item, ask.severity, ask.goalId])).toEqual([
+      ['applied', 0, 'warning', undefined], ['applied', 2, 'error', 'ch1:keyEvents:1']])
+    const report = JSON.parse(owner.commitReview(second.commit).content)
+    expect(report.items.filter((item: Record<string, unknown>) => item.follows).map((item: Record<string, unknown>) => [item.verdict, item.follows]))
+      .toEqual(expect.arrayContaining([['open', { item: 2, severity: 'error' }]]))
+    expect(inspectM03ReviewCycles(db)).toEqual({ structureOk: true, unprovable: [] })
+  })
+
+  it('审稿数据标出合并后的循环有没有复查过：没合并不标，合并后是还没复查，复查存下后是已复查', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1')
+    outputs = [firstReport, revised]
+    seedChapter(db)
+    await reviewAndConfirm(owner, db)
+    expect(ReviewCycleRepository.getByReviewId(1, db)).not.toHaveProperty('followUp')
+    const confirmed = await confirmReport(db, savedReview(db, 1), item => item.goalId !== undefined)
+    const saved = await reviseFromConfirmation(owner, confirmed)
+    merge(db, saved.id, source, revised)
+    expect(ReviewCycleRepository.getByReviewId(1, db)).toMatchObject({ revisionStatus: 'merge-committed', followUp: 'none' })
+    await runFollowUp(owner, latestCycle(db), revised, fixedReply, 'unsaved')
+    expect(ReviewCycleRepository.getByReviewId(1, db)!.followUp).toBe('none')
+    const followUp = owner.commitReview((await runFollowUp(owner, latestCycle(db), revised, fixedReply)).commit)
+    expect(ReviewCycleRepository.getByReviewId(1, db)!.followUp).toBe('done')
+    expect(ReviewCycleRepository.getByReviewId(followUp.id, db)).not.toHaveProperty('followUp')
   })
 
   it('导出再恢复后，复查的报告和证明都在、仍验得过；恢复来的旧循环不能再发起复查', async () => {
