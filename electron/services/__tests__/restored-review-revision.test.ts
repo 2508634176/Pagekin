@@ -90,7 +90,8 @@ function ownerFor(root: string, epoch: string) {
     loadModel: id => id === model.id ? model : null,
     dispatch: async (request, options) => {
       const next = outputs.shift()!
-      const text = request.task.purpose === 'refine-from-review' && !next.trimStart().startsWith('{')
+      const purpose = (request as { task?: { purpose?: string } })?.task?.purpose
+      const text = purpose === 'refine-from-review' && !next.trimStart().startsWith('{')
         ? JSON.stringify({ edits: [{ p: 1, op: 'replace', text: next, for: [1] }] })
         : next
       options.onVisible({ kind: 'delta', text })
