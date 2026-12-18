@@ -398,10 +398,12 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
             add('legacy-roster-context', 0, JSON.stringify(legacyContext), 'author-constraint', 'actual preserved legacy evidence and identity baseline');
         }
         if (graphInput) {
-            graphContext = captureGraphGenerationContext(deps.db, graphInput, input, input.graphGenerationKey!, input.graphGenerationContext,
-                input.graphGenerationContext ? provenGraphOwnEventIds(deps.db, input.graphGenerationContext) : [], continuityInputTokens(input.modelReceipt),
-                graphInput.kind === 'state-check' && !input.graphGenerationContext
-                    ? readStateCheckRuns(deps.db, input.projectId).filter(run => run.result.droppedFindings === 0) : []);
+            graphContext = captureGraphGenerationContext(deps.db, graphInput, input, input.graphGenerationKey!, {
+                previous: input.graphGenerationContext,
+                ignoredOwnEventIds: input.graphGenerationContext ? provenGraphOwnEventIds(deps.db, input.graphGenerationContext) : [],
+                continuityInputTokens: continuityInputTokens(input.modelReceipt),
+                readStateCheckHistory: matchingChapters => readStateCheckRuns(deps.db, input.projectId, { matchingChapters }),
+            });
             add('graph-generation-context', 0, JSON.stringify(graphContext), 'author-constraint', 'main captured graph sources and original target baseline');
         }
         if (agentInput) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { recaptureStateCheck, stateCheckScope, stateFindings, type StateCheckMaterial, type StateCheckRun } from '../blueprint-state-check'
+import { parseBlueprintContinuityCheck } from '../blueprint-continuity-check'
+import { buildBlueprintStateCheckTask, recaptureStateCheck, stateCheckScope, stateFindings, type StateCheckMaterial, type StateCheckRun } from '../blueprint-state-check'
 import type { CharacterRelationNode, CharacterStateNode, ContinuityProvenance } from '../character-continuity'
 import type { CharacterStateTextField } from '../character-roster'
 
@@ -22,8 +23,10 @@ function relation(name: string, target: string, value: string, chapter: number):
 }
 const blueprint = (chapterNumber: number, keyEvents: string, characters: string[] = []): Blueprint =>
   ({ chapterNumber, title: `第${chapterNumber}章`, keyEvents, characters } as Blueprint)
+const checked = (material: StateCheckMaterial, droppedFindings = 0): StateCheckRun =>
+  ({ ...material, result: { checkedThroughChapter: Math.max(0, ...material.chapters.map(c => c.chapterNumber)), findings: [], droppedFindings } })
 
-const scope = (nodes: Parameters<typeof stateCheckScope>[0]['nodes'], blueprints: Blueprint[], history: StateCheckMaterial[] = [], after = 3, finalized = [1, 2, 3]) =>
+const scope = (nodes: Parameters<typeof stateCheckScope>[0]['nodes'], blueprints: Blueprint[], history: StateCheckRun[] = [], after = 3, finalized = [1, 2, 3]) =>
   stateCheckScope({ after, blueprints, finalized: new Set(finalized), nodes, history })
 const chapters = (material: StateCheckMaterial) => material.chapters.map(chapter => chapter.chapterNumber)
 const sent = (material: StateCheckMaterial) => material.nodes.map(node => node.eventId)
@@ -48,6 +51,13 @@ describe('stateCheckScope', () => {
     expect(material.nodes.map(node => node.subjectName).sort()).toEqual(['温若', '陆昭', '霍三娘'])
   })
 
+  it('英文姓名与空白差异按大小写折叠和去空白匹配', () => {
+    const injured = state(' Alice ', 'physicalState', 'Broken leg', 2)
+    const item = state('Bob', 'keyItems', 'Lost key', 2)
+    const material = scope([injured, item], [blueprint(4, 'ALICE climbs the tower', [' bob '])])
+    expect(sent(material)).toEqual([injured.eventId, item.eventId])
+  })
+
   it('滑进窗口的章带上出场人物四栏的全部生效值，包括很早以前定下的', () => {
     const nodes = [state('沈青崖', 'powerLevel', '刀法入门', 5), state('沈青崖', 'powerLevel', '刀法小成', 16), state('沈青崖', 'keyItems', '雁翎刀', 1),
       state('沈青崖', 'physicalState', '右肩擦伤', 33)]
@@ -65,28 +75,82 @@ describe('stateCheckScope', () => {
     const rows = [4, 5].map(chapter => blueprint(chapter, '温若探水'))
     const first = scope([dead], rows)
     expect(chapters(first)).toEqual([4, 5])
-    expect(scope([dead], rows, [first])).toEqual({ chapters: [], nodes: [] })
+    expect(scope([dead], rows, [checked(first)])).toEqual({ chapters: [], nodes: [] })
+  })
+
+  it('含丢弃条目的不完整运行不算对过，下次仍带上', () => {
+    const rows = [4, 5].map(chapter => blueprint(chapter, '温若探水'))
+    const first = scope([dead], rows)
+    expect(sent(scope([dead], rows, [checked(first, 1)]))).toEqual([dead.eventId])
+  })
+
+  it('带 untilChapter 的节点只算对过了生效章，失效章之后不算对过', () => {
+    const oldState = state('温若', 'physicalState', '重伤', 2)
+    const healed = state('温若', 'physicalState', '伤愈', 5, { kind: 'author', operationId: '作者改' })
+    const rows = [blueprint(4, '温若渡河'), blueprint(5, '温若探水')]
+    const first = scope([oldState, healed], rows)
+    const frozenOld = first.nodes.find(node => node.eventId === oldState.eventId)!
+    expect(frozenOld).toMatchObject({ fromChapter: 3, untilChapter: 5 })
+    expect(scope([oldState], rows, [checked(first)])).toMatchObject({ chapters: [{ chapterNumber: 5 }], nodes: [{ eventId: oldState.eventId }] })
+  })
+
+  it('采纳节点来源章未定稿时，先隐藏后生效不会误标提前失效，并能通过解析校验', () => {
+    const base = state('温若', 'keyItems', '残纸', 2)
+    const adopted = state('温若', 'physicalState', '重伤卧床', 4, {
+      kind: 'adopted', operationId: '采纳5',
+      source: { finalizationId: '定稿5', draftId: 5, chapterNumber: 5, contentHash: 'h' },
+    })
+    const rows = [4, 5, 6].map(chapter => blueprint(chapter, '温若在船头打斗'))
+    const material = scope([base, adopted], rows)
+    const frozenAdopted = material.nodes.find(node => node.eventId === adopted.eventId)!
+    expect(frozenAdopted.fromChapter).toBe(6)
+    expect(frozenAdopted.untilChapter).toBeUndefined()
+    const index = material.nodes.findIndex(node => node.eventId === adopted.eventId)
+    const parsed = parseBlueprintContinuityCheck(
+      JSON.stringify({ findings: [{ chapterNumber: 6, eventIds: [`e${index + 1}`], issue: '重伤卧床却在打斗。', suggestion: '删去打斗。' }] }),
+      material.chapters, material.nodes,
+    )
+    expect(parsed.droppedFindings).toBe(0)
+    expect(parsed.findings).toHaveLength(1)
+  })
+
+  it('派生关系先被同值作者关系隐藏、后因作者清空重新露出时，生效起章抬到重露章且不误失效', () => {
+    const derivedRel = relation('顾南', '秦霜', '死敌', 2)
+    const authorSame: CharacterRelationNode = { ...relation('顾南', '秦霜', '死敌', 3), relationshipId: 'author:1',
+      provenance: { kind: 'author', operationId: '作者1' }, draftId: null }
+    const authorCleared: CharacterRelationNode = { ...relation('顾南', '秦霜', '', 5), relationshipId: 'author:1',
+      provenance: { kind: 'author', operationId: '作者2' }, draftId: null }
+    const derivedLater = relation('顾南', '秦霜', '和解', 5)
+    const rows = [3, 4, 5, 6].map(chapter => blueprint(chapter, '顾南与秦霜同行'))
+    const exposed = scope([derivedRel, authorSame, authorCleared], rows, [], 2, [1, 2])
+    const frozenRel = exposed.nodes.find(node => node.eventId === derivedRel.eventId)!
+    expect(frozenRel.fromChapter).toBe(5)
+    expect(frozenRel.untilChapter).toBeUndefined()
+    const superseded = scope([derivedRel, authorSame, authorCleared, derivedLater], rows, [], 2, [1, 2])
+    const frozenUntil = superseded.nodes.find(node => node.eventId === derivedRel.eventId)!
+    expect(frozenUntil.fromChapter).toBe(5)
+    expect(frozenUntil.untilChapter).toBe(6)
   })
 
   it('新滑进窗口的那一章没和旧状态比过，仍然要查', () => {
     const rows = [4, 5, 6, 7, 8, 9].map(chapter => blueprint(chapter, '温若探水'))
     const first = scope([dead], rows)
     expect(chapters(first)).toEqual([4, 5, 6, 7, 8])
-    const next = scope([dead], rows, [first], 4, [1, 2, 3, 4])
+    const next = scope([dead], rows, [checked(first)], 4, [1, 2, 3, 4])
     expect(chapters(next)).toEqual([9])
     expect(sent(next)).toEqual([dead.eventId])
   })
 
   it('蓝图改过的章，以前对过的不算', () => {
     const first = scope([dead], [blueprint(4, '温若探水')])
-    expect(chapters(scope([dead], [blueprint(4, '温若掌舵')], [first]))).toEqual([4])
+    expect(chapters(scope([dead], [blueprint(4, '温若掌舵')], [checked(first)]))).toEqual([4])
   })
 
   it('重新定稿前面的章，新定稿的节点算新变化', () => {
     const rows = [blueprint(6, '温若探水')]
     const first = scope([dead], rows, [], 5, [1, 2, 3, 4, 5])
     const redone = state('温若', 'physicalState', '已死亡，胸口中箭。', 3, finalizedIn(3, '定稿3重写'))
-    const next = scope([redone], rows, [first], 5, [1, 2, 3, 4, 5])
+    const next = scope([redone], rows, [checked(first)], 5, [1, 2, 3, 4, 5])
     expect(sent(next)).toEqual([redone.eventId])
   })
 
@@ -94,13 +158,29 @@ describe('stateCheckScope', () => {
     const rows = [blueprint(6, '温若探水')]
     const first = scope([dead], rows, [], 5, [1, 2, 3, 4, 5])
     const adopted = state('温若', 'keyItems', '祖父的残纸', 4, { kind: 'adopted', operationId: '采纳' })
-    expect(sent(scope([dead, adopted], rows, [first], 5, [1, 2, 3, 4, 5]))).toEqual([adopted.eventId])
+    expect(sent(scope([dead, adopted], rows, [checked(first)], 5, [1, 2, 3, 4, 5]))).toEqual([adopted.eventId])
   })
 
   it('同一栏后来又变了：带新的那条，旧的不带', () => {
     const healed = state('裴远舟', 'physicalState', '伤已痊愈', 3)
     const material = scope([state('裴远舟', 'physicalState', '腰侧中刀', 2), healed], [blueprint(4, '裴远舟撑篙')])
     expect(sent(material)).toEqual([healed.eventId])
+  })
+})
+
+describe('buildBlueprintStateCheckTask', () => {
+  it('按写作语言选独立提示词并序列化蓝图与时间线', () => {
+    const dead = state('温若', 'physicalState', '已死', 3)
+    const material = scope([dead], [blueprint(4, '温若探水')])
+    const zh = buildBlueprintStateCheckTask({ writingLanguage: 'zh-CN', ...material })
+    const en = buildBlueprintStateCheckTask({ writingLanguage: 'en-US', ...material })
+    expect(zh).toMatchObject({ purpose: 'blueprint-state-check', reasoningStage: 'planning', output: 'structured-data' })
+    expect(zh.messages[0]!.content).toContain('蓝图自己写明这条状态已经变了')
+    expect(en.messages[0]!.content).toContain('the blueprint itself says this state has already changed')
+    expect(JSON.parse(zh.messages[1]!.content)).toMatchObject({
+      chapters: [{ chapterNumber: 4 }],
+      timeline: [{ id: 'e1', character: '温若', aspect: 'physicalState', value: '已死', appliesFrom: 4 }],
+    })
   })
 })
 
@@ -170,6 +250,21 @@ describe('stateFindings', () => {
   it('同一章同一个人同一栏只留最新一条运行里的那条', () => {
     const shown = stateFindings([run(frozen, 5, [dead.eventId], '新的说法'), run(frozen, 5, [dead.eventId], '旧的说法')], current)
     expect(shown.map(finding => finding.issue)).toEqual(['新的说法'])
+  })
+
+  it('同一条发现合并多个 points 时保留全部问题句', () => {
+    const multi: StateCheckRun = {
+      ...frozen,
+      result: {
+        checkedThroughChapter: 5,
+        droppedFindings: 0,
+        findings: [{ chapterNumber: 5, eventIds: [dead.eventId], points: [
+          { issue: '温若已死却在探水。', suggestion: '删去探水。' },
+          { issue: '温若已死却在呼喊同伴。', suggestion: '改成陆昭呼喊。' },
+        ] }],
+      },
+    }
+    expect(stateFindings([multi], current)[0]!.issue).toBe('温若已死却在探水。 温若已死却在呼喊同伴。')
   })
 
   it('同一条提醒引用同对人物多条关系节点时，subjects 与 stableFactKeys 一一去重', () => {

@@ -17,6 +17,7 @@ import { getBuiltinPromptTemplate } from '../../../src/services/builtin-prompt-t
 import { readBuiltinWritingSkill } from '../../../src/shared/builtin-writing-skills'
 import { renderPlotOutlineSynopsis } from '../../../src/shared/plot-outline-contract'
 import { ProjectCoreRepository, type ProjectCoreSynopsisCommitRequest } from '../../repositories/project-core-repository'
+import { captureGraphGenerationContext } from '../graph-generation-source'
 
 vi.mock('../../database', async original => ({ ...await original<typeof import('../../database')>(), getProjectDb: vi.fn() }))
 const Database = createRequire(import.meta.url)('better-sqlite3') as typeof import('better-sqlite3')
@@ -298,4 +299,29 @@ it('长书规模：300 章蓝图、3000 多条节点、12 条检查记录与 200
   })()
   f.reopen()
   expect(f.owner().listStateFindings().map(finding => finding.chapterNumber)).toEqual([2, 3, 4, 5, 6])
+})
+
+it('第 3 章又跑了 12 次检查后，未改动的第 2 章有效提醒仍不会过期消失', async () => {
+  const f = fixture()
+  f.reply(found(2))
+  await f.check('state-check:第2章初查')
+  f.reply(found(3))
+  for (let i = 1; i <= 12; i++) {
+    f.db.prepare('UPDATE blueprints SET key_events=? WHERE chapter_number=3').run(`温若在船头探水第${i}版`)
+    await f.check(`state-check:第3章改版${i}`)
+  }
+  expect(f.owner().listStateFindings().map(finding => finding.chapterNumber)).toEqual([2, 3])
+})
+
+it('来源校验失败时不提前读取状态检查历史', () => {
+  const f = fixture()
+  const readStateCheckHistory = vi.fn(() => [])
+  expect(() => captureGraphGenerationContext(
+    f.db,
+    { kind: 'state-check', finalizationId: '不存在的定稿' },
+    { projectId: 'project', epoch: 'epoch-1' },
+    'key-1',
+    { readStateCheckHistory },
+  )).toThrow('GENERATION_GRAPH_FINALIZATION_REQUIRED')
+  expect(readStateCheckHistory).not.toHaveBeenCalled()
 })

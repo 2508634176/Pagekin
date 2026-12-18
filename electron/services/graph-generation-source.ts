@@ -5,9 +5,9 @@ import { resolveWritingLanguage } from '../../src/shared/writing-language'
 import { buildPlotTreeTask } from '../../src/shared/plot-tree-generation-pure'
 import { buildNarrativeThreadEventTask, buildNarrativeThreadPlanTask } from '../../src/shared/narrative-thread-generation-pure'
 import { narrativeThreadView } from '../../src/shared/narrative-thread'
-import { buildBlueprintContinuityCheckTask, selectContinuityCheckScope } from '../../src/shared/blueprint-continuity-check'
+import { buildBlueprintContinuityCheckTask, selectContinuityCheckScope, type ContinuityCheckChapter } from '../../src/shared/blueprint-continuity-check'
 import { buildBlueprintContinuitySuggestTask } from '../../src/shared/blueprint-continuity-suggest'
-import { buildBlueprintStateCheckTask, recaptureStateCheck, stateCheckScope, type StateCheckMaterial } from '../../src/shared/blueprint-state-check'
+import { buildBlueprintStateCheckTask, recaptureStateCheck, stateCheckScope, stateCheckWindow, type StateCheckRun } from '../../src/shared/blueprint-state-check'
 import { PlotTreeRepository } from '../repositories/plot-tree-repository'
 import { NarrativeThreadRepository } from '../repositories/narrative-thread-repository'
 import { BlueprintRepository } from '../repositories/blueprint-repository'
@@ -30,9 +30,16 @@ export function validateGraphGenerationInput(input: GraphGenerationInput): Graph
   return structuredClone(input)
 }
 
+export interface CaptureGraphGenerationOptions {
+  previous?: GraphGenerationContext
+  ignoredOwnEventIds?: readonly number[]
+  continuityInputTokens?: number
+  readStateCheckHistory?: (matchingChapters: ReadonlyMap<number, ContinuityCheckChapter>) => readonly StateCheckRun[]
+}
+
 export function captureGraphGenerationContext(db: Database.Database, input: GraphGenerationInput,
-  scope: { projectId: string; epoch: string }, key: string, previous?: GraphGenerationContext,
-  ignoredOwnEventIds: readonly number[] = [], continuityInputTokens = Infinity, stateCheckHistory: readonly StateCheckMaterial[] = []): GraphGenerationContext {
+  scope: { projectId: string; epoch: string }, key: string, options: CaptureGraphGenerationOptions = {}): GraphGenerationContext {
+  const { previous, ignoredOwnEventIds = [], continuityInputTokens = Infinity, readStateCheckHistory } = options
   const valid = validateGraphGenerationInput(input)
   if (!nonempty(scope.projectId) || !nonempty(scope.epoch) || !nonempty(key)
     || ignoredOwnEventIds.some(id => !positive(id)) || new Set(ignoredOwnEventIds).size !== ignoredOwnEventIds.length
@@ -58,9 +65,13 @@ export function captureGraphGenerationContext(db: Database.Database, input: Grap
   if (valid.kind === 'state-check') {
     const after = replacedChapter(db, valid.finalizationId)
     const blueprints = BlueprintRepository.getAll(db), nodes = SummaryRepository.readContinuityNodesForPreflight(db)
-    const material = previous?.kind === 'state-check' ? recaptureStateCheck(previous, blueprints, nodes)
-      : stateCheckScope({ after, blueprints, finalized: finalizedChapters(db), nodes, history: stateCheckHistory })
-    if (!previous && material.chapters.length === 0) throw new Error('GENERATION_GRAPH_STATE_CHECK_NOTHING_NEW')
+    if (previous?.kind === 'state-check') return { ...base, kind: 'state-check', ...recaptureStateCheck(previous, blueprints, nodes) }
+    const finalized = finalizedChapters(db)
+    const window = stateCheckWindow(blueprints, after, finalized)
+    if (window.length === 0) throw new Error('GENERATION_GRAPH_STATE_CHECK_NOTHING_NEW')
+    const history = readStateCheckHistory?.(new Map(window.map(chapter => [chapter.chapterNumber, chapter]))) ?? []
+    const material = stateCheckScope({ after, blueprints, finalized, nodes, history })
+    if (material.chapters.length === 0) throw new Error('GENERATION_GRAPH_STATE_CHECK_NOTHING_NEW')
     return { ...base, kind: 'state-check', ...material }
   }
   if (valid.kind === 'continuity' || valid.kind === 'continuity-suggest') {

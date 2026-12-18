@@ -57,7 +57,8 @@ import { FinalizedCharacterEvidenceError, parseFinalizedCharacterStateResponse, 
 import type { GraphGenerationChannels, GraphGenerationInput, GraphGenerationRecovery } from '../../src/shared/graph-generation'
 import { GraphGeneration, readStateCheckRuns } from './graph-generation'
 import { SummaryRepository } from '../repositories/summary-repository'
-import { STATE_CHECK_FINDING_RUNS, stateFindings, type StateFinding } from '../../src/shared/blueprint-state-check'
+import { continuityCheckChapter } from '../../src/shared/blueprint-continuity-check'
+import { stateFindings, type StateFinding } from '../../src/shared/blueprint-state-check'
 import { BlueprintSuggestionRepository, patchedFields } from '../repositories/blueprint-suggestion-repository'
 import type { ContinuitySuggestionList } from '../../src/shared/blueprint-continuity-suggest'
 import type { LegacyRosterGenerationChannels, LegacyRosterGenerationRecovery } from '../../src/shared/legacy-roster-generation'
@@ -161,7 +162,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   const draftEffects = new GenerationDraftEffects(deps.database, repository)
   const runLeases = new Map<string, string>()
   const volatileReceipts = new Map<string, GenerationExecutionReceipt>()
-  const pending = new Map<string, { hash: string; promise: Promise<MainGenerationExecuteReceipt> }>()
+  const pending = new Map<string, { hash: string; operation: unknown; promise: Promise<MainGenerationExecuteReceipt> }>()
   const preparations = new Map<string, { binding: RunBinding; knowledgeSnapshot: GenerationKnowledgeSnapshotV2 }>()
   const learnedWindows = new Map<string, number>()
   let closed = false
@@ -737,7 +738,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (snapshot) deps.onSnapshot?.(snapshot)
     return outcomeOf(receipt, task)
     })()
-    pending.set(key, { hash: requestHash, promise: operation })
+    pending.set(key, { hash: requestHash, operation: run.binding.sourceManifest.operation, promise: operation })
     try { return await operation } finally { pending.delete(key) }
   }
   const retryDraftShortOutline = async (request: GenerationOwnerChannels['generation:retry-draft-short-outline']['args'][0]) => {
@@ -822,8 +823,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (outline?.cursor.kind !== 'complete' || !outline.composition) return false
     return plotOutlineTargetCurrent(run, outline, renderPlotOutlineRange(outline.composition.text, outline.range, outline.sourceExpected))
   }
-  const projectGenerationInFlight = () => [...pending.keys()].some(key => repository.get(JSON.parse(key)[0]).binding.sourceManifest.operation !== graphOperations['state-check'])
-    || !!deps.database.prepare(`SELECT 1 FROM generation_attempts a JOIN generation_runs r ON r.run_id=a.run_id JOIN generation_roots g ON g.root_action_id=r.root_action_id
+  const projectGenerationInFlight = () => [...pending.values()].some(entry => entry.operation !== graphOperations['state-check'])
+    || !!deps.database.prepare(`SELECT 1 FROM generation_attempts a JOIN generation_roots g ON g.root_action_id=a.root_action_id
       WHERE json_extract(a.attempt_json,'$.status') IN ('reserved','dispatch-marked') AND json_extract(g.action_json,'$.operation') IS NOT ? LIMIT 1`).get(graphOperations['state-check'])
   const planningContinuation = (run: DurableGenerationRun): PlanningContinuation | undefined => {
     if (repository.isPrivatePlanningHistory(run.runId)) return undefined
@@ -1421,10 +1422,15 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     },
     listStateFindings: (): StateFinding[] => {
       assertCurrent()
-      const runs = readStateCheckRuns(deps.database, deps.projectId, STATE_CHECK_FINDING_RUNS)
+      if (repository.runsOfOperation(graphOperations['state-check'], deps.projectId).length === 0) return []
+      const finalized = finalizedChapters(deps.database)
+      const blueprints = BlueprintRepository.getAll(deps.database)
+      const matchingChapters = new Map(blueprints.filter(row => !finalized.has(row.chapterNumber))
+        .map(row => [row.chapterNumber, continuityCheckChapter(row)]))
+      if (matchingChapters.size === 0) return []
+      const runs = readStateCheckRuns(deps.database, deps.projectId, { matchingChapters })
       if (!runs.some(run => run.result.findings.length > 0)) return []
-      return stateFindings(runs, { blueprints: BlueprintRepository.getAll(deps.database), finalized: finalizedChapters(deps.database),
-        nodes: SummaryRepository.readContinuityNodesForPreflight(deps.database) })
+      return stateFindings(runs, { blueprints, finalized, nodes: SummaryRepository.readContinuityNodesForPreflight(deps.database) })
     },
     decideContinuitySuggestion: (request: GraphGenerationChannels['graph-generation:decide-suggestion']['args'][0]) => {
       assertCurrent()

@@ -70,7 +70,7 @@ function nodesInForce(nodes: readonly ContinuityNode[], chapter: number): Contin
   return [...states, ...relations.flatMap(pair => pair.lines)].filter(node => continuityBasis(node) !== null)
 }
 
-function continuityCheckNode(node: ContinuityNode): ContinuityCheckNode {
+export function continuityCheckNode(node: ContinuityNode): ContinuityCheckNode {
   return {
     eventId: node.eventId,
     since: continuityBasis(node)!.since,

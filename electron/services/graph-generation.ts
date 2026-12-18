@@ -5,7 +5,7 @@ import type { MainGenerationRunHandle } from '../../src/services/generation/gene
 import type { GenerationTask } from '../../src/services/generation/generation-harness'
 import { derivePlotTreeSnapshot } from '../../src/shared/plot-tree-generation-pure'
 import { parseNarrativeThreadPlanCandidates, parseNarrativeThreadEventCandidates } from '../../src/shared/narrative-thread-generation-pure'
-import { parseBlueprintContinuityCheck } from '../../src/shared/blueprint-continuity-check'
+import { parseBlueprintContinuityCheck, type ContinuityCheckChapter } from '../../src/shared/blueprint-continuity-check'
 import { parseBlueprintContinuitySuggest } from '../../src/shared/blueprint-continuity-suggest'
 import type { StateCheckRun } from '../../src/shared/blueprint-state-check'
 import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
@@ -154,7 +154,28 @@ export function provenGraphOwnEventIds(db: Database.Database, context: GraphGene
   return new GraphGeneration(db, runs, context.projectId).ownEventIds(run)
 }
 
-export function readStateCheckRuns(db: Database.Database, projectId: string, limit = Infinity): StateCheckRun[] {
+export interface ReadStateCheckRunsOptions {
+  matchingChapters?: ReadonlyMap<number, ContinuityCheckChapter>
+  limit?: number
+}
+
+function matchesFrozenChapter(run: DurableGenerationRun, snapshots: ReadonlyMap<number, string>): boolean {
+  const raw = run.binding.sourceManifest.graphGenerationContext as { kind?: unknown; chapters?: unknown } | undefined
+  if (raw?.kind !== 'state-check' || !Array.isArray(raw.chapters)) return false
+  return raw.chapters.some(chapter => {
+    const number = (chapter as { chapterNumber?: unknown } | null)?.chapterNumber
+    if (typeof number !== 'number') return false
+    const expected = snapshots.get(number)
+    return expected !== undefined && JSON.stringify(chapter) === expected
+  })
+}
+
+export function readStateCheckRuns(db: Database.Database, projectId: string, options: ReadStateCheckRunsOptions = {}): StateCheckRun[] {
+  const limit = options.limit ?? Infinity
+  const snapshots = options.matchingChapters
+    ? new Map([...options.matchingChapters].map(([chapterNumber, chapter]) => [chapterNumber, JSON.stringify(chapter)]))
+    : null
+  if (snapshots && snapshots.size === 0) return []
   const runs = new GenerationRunRepository(() => db), graphs = new GraphGeneration(db, runs, projectId)
   const ids = runs.runsOfOperation(graphGenerationOperations['state-check'], projectId).reverse()
   const readArtifact = db.prepare("SELECT artifact_id AS artifactId,revision,json_extract(artifact_json,'$.textHash') AS textHash FROM generation_artifacts WHERE run_id=? AND status!='discarded' ORDER BY revision DESC, rowid DESC LIMIT 1")
@@ -167,6 +188,7 @@ export function readStateCheckRuns(db: Database.Database, projectId: string, lim
       if (!artifact || countAttempts.get(runId) !== 1) continue
       const run = runs.get(runId)
       if (run.binding.projectId !== projectId) continue
+      if (snapshots && !matchesFrozenChapter(run, snapshots)) continue
       const { context, result } = graphs.proven(run, artifact)
       if (context.kind === 'state-check' && result.kind === 'state-check') found.push({ chapters: context.chapters, nodes: context.nodes, result })
     } catch { continue }

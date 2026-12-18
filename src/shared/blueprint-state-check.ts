@@ -1,9 +1,13 @@
 import { continuityBasis } from './blueprint-relation-conflict'
 import {
-  continuityCheckChapter, continuityTimeline, isChapterAsChecked,
+  continuityCheckChapter, continuityCheckNode, continuityTimeline, isChapterAsChecked,
   type ContinuityCheckChapter, type ContinuityCheckNode, type ContinuityCheckResult,
 } from './blueprint-continuity-check'
-import { firstVisibleChapter, knownBeforeWriting, latestNodesBefore, type ContinuityNode } from './character-continuity'
+import {
+  knownBeforeWriting, latestNodesBefore,
+  type CharacterRelationNode, type CharacterStateNode, type ContinuityNode,
+} from './character-continuity'
+import { characterRosterIdentityKey } from './character-roster'
 import type { DatabaseChannels } from './ipc-channels'
 import { writingLanguageText, type WritingLanguage } from './writing-language'
 
@@ -11,8 +15,9 @@ type BlueprintData = DatabaseChannels['db:blueprint-get-all']['return'][number]
 
 export const STATE_CHECK_ASPECTS = ['physicalState', 'keyItems', 'powerLevel', 'relation'] as const
 export type StateCheckAspect = typeof STATE_CHECK_ASPECTS[number]
+export type StateCheckStateAspect = Exclude<StateCheckAspect, 'relation'>
+export type StateCheckContinuityNode = (CharacterStateNode & { aspect: StateCheckStateAspect }) | CharacterRelationNode
 export const STATE_CHECK_WINDOW = 5
-export const STATE_CHECK_FINDING_RUNS = 12
 
 export interface StateCheckMaterial {
   chapters: ContinuityCheckChapter[]
@@ -23,11 +28,9 @@ export interface StateCheckRun extends StateCheckMaterial {
   result: ContinuityCheckResult
 }
 
-export interface StateFindingSubject {
-  subjectId: string
-  aspect: StateCheckAspect
-  targetId?: string
-}
+export type StateFindingSubject =
+  | { subjectId: string; aspect: StateCheckStateAspect }
+  | { subjectId: string; aspect: 'relation'; targetId: string }
 
 export interface StateFinding {
   chapterNumber: number
@@ -38,47 +41,57 @@ export interface StateFinding {
   stableFactKeys: string[]
 }
 
-const tracked: ReadonlySet<string> = new Set(STATE_CHECK_ASPECTS)
+const stateAspects: ReadonlySet<string> = new Set<StateCheckStateAspect>(['physicalState', 'keyItems', 'powerLevel'])
+const isStateCheckStateNode = (node: CharacterStateNode): node is CharacterStateNode & { aspect: StateCheckStateAspect } =>
+  stateAspects.has(node.aspect)
 
-export function stateNodesInForce(nodes: readonly ContinuityNode[], chapter: number): ContinuityNode[] {
+export function stateNodesInForce(nodes: readonly ContinuityNode[], chapter: number): StateCheckContinuityNode[] {
   const { states, relations } = latestNodesBefore(knownBeforeWriting(nodes, chapter), chapter)
-  return [...states, ...relations.flatMap(pair => pair.lines)]
-    .filter(node => tracked.has(node.aspect) && continuityBasis(node) !== null)
+  return [
+    ...states.filter(isStateCheckStateNode),
+    ...relations.flatMap(pair => pair.lines),
+  ].filter(node => continuityBasis(node) !== null)
 }
 
 const CHAPTER_TEXT = ['title', 'role', 'purpose', 'keyEvents', 'suspenseHook', 'userGuidance', 'notes'] as const
 
 function mentions(chapter: ContinuityCheckChapter, name: string): boolean {
-  return name.trim() !== '' && (chapter.characters.includes(name) || CHAPTER_TEXT.some(field => chapter[field].includes(name)))
+  const needle = characterRosterIdentityKey(name)
+  return needle !== '' && (
+    chapter.characters.some(item => characterRosterIdentityKey(item) === needle)
+    || CHAPTER_TEXT.some(field => chapter[field].toLocaleLowerCase('en-US').includes(needle))
+  )
 }
 
-const appears = (chapter: ContinuityCheckChapter, node: ContinuityNode) =>
+const appears = (chapter: ContinuityCheckChapter, node: StateCheckContinuityNode) =>
   mentions(chapter, node.subjectName) || node.aspect === 'relation' && mentions(chapter, node.targetName)
 
-function checkNode(node: ContinuityNode): ContinuityCheckNode {
-  return {
-    eventId: node.eventId,
-    since: continuityBasis(node)!.since,
-    fromChapter: firstVisibleChapter(node),
-    subjectName: node.subjectName,
-    aspect: node.aspect,
-    ...(node.aspect === 'relation' ? { targetName: node.targetName } : {}),
-    value: node.value,
-  }
+interface ChapterInForce {
+  chapter: ContinuityCheckChapter
+  inForce: StateCheckContinuityNode[]
+  ids: ReadonlySet<string>
 }
 
-function material(chapters: readonly ContinuityCheckChapter[], nodes: readonly ContinuityNode[],
-  pick: (chapter: ContinuityCheckChapter, inForce: ContinuityNode[]) => ContinuityNode[]): StateCheckMaterial {
-  const inForce = chapters.map(chapter => ({ chapterNumber: chapter.chapterNumber, nodes: stateNodesInForce(nodes, chapter.chapterNumber) }))
+function material(
+  entries: readonly ChapterInForce[],
+  pick: (chapter: ContinuityCheckChapter, inForce: StateCheckContinuityNode[]) => readonly StateCheckContinuityNode[],
+): StateCheckMaterial {
   const kept = new Map<string, ContinuityCheckNode>()
-  chapters.forEach((chapter, index) => {
-    for (const node of pick(chapter, inForce[index]!.nodes)) if (!kept.has(node.eventId)) kept.set(node.eventId, checkNode(node))
-  })
+  for (const entry of entries) {
+    for (const node of pick(entry.chapter, entry.inForce)) {
+      if (!kept.has(node.eventId)) kept.set(node.eventId, continuityCheckNode(node))
+    }
+  }
   return {
-    chapters: [...chapters],
+    chapters: entries.map(entry => entry.chapter),
     nodes: [...kept.values()].map(node => {
-      const until = inForce.find(entry => entry.chapterNumber >= node.fromChapter && !entry.nodes.some(item => item.eventId === node.eventId))?.chapterNumber
-      return until === undefined ? node : { ...node, untilChapter: until }
+      const firstActive = entries.find(entry => entry.ids.has(node.eventId))?.chapter.chapterNumber
+      if (firstActive === undefined) return node
+      const hiddenBeforeActive = entries.some(entry => entry.chapter.chapterNumber >= node.fromChapter
+        && entry.chapter.chapterNumber < firstActive && !entry.ids.has(node.eventId))
+      const fromChapter = hiddenBeforeActive ? Math.max(node.fromChapter, firstActive) : node.fromChapter
+      const until = entries.find(entry => entry.chapter.chapterNumber > firstActive && !entry.ids.has(node.eventId))?.chapter.chapterNumber
+      return { ...node, fromChapter, ...(until === undefined ? {} : { untilChapter: until }) }
     }),
   }
 }
@@ -86,14 +99,24 @@ function material(chapters: readonly ContinuityCheckChapter[], nodes: readonly C
 const comparedWith = (node: ContinuityCheckNode, chapter: number) =>
   node.fromChapter <= chapter && (node.untilChapter === undefined || chapter < node.untilChapter)
 
-function checkedFor(chapter: ContinuityCheckChapter, history: readonly StateCheckMaterial[]): Set<string> {
+function checkedFor(chapter: ContinuityCheckChapter, history: readonly StateCheckRun[]): Set<string> {
   const ids = new Set<string>()
+  const snapshot = JSON.stringify(chapter)
   for (const run of history) {
+    if (run.result.droppedFindings > 0) continue
     const frozen = run.chapters.find(item => item.chapterNumber === chapter.chapterNumber)
-    if (!frozen || JSON.stringify(frozen) !== JSON.stringify(chapter)) continue
+    if (!frozen || JSON.stringify(frozen) !== snapshot) continue
     for (const node of run.nodes) if (comparedWith(node, chapter.chapterNumber)) ids.add(node.eventId)
   }
   return ids
+}
+
+export function stateCheckWindow(blueprints: readonly BlueprintData[], after: number, finalized: ReadonlySet<number>): ContinuityCheckChapter[] {
+  return blueprints
+    .filter(row => row.chapterNumber > after && !finalized.has(row.chapterNumber))
+    .sort((left, right) => left.chapterNumber - right.chapterNumber)
+    .slice(0, STATE_CHECK_WINDOW)
+    .map(continuityCheckChapter)
 }
 
 export function stateCheckScope(input: {
@@ -101,25 +124,33 @@ export function stateCheckScope(input: {
   blueprints: readonly BlueprintData[]
   finalized: ReadonlySet<number>
   nodes: readonly ContinuityNode[]
-  history: readonly StateCheckMaterial[]
+  history: readonly StateCheckRun[]
 }): StateCheckMaterial {
-  const window = input.blueprints.filter(row => row.chapterNumber > input.after && !input.finalized.has(row.chapterNumber))
-    .sort((left, right) => left.chapterNumber - right.chapterNumber).slice(0, STATE_CHECK_WINDOW).map(continuityCheckChapter)
-  const pick = (chapter: ContinuityCheckChapter, inForce: ContinuityNode[]) => {
+  const window = stateCheckWindow(input.blueprints, input.after, input.finalized)
+  const picked = new Map<number, StateCheckContinuityNode[]>()
+  const wanted: ChapterInForce[] = []
+  for (const chapter of window) {
+    const inForce = stateNodesInForce(input.nodes, chapter.chapterNumber)
     const checked = checkedFor(chapter, input.history)
-    return inForce.filter(node => !checked.has(node.eventId) && appears(chapter, node))
+    const fresh = inForce.filter(node => !checked.has(node.eventId) && appears(chapter, node))
+    if (fresh.length === 0) continue
+    picked.set(chapter.chapterNumber, fresh)
+    wanted.push({ chapter, inForce, ids: new Set(inForce.map(node => node.eventId)) })
   }
-  const wanted = window.filter(chapter => pick(chapter, stateNodesInForce(input.nodes, chapter.chapterNumber)).length > 0)
-  return material(wanted, input.nodes, pick)
+  return material(wanted, chapter => picked.get(chapter.chapterNumber)!)
 }
 
 export function recaptureStateCheck(frozen: StateCheckMaterial, blueprints: readonly BlueprintData[], nodes: readonly ContinuityNode[]): StateCheckMaterial {
   const order = new Map(frozen.nodes.map((node, index) => [node.eventId, index]))
-  const current = frozen.chapters.flatMap(chapter => {
-    const row = blueprints.find(item => item.chapterNumber === chapter.chapterNumber)
-    return row ? [continuityCheckChapter(row)] : []
+  const byChapter = new Map(blueprints.map(row => [row.chapterNumber, row]))
+  const entries: ChapterInForce[] = frozen.chapters.flatMap(chapter => {
+    const row = byChapter.get(chapter.chapterNumber)
+    if (!row) return []
+    const current = continuityCheckChapter(row)
+    const inForce = stateNodesInForce(nodes, current.chapterNumber)
+    return [{ chapter: current, inForce, ids: new Set(inForce.map(node => node.eventId)) }]
   })
-  const rebuilt = material(current, nodes, (_chapter, inForce) => inForce.filter(node => order.has(node.eventId)))
+  const rebuilt = material(entries, (_chapter, inForce) => inForce.filter(node => order.has(node.eventId)))
   return { ...rebuilt, nodes: [...rebuilt.nodes].sort((left, right) => order.get(left.eventId)! - order.get(right.eventId)!) }
 }
 
@@ -157,7 +188,9 @@ export function buildBlueprintStateCheckTask(input: { writingLanguage: WritingLa
   }
 }
 
-const factKey = (subject: StateFindingSubject) => ['state', subject.subjectId, subject.aspect, ...(subject.targetId ? [subject.targetId] : [])].join(':')
+const factKey = (subject: StateFindingSubject) => subject.aspect === 'relation'
+  ? `state:${subject.subjectId}:relation:${subject.targetId}`
+  : `state:${subject.subjectId}:${subject.aspect}`
 
 export function stateFindings(runs: readonly StateCheckRun[], current: {
   blueprints: readonly BlueprintData[]
@@ -165,11 +198,37 @@ export function stateFindings(runs: readonly StateCheckRun[], current: {
   nodes: readonly ContinuityNode[]
 }): StateFinding[] {
   const blueprints = new Map(current.blueprints.map(row => [row.chapterNumber, row]))
-  const inForce = new Map<number, Map<string, ContinuityNode>>()
-  const nodesAt = (chapter: number) => {
-    let found = inForce.get(chapter)
-    if (!found) inForce.set(chapter, found = new Map(stateNodesInForce(current.nodes, chapter).map(node => [node.eventId, node])))
-    return found
+  const byEventId = new Map<string, StateCheckContinuityNode>()
+  const statesBySubject = new Map<string, CharacterStateNode[]>()
+  const relations: CharacterRelationNode[] = []
+  for (const node of current.nodes) {
+    if (node.aspect === 'relation') {
+      relations.push(node)
+      if (continuityBasis(node) !== null) byEventId.set(node.eventId, node)
+    } else if (isStateCheckStateNode(node)) {
+      const list = statesBySubject.get(node.subjectId)
+      if (list) list.push(node)
+      else statesBySubject.set(node.subjectId, [node])
+      if (continuityBasis(node) !== null) byEventId.set(node.eventId, node)
+    }
+  }
+  const liveStates = new Map<string, Map<string, StateCheckContinuityNode>>()
+  const liveRelations = new Map<number, Map<string, StateCheckContinuityNode>>()
+  const liveNodeAt = (chapter: number, id: string): StateCheckContinuityNode | undefined => {
+    const candidate = byEventId.get(id)
+    if (!candidate) return undefined
+    if (candidate.aspect === 'relation') {
+      let found = liveRelations.get(chapter)
+      if (!found) liveRelations.set(chapter, found = new Map(stateNodesInForce(relations, chapter).map(node => [node.eventId, node])))
+      return found.get(id)
+    }
+    const key = `${chapter}:${candidate.subjectId}`
+    let found = liveStates.get(key)
+    if (!found) {
+      const pool = statesBySubject.get(candidate.subjectId) ?? []
+      liveStates.set(key, found = new Map(stateNodesInForce(pool, chapter).map(node => [node.eventId, node])))
+    }
+    return found.get(id)
   }
   const findings: StateFinding[] = []
   const seen = new Set<string>()
@@ -178,14 +237,19 @@ export function stateFindings(runs: readonly StateCheckRun[], current: {
       const chapter = finding.chapterNumber
       const frozen = run.chapters.find(item => item.chapterNumber === chapter)
       if (!frozen || current.finalized.has(chapter) || !isChapterAsChecked(frozen, blueprints.get(chapter))) continue
-      const live = nodesAt(chapter)
-      const basis = finding.eventIds.map(id => live.get(id))
-      if (basis.some(node => node === undefined)) continue
-      const nodes = basis as ContinuityNode[]
+      const basis: StateCheckContinuityNode[] = []
+      let allLive = true
+      for (const id of finding.eventIds) {
+        const node = liveNodeAt(chapter, id)
+        if (!node) { allLive = false; break }
+        basis.push(node)
+      }
+      if (!allLive) continue
       const byKey = new Map<string, StateFindingSubject>()
-      for (const node of nodes) {
-        const subject: StateFindingSubject = { subjectId: node.subjectId, aspect: node.aspect as StateCheckAspect,
-          ...(node.aspect === 'relation' ? { targetId: node.targetId } : {}) }
+      for (const node of basis) {
+        const subject: StateFindingSubject = node.aspect === 'relation'
+          ? { subjectId: node.subjectId, aspect: 'relation', targetId: node.targetId }
+          : { subjectId: node.subjectId, aspect: node.aspect }
         byKey.set(factKey(subject), subject)
       }
       const stableFactKeys = [...byKey.keys()].sort()
@@ -193,8 +257,14 @@ export function stateFindings(runs: readonly StateCheckRun[], current: {
       const key = JSON.stringify([chapter, stableFactKeys])
       if (seen.has(key)) continue
       seen.add(key)
-      findings.push({ chapterNumber: chapter, eventIds: finding.eventIds, subjects, stableFactKeys,
-        sourceChapter: Math.max(...nodes.map(node => continuityBasis(node)!.sourceChapter)), issue: finding.points[0]!.issue })
+      findings.push({
+        chapterNumber: chapter,
+        eventIds: finding.eventIds,
+        subjects,
+        stableFactKeys,
+        sourceChapter: Math.max(...basis.map(node => continuityBasis(node)!.sourceChapter)),
+        issue: finding.points.map(point => point.issue).join(' '),
+      })
     }
   }
   return findings.sort((left, right) => left.chapterNumber - right.chapterNumber)
