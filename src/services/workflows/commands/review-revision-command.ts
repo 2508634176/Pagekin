@@ -72,6 +72,10 @@ export interface ReviewRevisionCommandSource {
   recoveryHandle?: MainGenerationRunHandle
 }
 
+export type ReviewRevisionExecutionOutcome =
+  | ReviewRevisionCommitReceipt
+  | { readonly kind: 'all-skipped'; readonly summary: string }
+
 export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> {
   private openedHandle?: MainGenerationRunHandle
   protected recovery?: ReviewRevisionRecovery
@@ -86,9 +90,15 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     dependencies?: WorkflowGenerationRuntimeDependencies,
   ) { super(dependencies) }
 
+  protected get isStructuredOutput(): boolean {
+    if (this.operation === 'review-chapter') return true
+    if (this.operation === 'refine-draft') return false
+    return this.recovery ? this.recovery.outputContract !== 'visible-text' : true
+  }
+
   async execute(params: CommandExecuteParams): Promise<string> {
     try {
-      return await (this.operation === 'review-chapter' ? this.executePrepared(params) : this.showingReplacedReplies(params, this.operation, shown => this.executePrepared(shown)))
+      return await this.executePrepared(params)
     } catch (error) {
       if (error instanceof Error && (['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].some(code => error.message.includes(code))
         || 'code' in error && ['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].includes(String(error.code)))) {
@@ -148,8 +158,17 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
       this.recovery = await ipc.invokeWithProjectSession(session, 'review-revision:read-recovery', { handle: recoveryHandle })
       if (this.recovery.context.operation !== this.operation) throw new Error('GENERATION_REVIEW_REVISION_OPERATION_MISMATCH')
       if (this.recovery.saved) {
-        this.replacedReplies = this.recovery.composition?.replacedReplies ?? []
-        return this.openReceipt(this.recovery.saved, this.recovery.context, params)
+        const saved = this.recovery.saved
+        const savedContext = this.recovery.context
+        const savedReplaced = this.recovery.composition?.replacedReplies ?? []
+        if (this.isStructuredOutput) {
+          this.replacedReplies = []
+          return this.openReceipt(saved, savedContext, params)
+        }
+        return this.showingReplacedReplies(params, this.operation, shown => {
+          this.replacedReplies = savedReplaced
+          return this.openReceipt(saved, savedContext, shown)
+        })
       }
       if (this.recovery.sourceStatus !== 'current') throw new Error('SOURCE_DRAFT_CHANGED')
       if (!this.recovery.canResume) throw new Error('GENERATION_REVIEW_RECOVERY_COPY_ONLY')
@@ -182,30 +201,50 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     }
     const finalized = prepared.context.source.status === 'finalized'
     const restart = this.operation === 'refine-draft' && !this.openedHandle && this.recovery?.boundPrompt?.dispatched === false
-    return this.executeWithGenerationRuntime('text', params, async () => {
-      const receipt = await this.generateAndCommit(prepared, params)
-      return this.openReceipt(receipt, prepared.context, params)
-    }, {
-      operation: this.operation,
-      chapterNumber: prepared.context.source.chapterNumber,
-      promptKeys: [this.operation === 'review-chapter' ? 'consistency_check' : this.operation === 'refine-draft' ? 'refine_chapter' : 'refine_from_review'],
-      skillStages: [this.operation === 'review-chapter' ? 'review' : 'refinement'],
-      output: this.operation === 'review-chapter' ? 'structured-data' : 'visible-text',
-      reviewRevisionContextId: prepared.contextId,
-      selectedDraftIds: finalized ? [] : [prepared.context.source.id],
-      selectedFinalizedDraftIds: finalized ? [prepared.context.source.id] : [],
-      selectedBlueprintChapterNumbers: prepared.materials.blueprints.map(blueprint => blueprint.chapterNumber),
-      authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(prepared.context) }],
-      ...(prepared.parentRootActionId ? { parentRootActionId: prepared.parentRootActionId } : {}),
-      ...(this.recovery ? restart ? { restartHandle: this.recovery.handle } : { resumeHandle: this.recovery.handle } : {}),
-      onRunOpened: async handle => { this.openedHandle = handle },
-    })
+    const structured = this.isStructuredOutput
+    const runWithRuntime = (effectiveParams: CommandExecuteParams) => {
+      const runtimeParams: CommandExecuteParams = this.operation === 'refine-from-review' && structured
+        ? {
+            ...effectiveParams,
+            callbacks: {
+              ...effectiveParams.callbacks,
+              appendText: () => {},
+              replaceText: () => {},
+            },
+          }
+        : effectiveParams
+      return this.executeWithGenerationRuntime('text', runtimeParams, async () => {
+        const outcome = await this.generateAndCommit(prepared, runtimeParams)
+        if ('kind' in outcome && outcome.kind === 'all-skipped') {
+          effectiveParams.callbacks.replaceText?.(outcome.summary)
+          return outcome.summary
+        }
+        return this.openReceipt(outcome, prepared.context, effectiveParams)
+      }, {
+        operation: this.operation,
+        chapterNumber: prepared.context.source.chapterNumber,
+        promptKeys: [this.operation === 'review-chapter' ? 'consistency_check' : this.operation === 'refine-draft' ? 'refine_chapter' : 'refine_from_review'],
+        skillStages: [this.operation === 'review-chapter' ? 'review' : 'refinement'],
+        output: structured ? 'structured-data' : 'visible-text',
+        reviewRevisionContextId: prepared.contextId,
+        selectedDraftIds: finalized ? [] : [prepared.context.source.id],
+        selectedFinalizedDraftIds: finalized ? [prepared.context.source.id] : [],
+        selectedBlueprintChapterNumbers: prepared.materials.blueprints.map(blueprint => blueprint.chapterNumber),
+        authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(prepared.context) }],
+        ...(prepared.parentRootActionId ? { parentRootActionId: prepared.parentRootActionId } : {}),
+        ...(this.recovery ? restart ? { restartHandle: this.recovery.handle } : { resumeHandle: this.recovery.handle } : {}),
+        onRunOpened: async handle => { this.openedHandle = handle },
+      })
+    }
+    return structured
+      ? runWithRuntime(params)
+      : this.showingReplacedReplies(params, this.operation, runWithRuntime)
   }
 
-  protected abstract generateAndCommit(prepared: PreparedReviewRevisionContext, params: CommandExecuteParams): Promise<ReviewRevisionCommitReceipt>
+  protected abstract generateAndCommit(prepared: PreparedReviewRevisionContext, params: CommandExecuteParams): Promise<ReviewRevisionExecutionOutcome>
 
   private promptWithSkill(params: CommandExecuteParams, prompt: string): string {
-    return injectWritingSkillIntoTask({ purpose: this.operation, output: 'visible-text',
+    return injectWritingSkillIntoTask({ purpose: this.operation, output: this.isStructuredOutput ? 'structured-data' : 'visible-text',
       messages: [{ role: 'user', content: prompt }] }, params.context, this.operation === 'review-chapter' ? 'review' : 'refinement').task.messages[0]!.content
   }
 

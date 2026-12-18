@@ -71,6 +71,16 @@
    - 不加表，不升库版本，旧的定向复核和它的提示词不变。
    - 实测退回 v1.5.6（用真实复查产出的书，2026-12-18）：作品和复查报告照常打开。这一章显示「修稿已合并，可以定稿」，没有按这份报告修稿的入口；旧复验没做完的书，复查后也不再显示「重试合并后复验」；重新审稿一次就能接着修稿。导出本地存档时提示那一章有审稿记录损坏、没放进存档，正文逐字完整，v1.5.6 自己写的循环仍在存档里。新版导出的存档 v1.5.6 恢复不了，只提示「出了意外问题」，用新版能恢复。之后回到新版，每条循环都验得过，导出没有遗漏。
 
+11. **按审稿意见修稿改走 `structured-data` 段落补丁，`reviewRevisionEffect` 新增 `patchVersion: 1`（#1351，2026-12-18）。**
+    - 起因：整章重写常连带改动未点名段落，导致新引入问题并放大后续复查开销。
+    - 范围：只改 `refine-from-review`；「直接修稿」（`refine-draft`）保持 `visible-text` + `visible-append-v1` 不变。
+    - 切分与装配：共享纯模块 `src/shared/paragraph-revision.ts` 按 UTF-16 跨度无损索引原稿段落（默认空行分段，单块多行自动退回单换行分段），只对模型返回的 `edits`（`replace` / `insert_after` / `delete`）装配，未提及段落及相邻原始分隔符逐字节不变；同段冲突、越界段号、同一意见同时出现在有效编辑 `for` 与 `skipped`、以及未通过完整度检查的输出在边界直接拒绝。
+    - 有界重试与不降级：主请求（`refine-from-review`）产出不合格补丁时，带具体失败原因重做一次（`refine-from-review-rebuild`）；仍不合格则直接失败不落库，绝不静默降级为整章重写。不支持 `json_object` 的模型由 `main-generation-plan.ts` 省略 `responseFormat`，仍由 `parseReviewJson` 解析围栏或单对象输出。
+    - 全跳过（`all-skipped`）：当模型核对设定与原文后给出 `edits: []` 且 `skipped` 覆盖全部 `1..K` 所选意见、同时 `authorGuidance` 为空时，不调用 `commitRevision`、不建 0 改动 `revisions` 行；命令把不改理由整理成可读文本写入步骤输出并弹 `toast.info`，通过 `binding_json.$revisionNoopAcknowledged`（同 `$editorInlineAwaitingDelivery` 记账区）向恢复列表确认已展示；若展示前崩溃，仍列在恢复卡供作者查阅并可点「不再恢复」收起。
+    - 证明与导出：不加表、不升库版本（维持 13）。原始 JSON 补丁存于现有 `generation_artifacts.artifact_json.text`，装配后的纯正文存于 `revisions`，收据记 `patchVersion: 1` 且与 `compositionHash` / `visibleComposition` 互斥。`ReviewRevisionGeneration.saved`、M03 `proveEffect` 与 `project-archive-service` 共用 `buildParagraphRevision` 重算正文哈希。升级前开跑的旧 `visible-text` `refine-from-review` 运行通过 `ReviewRevisionRecovery.outputContract` 区分，继续按 `visible-append-v1` 续跑与提交。
+    - 与合并和复查衔接：`db:revision-get-full` 按 `review_cycles.revision_id` 唯一索引 O(1) 读出 `skippedNotes` 透传给 `MergeView`；合并后复查（`#1374`）在 `FollowUpAsk` 上增加可选字段 `skipReason?: string`（`isReviewFollowUp` 兼容旧数据），由 `followUpOf` 透传上一轮修稿的未改理由，提示复查模型独立核对原文与作者设定。
+    - 退回 v1.5.6：库版本仍为 13，`revisions` 存完整纯正文，作品、待合并修稿打开与合并照常；在 v1.5.6 导出本地存档时仅省略含 `patchVersion: 1` 的审修循环并完整保留正文；含 `patchVersion: 1` 的新版存档在 v1.5.6 恢复被拒，切回新版后全部循环校验通过（见实测记录 `batch15/parafix-v156.md`）。
+
 ## 后果
 
 - 证明体积（112 章夹具截取前文，待审章 3000 字，无预检命中）：

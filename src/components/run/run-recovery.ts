@@ -3,6 +3,7 @@ import type { Locale } from '../../i18n/types'
 import type { MainGenerationRunHandle, MainGenerationRunView } from '../../services/generation/generation-runtime'
 import type { GenerationBudgetDiagnostic } from '../../services/generation/task-budget-planner'
 import { canCommitRecoveredReview, nextReviewPurpose } from '../../services/workflows/commands/review-chapter.command'
+import { canCommitRecoveredParagraphRevision, nextParagraphRevisionPurpose } from '../../services/workflows/commands/refine-from-review.command'
 import { withoutDraftReconciliationArtifacts } from '../../shared/draft-reconciliation'
 import { DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, splitDraftReply } from '../../shared/draft-visible-text'
 import type { EditorInlineRecovery } from '../../shared/editor-inline-generation'
@@ -14,7 +15,8 @@ import type { RecoveryCandidate } from '../../shared/recovery-candidate'
 import { buildReviewCycleRecheckReport, recheckCommitPolicy, type ReviewCycleRecheckContext } from '../../shared/review-cycle'
 import { buildFrozenReviewReport } from '../../shared/review-follow-up'
 import { CURRENT_REVIEW_REPORT_VERSION, parseReviewGenerationResult } from '../../shared/review-generation-report'
-import { REVIEW_REQUESTS_PER_PURPOSE, type ReviewRevisionRecovery } from '../../shared/review-revision-generation'
+import { formatParagraphPatchDigest } from '../../shared/paragraph-revision'
+import { REVIEW_REQUESTS_PER_PURPOSE, reviewWordsPerChapter, type ReviewRevisionRecovery } from '../../shared/review-revision-generation'
 import { workflowResourceKey, type WorkflowRun } from '../../stores/workflow-store'
 import type { NoticeTone } from '../ui/Notice'
 
@@ -405,12 +407,27 @@ function recheckDigest(items: RecheckItems | null, locale: Locale): string {
 function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], locale: Locale): ReviewEntry {
   const t = lang(locale)
   const review = recovery.context.operation === 'review-chapter'
+  const patchRevision = recovery.context.operation === 'refine-from-review' && recovery.outputContract === 'structured-data'
   const { recheck, followUp } = recovery.context
   const digest = (item: RecoveryText) => followUp ? followUpDigest(item.text, recovery.context, locale) : recheck ? recheckDigest(recheckItems(item, recovery, recheck, locale), locale) : reviewDigest(item.text, locale)
-  const shown = (item: RecoveryText): ReviewText => ({ ...item, display: review ? digest(item) : item.text })
+  const shown = (item: RecoveryText): ReviewText => {
+    if (review) return { ...item, display: digest(item) }
+    if (patchRevision) {
+      const built = formatParagraphPatchDigest({
+        source: recovery.context.source.content,
+        rawOutput: item.text,
+        snapshot: recovery.context.confirmation?.snapshot,
+        wordsPerChapter: reviewWordsPerChapter(recovery.context),
+        locale,
+      })
+      return { ...item, display: built.display, text: built.assembledText }
+    }
+    return { ...item, display: item.text }
+  }
   const requestsReview = review && !recovery.saved && !canCommitRecoveredReview(recovery)
-  const nextPurpose = requestsReview ? nextReviewPurpose(recovery) : undefined
-  const exhausted = recovery.attemptedPurposes.filter(purpose => purpose === nextPurpose).length >= REVIEW_REQUESTS_PER_PURPOSE
+  const requestsPatchRevision = patchRevision && !recovery.saved && !recovery.allSkipped && !canCommitRecoveredParagraphRevision(recovery)
+  const nextPurpose = requestsReview ? nextReviewPurpose(recovery) : requestsPatchRevision ? nextParagraphRevisionPurpose(recovery) : undefined
+  const exhausted = nextPurpose !== undefined && recovery.attemptedPurposes.filter(purpose => purpose === nextPurpose).length >= REVIEW_REQUESTS_PER_PURPOSE
   const canResume = reviewCanResume(view, recovery) && !exhausted
   const current = recovery.sourceStatus === 'current'
   const live = view.status !== 'cancelled'
@@ -418,7 +435,9 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
     recovery.sourceStatus === 'conflict' && !recovery.saved && (recovery.context.version === 1
       ? t('这次运行来自旧版本；候选仍可复制，不能直接保存。', 'This run is from an older version; copy the candidate to preserve it. Direct saving is unavailable.')
       : t('来源已变化；候选仍可复制，不能直接保存。', 'Sources changed; copy the candidate to preserve it. Direct saving is unavailable.')),
-    current && !recovery.saved && !recovery.canResume && !review
+    recovery.allSkipped && !recovery.saved
+      && t('核对后未修改正文；以下为模型给出的不改理由，看完后可点「不再恢复」收起。', 'No changes were needed after verification. Review the skip reasons below, then dismiss this entry.'),
+    current && !recovery.saved && !recovery.allSkipped && (!recovery.canResume || exhausted) && !review
       && t('候选未通过保存校验；可复制保留，请从原稿重新发起任务。', 'The candidate failed save validation. Copy it if needed, then start a new action from the source draft.'),
     current && live && !recovery.saved && (!recovery.canResume || exhausted) && review
       && (followUp ? t('这次复查的请求次数已用尽。原稿保留，可在审稿侧页重新复查。', 'This follow-up review has used all its attempts. The source draft is preserved. Retry it from the review panel.')
@@ -426,8 +445,10 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
     requestsReview && canResume
       && (followUp ? t('尚无完整复查结果。重新复查会重新调用模型；原稿保留。', 'No complete follow-up result is available. Trying again sends a new model request; the source draft is preserved.')
         : t('尚无完整审稿报告。重新审稿会重新调用模型；原稿保留。', 'No complete review report is available. Reviewing again sends a new model request; the source draft is preserved.')),
+    requestsPatchRevision && canResume
+      && t('尚无可用的修稿补丁。恢复后会重新调用模型；原稿保留。', 'No usable revision patch is available yet. Recovering sends a new model request; the source draft is preserved.'),
   ].filter((note): note is string => Boolean(note))
-  const composed = reviewCanResume(view, recovery) ? recovery.composition?.artifactIds : undefined
+  const composed = !review && !patchRevision && reviewCanResume(view, recovery) ? recovery.composition?.artifactIds : undefined
   const artifacts = (view.candidates ?? view.artifacts).filter(hasText).map(artifact => shown({ id: artifact.artifactId,
     text: composed?.includes(artifact.artifactId) ? splitDraftReply(artifact, recovery.context.operation).kept : artifact.text }))
   const tails = texts(view.unsavedTails).map(shown)

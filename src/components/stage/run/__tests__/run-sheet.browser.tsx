@@ -1578,3 +1578,34 @@ describe('运行侧页的规划恢复稿（#608）', () => {
     await vi.waitFor(() => expect(dismissed()).toEqual(['最新']))
   })
 })
+
+describe('按审稿意见修稿实时视图不展示原始 JSON 补丁（#1351）', () => {
+  it('运行中隐藏原始 JSON 输出与假百分比，保留思考过程与等待状态；完成后展示最终文本', async () => {
+    const refining = run('12', 'running', { title: '第 12 章 · 按审稿意见修稿' })
+    Object.assign(refining.steps[0]!, {
+      status: 'running',
+      progress: 40,
+      activityText: '正在按审稿意见修稿',
+      generationActivity: { operation: 'refine-from-review', phase: 'waiting-model' },
+      result: '<think>先检查第 3 段的时间线</think>{"edits":[{"p":3,"op":"replace","text":"改后第 3 段。","for":[1]}]}',
+    })
+    useWorkflowStore.setState({ activeRuns: [refining] })
+    await render({ kind: 'run', tab: 'active' })
+
+    expect(host!.querySelector('.run-step-meta')?.textContent).toBe('')
+    expect(host!.querySelector('.run-output')).toBeNull()
+    expect(host!.querySelector('.run-thinking-text')?.textContent).toContain('先检查第 3 段的时间线')
+    expect(host!.querySelector('.run-step-wait')?.textContent).toContain('正在按审稿意见修稿')
+
+    const finished = run('12', 'completed', { title: '第 12 章 · 按审稿意见修稿' })
+    Object.assign(finished.steps[0]!, {
+      status: 'completed',
+      generationActivity: { operation: 'refine-from-review', phase: 'completed' },
+      result: '未改动正文（审稿意见均已跳过）\n- #1 设定：原文已符合设定',
+    })
+    useWorkflowStore.setState({ activeRuns: [], history: [finished] })
+    await render({ kind: 'run', tab: 'active' })
+    await act(async () => host!.querySelector<HTMLButtonElement>('.run-step-row')?.click())
+    expect(host!.querySelector('.run-output')?.textContent).toContain('未改动正文（审稿意见均已跳过）')
+  })
+})
