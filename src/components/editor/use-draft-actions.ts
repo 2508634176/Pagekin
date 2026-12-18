@@ -1,6 +1,7 @@
 import type { LocalizedText } from '../../i18n/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatResourceUri, parseResourceUri, resourceWriteAllowed } from '../../shared/project-paths'
+import type { RevisionSkippedNote } from '../../shared/paragraph-revision'
 import { useProjectStore } from '../../stores/project-store'
 import { registerEditorExitSaveHandler, useEditorStore } from '../../stores/editor-store'
 import { useWorkflowStore, workflowResourceKey, type WorkflowDefinition, type WorkflowRun } from '../../stores/workflow-store'
@@ -133,6 +134,7 @@ export interface MergeData {
   choicesKey: string
   targetSnapshot: { content: string; contentRevision: number }
   staleReason: string | null
+  skippedNotes?: readonly RevisionSkippedNote[]
 }
 
 interface DraftTarget {
@@ -638,6 +640,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
       choicesKey: mergeChoicesKey(projectSession.projectId, rev.id),
       targetSnapshot,
       staleReason,
+      ...(revision.skippedNotes?.length ? { skippedNotes: revision.skippedNotes } : {}),
     })
   }
 

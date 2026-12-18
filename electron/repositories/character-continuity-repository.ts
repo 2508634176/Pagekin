@@ -5,6 +5,7 @@ import { withoutRelationRestatements, type CharacterContinuityTimeline, type Cha
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from '../../src/shared/character-roster'
 import { WORKING_DRAFT_STATUS_SQL } from '../../src/shared/draft-status'
 import type { FinalizedCharacterEvidence, FinalizedSourceIdentity } from '../../src/shared/finalized-continuity'
+import { isDerivedContinuityNodeCurrent, readGenerationTrustContext } from './derived-continuity-trust'
 
 export const CHARACTER_STATE_COLUMNS: Readonly<Record<CharacterStateTextField, string>> = Object.freeze({
   location: 'cs_location', powerLevel: 'cs_power_level', physicalState: 'cs_physical_state',
@@ -13,8 +14,9 @@ export const CHARACTER_STATE_COLUMNS: Readonly<Record<CharacterStateTextField, s
 
 export type StateWriteOrigin =
   | { kind: 'author'; operationId: string; effectiveChapter: number }
-  | { kind: 'adopted'; operationId: string; source: FinalizedSourceIdentity; quote?: FinalizedCharacterEvidence }
-  | { kind: 'derived'; source: FinalizedSourceIdentity; quote: FinalizedCharacterEvidence; fieldRevision: number }
+  | { kind: 'adopted'; operationId: string; source: FinalizedSourceIdentity; quote?: FinalizedCharacterEvidence; effectiveChapter?: never }
+  | { kind: 'adopted'; operationId: string; effectiveChapter: number; source?: never; quote?: never }
+  | { kind: 'derived'; source: FinalizedSourceIdentity; quote: FinalizedCharacterEvidence; fieldRevision: number; projectionGeneration?: number }
 
 export interface CharacterStateWrite {
   characterId: string
@@ -65,10 +67,18 @@ function appendNode(db: BetterSqlite3.Database, node: NodeWrite): void {
     ? db.prepare(`${series} WHERE e.subject_id IN (?,?) AND e.aspect='relation' AND json_extract(e.evidence_json,'$.relationshipId')=?`)
       .all(node.subjectId, node.target.id, node.evidence.relationshipId)
     : db.prepare(`${series} WHERE e.subject_id=? AND e.aspect=? AND e.target_id IS NULL`).all(node.subjectId, node.aspect)) as (NodeRow & { valid: number })[]
-  const existing = rows.map(row => ({ node: parseNode(row), valid: row.valid === 1 }))
+  const parsedRows = rows.map(row => ({ node: parseNode(row), draftValid: row.valid === 1 }))
+  const hasDerived = parsedRows.some(item => item.draftValid && item.node.provenance.kind === 'derived')
+  const trust = hasDerived ? readGenerationTrustContext(db) : null
+  const existing = parsedRows.map(item => ({
+    node: item.node,
+    valid: item.draftValid && (!trust || isDerivedContinuityNodeCurrent(item.node, trust)),
+  }))
   const chapter = Math.max(0, ...existing.filter(item => item.valid).map(item => item.node.effectiveChapter))
   const seq = Math.max(0, ...existing.map(item => item.node.seq))
-  const effectiveChapter = node.provenance.kind === 'derived' && node.target ? node.effectiveChapter : Math.max(node.effectiveChapter, chapter)
+  const preserveChapter = (node.provenance.kind === 'derived' && node.target)
+    || (node.provenance.kind === 'adopted' && !node.provenance.source && node.effectiveChapter === 0)
+  const effectiveChapter = preserveChapter ? node.effectiveChapter : Math.max(node.effectiveChapter, chapter)
   db.prepare(`INSERT INTO character_continuity_events(event_id,subject_id,subject_name,target_id,target_name,aspect,value,effective_chapter,provenance_json,draft_id,evidence_json)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(node.eventId, node.subjectId, node.subjectName, node.target?.id ?? null, node.target?.name ?? null,
     node.aspect, node.value, effectiveChapter, JSON.stringify(node.provenance), node.draftId, JSON.stringify({ ...node.evidence, seq: seq + 1 }))
@@ -81,11 +91,16 @@ function stateNodePlacement(write: CharacterStateWrite): Pick<NodeWrite, 'eventI
       return { eventId: `author:${origin.operationId}:${characterId}:${field}`, effectiveChapter: origin.effectiveChapter,
         provenance: { kind: 'author', operationId: origin.operationId }, draftId: null, evidence: {} }
     case 'adopted':
-      return { eventId: `adopted:${origin.operationId}:${characterId}:${field}`, effectiveChapter: origin.source.chapterNumber,
-        provenance: { kind: 'adopted', operationId: origin.operationId, source: origin.source }, draftId: null, evidence: origin.quote ? { quote: origin.quote } : {} }
+      return origin.source
+        ? { eventId: `adopted:${origin.operationId}:${characterId}:${field}`, effectiveChapter: origin.source.chapterNumber,
+            provenance: { kind: 'adopted', operationId: origin.operationId, source: origin.source }, draftId: null,
+            evidence: origin.quote ? { quote: origin.quote } : {} }
+        : { eventId: `adopted:${origin.operationId}:${characterId}:${field}`, effectiveChapter: origin.effectiveChapter,
+            provenance: { kind: 'adopted', operationId: origin.operationId }, draftId: null, evidence: {} }
     case 'derived':
       return { eventId: `derived:${origin.source.finalizationId}:${characterId}:${field}:${origin.fieldRevision}`, effectiveChapter: origin.source.chapterNumber,
-        provenance: { kind: 'derived', source: origin.source }, draftId: origin.source.draftId, evidence: { quote: origin.quote } }
+        provenance: { kind: 'derived', source: origin.source, ...(origin.projectionGeneration !== undefined ? { projectionGeneration: origin.projectionGeneration } : {}) },
+        draftId: origin.source.draftId, evidence: { quote: origin.quote } }
   }
 }
 
@@ -95,6 +110,20 @@ export function writeCharacterStateField(db: BetterSqlite3.Database, write: Char
   if (updated.changes !== 1) return false
   appendNode(db, { subjectId: write.characterId, subjectName: write.characterName, target: null, aspect: write.field, value: write.value, ...stateNodePlacement(write) })
   return true
+}
+
+export function updateCharacterStateMeta(
+  db: BetterSqlite3.Database,
+  characterId: string,
+  provenance: Readonly<Record<string, unknown>>,
+  updatedChapter: number,
+): void {
+  requireTransaction(db)
+  db.prepare(`UPDATE characters
+    SET cs_provenance=?,
+        cs_updated_at_chapter=CASE WHEN cs_updated_at_chapter IS NULL THEN ? ELSE MAX(cs_updated_at_chapter,?) END,
+        updated_at=datetime('now')
+    WHERE character_id=?`).run(JSON.stringify(provenance), updatedChapter, updatedChapter, characterId)
 }
 
 const RELATION_ORIGIN: Readonly<Record<CharacterApproval['action'], 'author' | 'adopted'>> = Object.freeze({
@@ -129,13 +158,15 @@ export interface DerivedRelationWrite {
   source: FinalizedSourceIdentity
   quote: FinalizedCharacterEvidence
   matchedAuthor: boolean
+  projectionGeneration?: number
 }
 
 export function appendDerivedRelationNode(db: BetterSqlite3.Database, write: DerivedRelationWrite): void {
   requireTransaction(db)
   appendNode(db, { eventId: `derived:${write.source.finalizationId}:relation:${randomUUID()}`, subjectId: write.sourceId, subjectName: write.sourceName,
     target: { id: write.targetId, name: write.targetName }, aspect: 'relation', value: write.relation, effectiveChapter: write.source.chapterNumber,
-    provenance: { kind: 'derived', source: write.source }, draftId: write.source.draftId,
+    provenance: { kind: 'derived', source: write.source, ...(write.projectionGeneration !== undefined ? { projectionGeneration: write.projectionGeneration } : {}) },
+    draftId: write.source.draftId,
     evidence: { quote: write.quote, relationshipId: derivedRelationSeries(write.sourceId, write.targetId), ...(write.matchedAuthor && { matchedAuthor: true as const }) } })
 }
 

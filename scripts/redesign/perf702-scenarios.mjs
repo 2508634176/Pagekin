@@ -468,22 +468,34 @@ function reviewReply(chapter) {
     evidence: [{ quote: goalQuote(chapter) }] }] })
 }
 
-function revisedText(chapter) {
-  return chapterText(chapter).replace(issueQuote(chapter), `守塔人说第${chapter}夜的钟声准了`)
-    .replace(goalQuote(chapter), `远处的航标灯亮了1盏。${REVISION_NOTE}`)
+function revisedPatch(chapter) {
+  const edits = []
+  const paragraphs = chapterText(chapter).split('\n\n')
+  for (let index = 0; index < paragraphs.length; index++) {
+    const original = paragraphs[index]
+    const updated = original.replace(issueQuote(chapter), `守塔人说第${chapter}夜的钟声准了`)
+      .replace(goalQuote(chapter), `远处的航标灯亮了1盏。${REVISION_NOTE}`)
+    if (updated !== original) edits.push({ p: index + 1, op: 'replace', text: updated, for: [1] })
+  }
+  return JSON.stringify({ edits })
 }
 
 export function installReviewCycleReplies(fake) {
   const sent = { write: 0, review: 0, revision: 0, followUp: 0 }
   fake.replyCharacterState(characterStates)
   fake.replyFollowUp(() => { sent.followUp++; return null })
+  fake.replyRevision(prompt => {
+    const chapter = Number(/ch(\d+):keyEvents/u.exec(prompt)?.[1] ?? /第(\d+)夜的潮水退得很慢。/u.exec(prompt)?.[1])
+    assert.ok(chapter > 0, '修稿提示里认不出章号')
+    sent.revision++
+    return revisedPatch(chapter)
+  })
   fake.replyReview(prompt => {
-    const revising = prompt.includes('【已确认纳入本次修稿的审稿项】')
-    if (revising || prompt.includes('goalReviews')) {
+    if (prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】')) {
       const chapter = Number(/ch(\d+):keyEvents/u.exec(prompt)?.[1] ?? /第(\d+)夜的潮水退得很慢。/u.exec(prompt)?.[1])
-      assert.ok(chapter > 0, '审稿或修稿提示里认不出章号')
-      sent[revising ? 'revision' : 'review']++
-      return revising ? revisedText(chapter) : reviewReply(chapter)
+      assert.ok(chapter > 0, '审稿提示里认不出章号')
+      sent.review++
+      return reviewReply(chapter)
     }
     const draft = draftReply(prompt)
     if (draft) sent.write++

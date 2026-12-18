@@ -252,3 +252,36 @@ it('两位候选默认就认定为同一个已有角色：默认选中的关系�
   await click('接受这些决策')
   expect(approvedRelationships()).toEqual([{ sourceSelectionKey: '13:0', targetCharacterId: 'heroine', relation: '暗中守护' }])
 })
+
+it('定稿角色提议全项暂不采用时禁用接受，点以后再说保留待处理列表', async () => {
+  pending = [{ proposalBatchId: 'cpb:final-defer', revision: 1, finalizationId: 'f-1', chapterNumber: 2, characterNames: ['林岚'] }]
+  readBatch = {
+    proposalBatchId: 'cpb:final-defer',
+    revision: 1,
+    status: 'pending-approval',
+    source: {
+      kind: 'finalized-generation',
+      handle: { projectId: 'lighthouse', epoch: 'lease-1', rootActionId: 'r', runId: 'run' },
+      artifact: { artifactId: 'a', revision: 1, textHash: 'h' },
+    },
+    items: [{
+      selectionKey: 'update:0',
+      sourceId: 'f-1:a:update:0',
+      fields: { name: '林岚' },
+      relationships: [],
+      rawValue: { currentState: { location: '北塔' }, evidence: { start: 0, end: 5, text: '林岚在北塔' } },
+      resolution: { status: 'unresolved', candidateIds: ['heroine'] },
+    }],
+  }
+  await act(async () => root.render(<CharacterSuggestions key="final-defer" />))
+  await settle()
+  await click('检查定稿角色决策')
+
+  const accept = button('接受这些决策') as HTMLButtonElement
+  expect(accept.disabled).toBe(true)
+
+  await click('以后再说')
+  expect(host.querySelector('[data-kind="decision"] .cast-suggestion-text')?.textContent).toBe('第 2 章待确认的人物：林岚')
+  expect(calls('character-proposal:approve')).toEqual([])
+  expect(calls('character-proposal:cancel')).toEqual([])
+})

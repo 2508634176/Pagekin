@@ -8,6 +8,8 @@ import { closeProjectDatabase, getProjectDb } from '../../database'
 import { openCanonicalProjectFixture as initProjectDatabase } from '../../../test/helpers/canonical-project-fixture'
 import { DraftRepository } from '../draft-repository'
 import { FinalizedDraftImportRepository } from '../finalized-draft-import-repository'
+import { SummaryRepository } from '../summary-repository'
+import { commitCharacterIdentities, refreshCharacterIdentityProjection } from '../character-roster-repository'
 import { countDraftUnits } from '../../../src/shared/draft-units'
 
 let projectRoot = ''
@@ -369,5 +371,56 @@ describe('FinalizedDraftImportRepository transaction seam', () => {
     const db = getProjectDb()!
     expect(db.prepare('SELECT COUNT(*) AS count FROM contents').get()).toEqual({ count: 0 })
     expect(db.prepare('SELECT COUNT(*) AS count FROM drafts').get()).toEqual({ count: 0 })
+  })
+
+  it('freezes the finalized character identity snapshot alongside each imported chapter', () => {
+    const db = getProjectDb()!
+    const created = db.transaction(() => {
+      const receipt = commitCharacterIdentities(db, {
+        approval: {
+          operationId: 'seed-heroine',
+          expectedRevision: 0,
+          action: 'author-edit',
+          source: {
+            kind: 'author',
+            source: {
+              projectId: 'project',
+              epoch: 'epoch',
+              sourceId: 'author-seed',
+              revision: 1,
+              contentHash: createHash('sha256').update('seed').digest('hex'),
+            },
+          },
+        },
+        changes: [],
+        creations: [{ selectionKey: 'heroine', fields: { name: '林岚', role: 'protagonist' } }],
+        retireIds: [],
+        relationships: [],
+        resolutions: [],
+      }, () => true)
+      refreshCharacterIdentityProjection(db)
+      return receipt.created[0]!.characterId
+    })()
+
+    const receipt = FinalizedDraftImportRepository.commit(projectRoot, {
+      operationId: 'import-with-existing-roster',
+      chapters: chapters(2),
+    })
+
+    for (const draft of receipt.drafts) {
+      const context = SummaryRepository.readFinalizedCharacterContext(
+        draft.draftId,
+        { projectId: 'project', epoch: 'epoch' },
+        db,
+      )
+      expect(context.identityStatus).toBe('bound')
+      expect(context.characters).toEqual([
+        expect.objectContaining({
+          characterId: created,
+          displayNameSnapshot: '林岚',
+          aliases: ['林岚'],
+        }),
+      ])
+    }
   })
 })

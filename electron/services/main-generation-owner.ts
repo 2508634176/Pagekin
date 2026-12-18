@@ -1093,7 +1093,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const matches = committedBlueprintChapters ? isDeepStrictEqual(projection(run.binding), projection(current)) : compareGenerationSourceBindings(run.binding, current)
       if (!matches) throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
     }, version)
-  })
+  }, deps.transferOrigin)
   const imports = new ImportGeneration(deps.database, repository, deps.projectId, finishedResultCurrent, modelRemoved)
   const legacyRosters = new LegacyRosterGeneration(deps.database, repository, deps.projectId, characters)
   const graphs = new GraphGeneration(deps.database, repository, deps.projectId)
@@ -1158,6 +1158,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       review: (handle: MainGenerationRunHandle) => {
         const recovery = readReviewRevisionRecovery(handle)
         const view = viewOf(requireRun(handle))
+        if (!tailedRuns.has(handle.runId) && recovery.allSkipped && repository.revisionNoopAcknowledged(handle.runId)) return
         if (tailedRuns.has(handle.runId) || reviewCanResume(view, recovery) || (view.candidates ?? view.artifacts).some(hasText)) list.reviews.push({ view, recovery })
       },
       editor: (handle: MainGenerationRunHandle) => {
@@ -1757,6 +1758,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     isReviewRevisionSaved: (handle: MainGenerationRunHandle) => reviewRevisions.isSaved(handle),
     commitReview: (request: ReviewGenerationCommitRequest) => reviewRevisions.commitReview(request, assertSourcesCurrent),
     commitRevision: (request: RevisionGenerationCommitRequest) => reviewRevisions.commitRevision(request, assertSourcesCurrent),
+    acknowledgeReviewRevisionNoop: (handle: MainGenerationRunHandle) => reviewRevisions.acknowledgeNoop(handle, run => viewOf(run).candidates?.at(-1), assertSourcesCurrent),
     readReviewRevisionRecovery, listRecovery, findBlueprintRecovery, setRecoveryAbandoned,
     readContext, knowledgeInPrompt: readKnowledgeInPrompt, readBatch, prepareDraftContext, preparedKnowledge, draftPreparationBinding, retryDraftShortOutline,
     beginBatch: (request: BeginGenerationBatchRequest) => {

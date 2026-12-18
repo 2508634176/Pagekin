@@ -133,11 +133,17 @@ export interface ReviewGenerationCommitRequest {
   handle: MainGenerationRunHandle
   artifact: { artifactId: string; revision: number; textHash: string }
 }
-export interface RevisionGenerationCommitRequest {
-  contextId: string
-  handle: MainGenerationRunHandle
-  expectedCompositionHash: string
-}
+export type RevisionGenerationCommitRequest =
+  | {
+      contextId: string
+      handle: MainGenerationRunHandle
+      expectedCompositionHash: string
+    }
+  | {
+      contextId: string
+      handle: MainGenerationRunHandle
+      artifact: { artifactId: string; revision: number; textHash: string }
+    }
 export interface ReviewRevisionCommitReceipt {
   success: true
   kind: 'review' | 'revision'
@@ -157,6 +163,8 @@ export interface ReviewRevisionRecovery {
   modelId: string
   sourceStatus: 'current' | 'conflict'
   canResume: boolean
+  outputContract?: 'visible-text' | 'structured-data'
+  allSkipped?: true
   contextId?: string
   knowledgeSnapshot?: GenerationKnowledgeSnapshotV2
   knowledgeUse?: KnowledgeUse
@@ -173,4 +181,5 @@ export interface ReviewRevisionGenerationInvokeChannels {
   'review-revision:commit-review': { args: [request: ReviewGenerationCommitRequest]; return: ReviewRevisionCommitReceipt }
   'review-revision:commit-revision': { args: [request: RevisionGenerationCommitRequest]; return: ReviewRevisionCommitReceipt }
   'review-revision:read-recovery': { args: [request: { handle: MainGenerationRunHandle }]; return: ReviewRevisionRecovery }
+  'review-revision:acknowledge-noop': { args: [request: { handle: MainGenerationRunHandle }]; return: void }
 }

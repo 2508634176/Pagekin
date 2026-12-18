@@ -111,13 +111,15 @@ describe('generation public IPC with actual project authority and SQLite', () =>
       authorInputs: [], uiLocale: 'zh-CN', ...confirmation,
     })
     const report = JSON.stringify({ summary: '保持正文来源', items: [{ category: '连贯性', severity: 'pass', description: '正文与计划相符。' }] })
+    const patchBody = JSON.stringify({ edits: [{ p: 1, op: 'replace', text: revisedBody, for: [1] }] })
+    const isStructuredOp = (op: ReviewRevisionOperation) => op === 'review-chapter' || op === 'refine-from-review'
     const runStage = async (op: ReviewRevisionOperation, prepared: Awaited<ReturnType<typeof prepare>>) => {
-      stream(op === 'review-chapter' ? report : revisedBody)
+      stream(op === 'review-chapter' ? report : op === 'refine-from-review' ? patchBody : revisedBody)
       const prompt = '仅处理原稿与作者确认意见。'
       const run = await ipc.invokeWithProjectSession(session, 'generation:begin', { operation: op, uiActionNonce: `明确作者动作:${op}`,
         modelId: prepared.modelId ?? model.id, chapterNumber: 1, selectedDraftIds: [1], selectedFinalizedDraftIds: [],
         promptKeys: [op === 'review-chapter' ? 'consistency_check' : op === 'refine-draft' ? 'refine_chapter' : 'refine_from_review'],
-        skillStages: [op === 'review-chapter' ? 'review' : 'refinement'], output: op === 'review-chapter' ? 'structured-data' : 'visible-text',
+        skillStages: [op === 'review-chapter' ? 'review' : 'refinement'], output: isStructuredOp(op) ? 'structured-data' : 'visible-text',
         reviewRevisionContextId: prepared.contextId, authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(prepared.context) }],
         ...(prepared.parentRootActionId ? { parentRootActionId: prepared.parentRootActionId } : {}) })
       const confirmation = prepared.context.confirmation
@@ -134,7 +136,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
       await expect(ipc.invokeWithProjectSession(session, 'generation:bind-material-decision', { handle: run.handle,
         materialDecision: { ...decision, promptHash: textHash('被替换的提示词') } })).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_MATERIAL_DECISION_CONFLICT')
       const result = await ipc.invokeWithProjectSession(session, 'generation:execute', { handle: run.handle, invocationNonce: `实际请求:${op}`, task: {
-        purpose: op, output: op === 'review-chapter' ? 'structured-data' : 'visible-text', messages: [{ role: 'user', content: prompt }],
+        purpose: op, output: isStructuredOp(op) ? 'structured-data' : 'visible-text', messages: [{ role: 'user', content: prompt }],
       } })
       return { run, artifact: result.run.artifacts.at(-1)! }
     }
@@ -150,13 +152,16 @@ describe('generation public IPC with actual project authority and SQLite', () =>
       confirmation = { reviewSourceId: row.id, confirmedReviewContent: content }; originalRoot = run.handle.rootActionId
     }
     const prepared = await prepare(operation, confirmation), { run, artifact } = await runStage(operation, prepared)
-    if (operation !== 'review-chapter') expect(artifact.text).toBe(revisedBody)
+    if (operation === 'refine-draft') expect(artifact.text).toBe(revisedBody)
+    if (operation === 'refine-from-review') expect(artifact.text).toBe(patchBody)
     if (originalRoot) expect(run.handle.rootActionId).toBe(originalRoot)
     const reference = { artifactId: artifact.artifactId, revision: artifact.revision, textHash: artifact.textHash }
-    if (operation !== 'review-chapter') await ipc.invokeWithProjectSession(session, 'generation:compose-visible', run.handle, [artifact.artifactId], artifact.textHash)
+    if (operation === 'refine-draft') await ipc.invokeWithProjectSession(session, 'generation:compose-visible', run.handle, [artifact.artifactId], artifact.textHash)
     const save = () => operation === 'review-chapter'
       ? ipc.invokeWithProjectSession(session, 'review-revision:commit-review', { contextId: prepared.contextId, handle: run.handle, artifact: reference })
-      : ipc.invokeWithProjectSession(session, 'review-revision:commit-revision', { contextId: prepared.contextId, handle: run.handle, expectedCompositionHash: artifact.textHash })
+      : operation === 'refine-from-review'
+        ? ipc.invokeWithProjectSession(session, 'review-revision:commit-revision', { contextId: prepared.contextId, handle: run.handle, artifact: reference })
+        : ipc.invokeWithProjectSession(session, 'review-revision:commit-revision', { contextId: prepared.contextId, handle: run.handle, expectedCompositionHash: artifact.textHash })
     if (operation === 'review-chapter') {
       const create = ReviewRepository.create
       vi.spyOn(ReviewRepository, 'create').mockImplementationOnce((params, db) => {

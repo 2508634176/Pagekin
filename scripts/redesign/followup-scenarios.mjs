@@ -184,9 +184,12 @@ export const FOLLOWUP_SCENARIOS = {
     const marked = { summary: await sheet.locator('.stage-ch-sheet-summary').innerText(), stats: (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u),
       hint: await chapterView.hint(page).innerText() }
     await shoot('followup-marked')
-    const merged = await chapterView.prose(page).innerText()
     const review = JSON.stringify({ summary: '', items: [CONTINUITY, WORDING], goalReviews: [] })
-    fake.replyReview(prompt => prompt.includes('【已确认纳入本次修稿的审稿项】') ? `${merged.trim()}\n\n她又核对了一遍潮位表。` : prompt.includes('goalReviews') ? review : null)
+    fake.replyReview(prompt => prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? review : null)
+    fake.replyRevision(prompt => {
+      const paragraphCount = [...prompt.matchAll(/^\[(\d+)\]\s/gmu)].length
+      return JSON.stringify({ edits: [{ p: paragraphCount, op: 'insert_after', text: '她又核对了一遍潮位表。', for: [1] }] })
+    })
     await chapterView.reviseChecked(page).click()
     await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
     await idle(page)

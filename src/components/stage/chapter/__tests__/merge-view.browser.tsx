@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useStageStore } from '../../../../stores/navigation/stage-store'
+import type { MergeData } from '../../../editor/use-draft-actions'
 import MergeView from '../MergeView'
 import { ORIGINAL, REVISED } from './chapter-fixture'
 
@@ -14,7 +15,7 @@ let root: Root | undefined
 let host: HTMLDivElement | undefined
 let completed: string[]
 
-const data = { originalContent: ORIGINAL, modifiedContent: REVISED, revisionPath: 'ai-novel://revision/9', choicesKey: 'project-1:9', targetSnapshot: { content: ORIGINAL, contentRevision: 0 }, staleReason: null }
+const data: MergeData = { originalContent: ORIGINAL, modifiedContent: REVISED, revisionPath: 'ai-novel://revision/9', choicesKey: 'project-1:9', targetSnapshot: { content: ORIGINAL, contentRevision: 0 }, staleReason: null }
 
 async function mount(onLater = vi.fn(), contents: Partial<typeof data> = {}) {
   host = document.createElement('div')
@@ -162,5 +163,39 @@ describe('合并后的段落之间只有一个空行', () => {
     await expect.element(page.getByRole('group', { name: '第 2 段用哪一版' }).getByRole('button', { name: '用修稿' })).toHaveAttribute('aria-pressed', 'true')
     await click('完成合并')
     expect(completed).toEqual([paragraphs(RAIN, LETTER)])
+  })
+})
+
+describe('按段修稿未改意见展示（#1351）', () => {
+  const skipped = (count: number) => Array.from({ length: count }, (_, index) => ({
+    id: index + 1,
+    itemIndex: index,
+    category: `分类${index + 1}`,
+    description: `意见说明${index + 1}`,
+    reason: `核对设定后的不改理由${index + 1}`,
+  }))
+
+  it('无未改意见时不渲染折叠块', async () => {
+    await mount()
+    expect(host!.querySelector('.stage-ch-merge-skipped')).toBeNull()
+  })
+
+  it('1 至 2 条未改意见默认展开，并展示分类、原意见与理由', async () => {
+    await mount(undefined, { skippedNotes: skipped(2) })
+    const disclosure = host!.querySelector<HTMLDetailsElement>('.stage-ch-merge-skipped')!
+    expect(disclosure).not.toBeNull()
+    expect(disclosure.open).toBe(true)
+    expect(disclosure.querySelector('summary')?.textContent).toContain('有 2 条意见这次没改')
+    expect(disclosure.textContent).toContain('【分类1】意见说明1')
+    expect(disclosure.textContent).toContain('理由：核对设定后的不改理由2')
+  })
+
+  it('3 条及以上未改意见默认折叠，英文界面显示英文文案', async () => {
+    useLocaleStore.setState({ locale: 'en-US' })
+    await mount(undefined, { skippedNotes: skipped(3) })
+    const disclosure = host!.querySelector<HTMLDetailsElement>('.stage-ch-merge-skipped')!
+    expect(disclosure.open).toBe(false)
+    expect(disclosure.querySelector('summary')?.textContent).toContain('3 notes not revised')
+    expect(disclosure.textContent).toContain('Reason: 核对设定后的不改理由3')
   })
 })

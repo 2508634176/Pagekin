@@ -3,7 +3,7 @@ import type { FinalizedCharacterEvidence, FinalizedRelationLine, FinalizedSource
 
 export type ContinuityProvenance =
   | { kind: 'author'; operationId: string }
-  | { kind: 'derived'; source: FinalizedSourceIdentity }
+  | { kind: 'derived'; source: FinalizedSourceIdentity; projectionGeneration?: number }
   | { kind: 'adopted'; operationId: string; source?: FinalizedSourceIdentity }
   | { kind: 'legacy'; authorChapter?: number }
 

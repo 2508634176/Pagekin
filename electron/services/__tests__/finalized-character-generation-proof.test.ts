@@ -165,7 +165,7 @@ describe('finalized proposal immutable evidence and live write authority', () =>
   it('keeps same-name finalized occurrences unresolved until the author maps an explicit character ID', async () => {
     const f = await occurrence(), batch = f.characters.stage(f.source())
     expect(batch.items[0]?.fields.name).toBe('林岚')
-    expect(batch.items[0]?.resolution).toEqual({ status: 'unresolved', candidateIds: [] })
+    expect(batch.items[0]?.resolution).toEqual({ status: 'unresolved', candidateIds: [f.characterId] })
   })
 
   it('hides an old chapter finalization and rejects direct read, approve, and cancel without returning candidates', async () => {

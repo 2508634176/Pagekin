@@ -5,6 +5,7 @@ import { navigate } from '../../stores/navigation/navigation-intents'
 import { useProjectStore } from '../../stores/project-store'
 import type { WorkflowRun } from '../../stores/workflow-store'
 import { actionToast } from '../ui/ActionToast'
+import { toast } from '../ui/Toast'
 import { finalizationGapReasons } from './finalization-gap-reasons'
 
 const shown = new Map<number, () => void>()
@@ -16,6 +17,15 @@ useProjectStore.subscribe(({ currentProject }, previous) => {
 })
 
 export function announceFinalization(run: WorkflowRun): boolean {
+  if (run.revisionAllSkipped) {
+    const { text } = useLocaleStore.getState()
+    toast.info(text(
+      '核对后未修改正文，已列出不改理由。',
+      'No changes were needed after verification. Reasons are listed.',
+      '確認の結果、本文は修正していません。理由を一覧に示しました。',
+    ))
+    return true
+  }
   if (!run.finalizeOutcome) return false
   const { chapterNumber } = run.finalizeOutcome
   shown.get(chapterNumber)?.()

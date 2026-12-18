@@ -1007,7 +1007,7 @@ describe('workflow mutation failure boundaries', () => {
     })
     stubVelaIpc(invoke)
     const command = makeCommand()
-    stubLlm(command, '修订正文')
+    stubLlm(command, _label === 'review refinement' ? JSON.stringify({ edits: [{ p: 1, op: 'replace', text: '修订正文', for: [1] }] }) : '修订正文')
 
     await expect(command.execute({
       step: {},

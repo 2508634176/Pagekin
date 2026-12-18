@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import type { WorkflowGenerationRuntimeDependencies } from '../base-command'
 import type { ReviewRevisionCommandSource } from '../review-revision-command'
-import { reviewRevisionContextV2, type PrepareReviewRevisionRequest, type PreparedReviewRevisionContext,
-  type ReviewRevisionMaterials, type ReviewRevisionRecovery } from '../../../../shared/review-revision-generation'
+import { reviewRevisionContextV2, reviewWordsPerChapter, type PrepareReviewRevisionRequest, type PreparedReviewRevisionContext,
+  type ReviewRevisionMaterials, type ReviewRevisionRecovery, type RevisionGenerationCommitRequest } from '../../../../shared/review-revision-generation'
+import { buildParagraphRevisionFromSnapshot } from '../../../../shared/paragraph-revision'
 import type { MainGenerationSnapshot } from '../../../generation/generation-runtime'
 import type { GenerationAttemptReceipt } from '../../../generation/generation-harness'
 import { freezeChapterGoals } from '../../../../shared/chapter-goal-review'
@@ -33,6 +34,7 @@ export class ReviewRevisionRuntimeFixture {
   recheckVersion: ReviewCycleRecheckContext['version'] = 1
   calls: Array<{ channel: string; args: unknown[] }> = []
   artifacts = new Map<string, MainGenerationSnapshot>()
+  noopAcknowledged = false
   receiptFailure?: Pick<GenerationAttemptReceipt, 'failureCode' | 'diagnostics'>
   private sequence = 0
   private activeHandle?: ReviewRevisionRecovery['handle']
@@ -142,15 +144,33 @@ export class ReviewRevisionRuntimeFixture {
       this.recovery.lastCompositionFinishReason = this.recovery.latestArtifactFinishReason
       return structuredClone(this.recovery.composition)
     }
+    if (channel === 'review-revision:acknowledge-noop') {
+      this.noopAcknowledged = true
+      return undefined
+    }
     if (channel === 'review-revision:commit-review' || channel === 'review-revision:commit-revision') {
       const recovery = this.recovery!
       const frozen = recovery.context
       if (recovery.saved) return structuredClone(recovery.saved)
+      const request = args[0] as RevisionGenerationCommitRequest | undefined
       const content = channel === 'review-revision:commit-review'
         ? JSON.stringify(frozen.recheck ? (() => { const report = buildReviewCycleRecheckReport(recovery.latestArtifact!.text,
           frozen.source.content, recheckCommitPolicy(frozen.recheck!), frozen.uiLocale); return { summary: report.summary, items: report.items } })()
           : buildFrozenReviewReport(frozen, recovery.latestArtifact!.text, { reportVersion: 3 }), null, 2)
-        : recovery.composition!.text
+        : request && 'artifact' in request
+          ? (() => {
+              const snapshot = frozen.confirmation!.snapshot
+              const built = buildParagraphRevisionFromSnapshot({
+                source: frozen.source.content,
+                rawOutput: this.artifacts.get(request.artifact.artifactId)?.text ?? recovery.latestArtifact!.text,
+                snapshot,
+                wordsPerChapter: reviewWordsPerChapter(frozen),
+                uiLocale: frozen.uiLocale,
+              })
+              if (built.kind !== 'patched') throw new Error('GENERATION_REVIEW_REVISION_NOOP')
+              return built.content
+            })()
+          : recovery.composition!.text
       const review = channel === 'review-revision:commit-review'
       const result = await this.backend(review ? 'db:review-create' : 'RevisionRepository.replacePending', {
         baseDraftId: frozen.source.id, content, expectedSource: frozen.source,
@@ -186,7 +206,7 @@ export class ReviewRevisionRuntimeFixture {
       main.context.mainGenerationRunHandle = handle
       main.context.mainGenerationRootHandle = handle
       if (!this.recovery) this.recovery = { handle, context: structuredClone(this.prepared!.context), materials: structuredClone(this.prepared!.materials),
-        contextId: this.prepared!.contextId,
+        contextId: this.prepared!.contextId, outputContract: main.selection.output,
         modelId: options.modelId ?? 'model-a', sourceStatus: 'current', canResume: true, attemptedPurposes: [] }
       await main.selection.onRunOpened?.(handle)
       const runtime = await dependencies.createRuntime(options)

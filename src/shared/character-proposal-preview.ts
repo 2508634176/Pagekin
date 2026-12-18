@@ -2,12 +2,18 @@ import type { ApproveCharacterProposalRequest, CharacterProposalBatch } from './
 import { getCharacterRoleLabels } from './character-role'
 
 type Text = (zhCNText: string, enUSText: string, jaJPText: string) => string
+
+const hasStaticProfile = (fields: CharacterProposalBatch['items'][number]['fields']): boolean =>
+  Object.entries(fields).some(([key, value]) => key !== 'name' && typeof value === 'string' && value.trim().length > 0)
+
 export function defaultCharacterProposalSelections(batch: CharacterProposalBatch) {
   return batch.items.map(item => item.resolution.status === 'resolved'
     ? { selectionKey: item.selectionKey, action: 'map' as const, characterId: item.resolution.characterId }
-    : item.resolution.status === 'unresolved' && item.resolution.candidateIds.length === 0
-      ? { selectionKey: item.selectionKey, action: 'create' as const }
-      : { selectionKey: item.selectionKey, action: 'keep-unresolved' as const })
+    : batch.source.kind === 'finalized-generation' && !hasStaticProfile(item.fields)
+      ? { selectionKey: item.selectionKey, action: 'keep-unresolved' as const }
+      : item.resolution.status === 'unresolved' && item.resolution.candidateIds.length === 0
+        ? { selectionKey: item.selectionKey, action: 'create' as const }
+        : { selectionKey: item.selectionKey, action: 'keep-unresolved' as const })
 }
 type Identity = { characterId: string; name: string; role?: string }
 type Relationship = NonNullable<ApproveCharacterProposalRequest['relationships']>[number]

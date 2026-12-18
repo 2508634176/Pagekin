@@ -538,3 +538,84 @@ describe('批注统一修改的恢复卡', () => {
     expect(entry('en-US')).toMatchObject({ title: 'Annotation revision', instructionNote: '100 author annotations' })
   })
 })
+
+describe('按段修稿的恢复卡摘要与复制（#1351）', () => {
+  const SOURCE = ['第一段：林岚站在北塔门前，铜灯发烫。', '第二段：门闩上有裂纹，冷风钻了进来。', '第三段：石阶湿滑。'].join('\n\n')
+  const PATCHED_P2 = '第二段：门闩裂纹已被石蜡封牢，冷风不再钻进来。'
+  const ASSEMBLED = ['第一段：林岚站在北塔门前，铜灯发烫。', PATCHED_P2, '第三段：石阶湿滑。'].join('\n\n')
+  const SNAPSHOT = {
+    kind: 'human-confirmed-review',
+    schemaVersion: 2,
+    sourceReviewId: 1,
+    sourceDraft: { id: 1, chapterNumber: 3, version: 1, status: 'draft', content: SOURCE },
+    summary: '',
+    authorGuidance: '',
+    items: [
+      { category: '连续性', severity: 'error', description: '修补门闩裂纹', decision: 'apply', origin: 'ai' },
+      { category: '道具', severity: 'warning', description: '铜灯不应发烫', decision: 'apply', origin: 'ai' },
+    ],
+  }
+  const patchContext = {
+    version: 2,
+    operation: 'refine-from-review',
+    source: { id: 1, chapterNumber: 3, version: 1, status: 'draft', content: SOURCE },
+    wordsPerChapter: 100,
+    uiLocale: 'zh-CN',
+    confirmation: { reviewSourceId: 2, content: '', originalReviewContentHash: '', snapshot: SNAPSHOT },
+  }
+
+  it('可解析的按段补丁：展示可读摘要，复制拿到装配后的完整正文', () => {
+    const raw = JSON.stringify({
+      edits: [{ p: 2, op: 'replace', text: PATCHED_P2, for: [1] }],
+      skipped: [{ id: 2, reason: '前章设定铜灯本来温热。' }],
+    })
+    const entry = review({
+      outputContract: 'structured-data',
+      canResume: true,
+      latestArtifact: { artifactId: 'patch-1', text: raw },
+      latestArtifactFinishReason: 'stop',
+      attemptedPurposes: ['refine-from-review'],
+      context: patchContext,
+    }, { operation: 'refine-from-review', output: { artifacts: [{ artifactId: 'patch-1', text: raw }] } })
+    expect(entry.artifacts[0]?.display).toContain('已修改 1 处，未改 1 条意见')
+    expect(entry.artifacts[0]?.display).toContain('前章设定铜灯本来温热。')
+    expect(entry.artifacts[0]?.text).toBe(ASSEMBLED)
+    expect(entry.canAct).toBe(true)
+  })
+
+  it('全跳过未确认时在恢复卡列出全部不改理由，且不可点恢复', () => {
+    const raw = JSON.stringify({
+      edits: [],
+      skipped: [
+        { id: 1, reason: '门闩裂纹是后章伏笔。' },
+        { id: 2, reason: '前章设定铜灯本来温热。' },
+      ],
+    })
+    const entry = review({
+      outputContract: 'structured-data',
+      canResume: false,
+      allSkipped: true,
+      latestArtifact: { artifactId: 'patch-noop', text: raw },
+      latestArtifactFinishReason: 'stop',
+      attemptedPurposes: ['refine-from-review'],
+      context: patchContext,
+    }, { operation: 'refine-from-review', output: { artifacts: [{ artifactId: 'patch-noop', text: raw }] } })
+    expect(entry.canAct).toBe(false)
+    expect(entry.notes[0]).toContain('核对后未修改正文')
+    expect(entry.artifacts[0]?.display).toContain('门闩裂纹是后章伏笔。')
+    expect(entry.artifacts[0]?.display).toContain('前章设定铜灯本来温热。')
+  })
+
+  it('损坏的按段补丁：提示无法整理摘要，复制保留原始输出', () => {
+    const broken = '{"edits":[{"p":2'
+    const entry = review({
+      outputContract: 'structured-data',
+      canResume: false,
+      attemptedPurposes: ['refine-from-review', 'refine-from-review-rebuild', 'refine-from-review-rebuild'],
+      context: patchContext,
+    }, { operation: 'refine-from-review', output: { artifacts: [{ artifactId: 'patch-bad', text: broken }] } })
+    expect(entry.artifacts[0]?.display).toContain('按段修稿的结构化结果')
+    expect(entry.artifacts[0]?.text).toBe(broken)
+    expect(entry.canAct).toBe(false)
+  })
+})

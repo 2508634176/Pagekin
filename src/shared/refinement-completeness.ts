@@ -1,7 +1,7 @@
-import type { InterfaceLocale } from '../../../i18n/types'
-import { localize } from '../../../i18n/core'
-import { assertMechanicallyCompleteVisibleText } from '../../../shared/visible-text-integrity'
-import { AuthorError, note } from '../../../shared/failure'
+import type { InterfaceLocale } from '../i18n/types'
+import { localize } from '../i18n/core'
+import { assertMechanicallyCompleteVisibleText } from './visible-text-integrity'
+import { AuthorError, note } from './failure'
 
 const MATERIALLY_SHORT = note('修稿比原稿短太多，没有保存。请重试或缩小范围。', 'The revision is much shorter than the original, so it was not saved. Try again or narrow the range.', '改稿が元の原稿より短すぎるため、保存していません。再試行するか範囲を狭めてください。')
 

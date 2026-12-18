@@ -184,7 +184,9 @@ function stepMeta(step: WorkflowStep, text: LocalizedText): string {
   if (step.status === 'skipped') return text('已跳过', 'Skipped', 'スキップ済み')
   if (step.status === 'failed') return text('失败', 'Failed', '失敗')
   if (step.status === 'cancelled') return text('已取消', 'Cancelled', 'キャンセル済み')
-  if (step.status === 'running' && step.progress !== undefined && step.generationActivity?.operation !== 'review-chapter') return `${step.progress}%`
+  if (step.status === 'running' && step.progress !== undefined
+    && step.generationActivity?.operation !== 'review-chapter'
+    && step.generationActivity?.operation !== 'refine-from-review') return `${step.progress}%`
   return ''
 }
 
@@ -262,7 +264,9 @@ function RunStep({ step, gap, runStatus, runLocale, live, reasoning, open, onTog
   const failed = step.failureCode === PROMPT_BUDGET_FAILURE_CODE && step.promptBudgetReport
     ? formatPromptBudgetFailure(step.promptBudgetReport, copyLocale(locale))
     : step.failure || step.status === 'failed' ? failureText(locale, step.failure) : undefined
-  const hasDetail = Boolean(output.raw || thinking || failed)
+  const hideLiveStructured = live && step.generationActivity?.operation === 'refine-from-review'
+  const visibleContent = hideLiveStructured ? '' : output.content
+  const hasDetail = Boolean((hideLiveStructured ? false : output.raw) || thinking || failed)
   const expanded = hasDetail && open
   const reviewing = runStatus === 'running' && step.generationActivity?.operation === 'review-chapter'
   const row = (
@@ -284,12 +288,12 @@ function RunStep({ step, gap, runStatus, runLocale, live, reasoning, open, onTog
       {expanded && (
         <div className="run-step-detail">
           {thinking && (
-            <details className="run-thinking" open={!output.content}>
-              <summary>{live && !output.content ? text('思考中', 'Thinking', '思考中') : text('思考过程', 'Thinking', '思考過程')}</summary>
+            <details className="run-thinking" open={!visibleContent}>
+              <summary>{live && !visibleContent ? text('思考中', 'Thinking', '思考中') : text('思考过程', 'Thinking', '思考過程')}</summary>
               <p className="run-thinking-text">{thinking}</p>
             </details>
           )}
-          {output.content && <StepOutput content={output.content} live={live} text={text} />}
+          {visibleContent && <StepOutput content={visibleContent} live={live} text={text} />}
           {failed && <p className="run-step-error">{failed}</p>}
         </div>
       )}

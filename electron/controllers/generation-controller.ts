@@ -279,6 +279,7 @@ export function registerGenerationController(options: {
   register('review-revision:commit-revision', 1, (owner, request) =>
     commitUnlessKnowledgeChanged(owner, request.handle, () => owner.commitRevision(request)))
   register('review-revision:read-recovery', 1, (owner, request) => owner.readReviewRevisionRecovery(request.handle))
+  register('review-revision:acknowledge-noop', 1, (owner, request) => owner.acknowledgeReviewRevisionNoop(request.handle))
   register('import-generation:read', 1, (owner, request) => owner.readImportGeneration(request.slot, typeof request.runId === 'string' ? request.runId : undefined))
   register('import-generation:execute', 1, (owner, request) => owner.executeImportGeneration(request))
   register('editor-inline:begin', 1, (owner, request) => owner.beginEditorInline(request))

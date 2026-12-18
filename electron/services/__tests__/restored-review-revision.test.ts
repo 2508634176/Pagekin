@@ -88,7 +88,15 @@ function ownerFor(root: string, epoch: string) {
   const owner = createMainGenerationOwner({ database: db, projectId, epoch, assertCurrent: () => {},
     leases: new ModelExecutionLeaseRegistry({ loadModel: id => id === model.id ? model : null }),
     loadModel: id => id === model.id ? model : null,
-    dispatch: async (_request, options) => { options.onVisible({ kind: 'delta', text: outputs.shift()! }); return { finishReason: 'stop', usage: null } },
+    dispatch: async (request, options) => {
+      const next = outputs.shift()!
+      const purpose = (request as { task?: { purpose?: string } })?.task?.purpose
+      const text = purpose === 'refine-from-review' && !next.trimStart().startsWith('{')
+        ? JSON.stringify({ edits: [{ p: 1, op: 'replace', text: next, for: [1] }] })
+        : next
+      options.onVisible({ kind: 'delta', text })
+      return { finishReason: 'stop', usage: null }
+    },
     transferOrigin: () => readPortableCurrentAuthority({ database: db, projectStorageRoot: storage, projectId })?.originProjectId,
     buildBinding: (selection, modelReceipt, policy) => buildGenerationSourceBinding(deps, { ...selection, projectId, epoch, modelReceipt, policy,
       outputContract: generationOutputContract(selection) }).binding,
@@ -103,7 +111,7 @@ function selection(prepared: PreparedReviewRevisionContext, nonce: string): Begi
   const review = prepared.context.operation === 'review-chapter'
   return { operation: prepared.context.operation, uiActionNonce: nonce, modelId: model.id, chapterNumber: 1,
     selectedDraftIds: [1], selectedFinalizedDraftIds: [], promptKeys: [review ? 'consistency_check' : 'refine_from_review'],
-    skillStages: [review ? 'review' : 'refinement'], output: review ? 'structured-data' : 'visible-text',
+    skillStages: [review ? 'review' : 'refinement'], output: 'structured-data',
     reviewRevisionContextId: prepared.contextId, authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(prepared.context) }],
     ...(prepared.parentRootActionId ? { parentRootActionId: prepared.parentRootActionId } : {}) }
 }
@@ -136,7 +144,7 @@ async function reviewAndConfirm(owner: Owner, db: Database.Database, draft: Draf
 }
 type Confirmed = Awaited<ReturnType<typeof reviewAndConfirm>>
 
-async function startRevision(owner: Owner, confirmed: Confirmed, output = revised) {
+async function startRevision(owner: Owner, confirmed: Confirmed) {
   const prepared = owner.prepareReviewRevision({ operation: 'refine-from-review', draftId: 1,
     expectedDraft: expectedDraft(confirmed.draft),
     reviewSourceId: confirmed.confirmationId, confirmedReviewContent: confirmed.content, authorInputs: [], uiLocale: 'zh-CN' })
@@ -145,14 +153,14 @@ async function startRevision(owner: Owner, confirmed: Confirmed, output = revise
   owner.bindMaterialDecision(view.handle, materialDecision('只修复门闩', [{ sourceId: `review:confirmed:${confirmed.confirmationId}`,
     revision: confirmed.confirmationId, contentHash: textHash(brief), category: 'author', required: true, units: Buffer.byteLength(brief) }]))
   await owner.execute({ handle: view.handle, invocationNonce: 'revision-run',
-    task: { purpose: 'refine-from-review', output: 'visible-text', messages: [{ role: 'user', content: '只修复门闩' }] } })
+    task: { purpose: 'refine-from-review', output: 'structured-data', messages: [{ role: 'user', content: '只修复门闩' }] } })
   const candidate = owner.read(view.handle).candidates![0]!
-  const composition = owner.composeVisible(view.handle, [candidate.artifactId], textHash(output), 'visible-append-v1')
-  return { contextId: prepared.contextId, handle: view.handle, expectedCompositionHash: composition.textHash }
+  return { contextId: prepared.contextId, handle: view.handle,
+    artifact: { artifactId: candidate.artifactId, revision: candidate.revision, textHash: candidate.textHash } }
 }
 
-async function reviseFromConfirmation(owner: Owner, confirmed: Confirmed, output = revised) {
-  return owner.commitRevision(await startRevision(owner, confirmed, output))
+async function reviseFromConfirmation(owner: Owner, confirmed: Confirmed) {
+  return owner.commitRevision(await startRevision(owner, confirmed))
 }
 
 function merge(db: Database.Database, revisionId: number, from: string, to: string) {
@@ -182,7 +190,7 @@ async function recheck(owner: Owner, db: Database.Database, merged: string, evid
 async function completeFreshCycle(owner: Owner, db: Database.Database, from: DraftState, to: string, evidenceQuote: string) {
   outputs = [reportQuoting(from.quote), to]
   const fresh = await reviewAndConfirm(owner, db, from, 'fresh-review')
-  const saved = await reviseFromConfirmation(owner, fresh, to)
+  const saved = await reviseFromConfirmation(owner, fresh)
   expect(saved).toMatchObject({ kind: 'revision', revisionStatus: 'pending', content: to })
   merge(db, saved.id, from.content, to)
   const done = await recheck(owner, db, to, evidenceQuote)
@@ -600,7 +608,7 @@ describe('合并后的复查（#1351）', () => {
 
     outputs = [reinforced]
     const next = await confirmReport(db, savedReview(db, saved.id), item => item.change !== undefined)
-    const revision = await reviseFromConfirmation(owner, next, reinforced)
+    const revision = await reviseFromConfirmation(owner, next)
     merge(db, revision.id, revised, reinforced)
     expect(() => prepareFollowUp(owner, cycleId, reinforced)).toThrow('GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE')
     const second = await runFollowUp(owner, latestCycle(db), reinforced, reply([{ id: 1, status: 'open', quote: '门闩上的裂纹已用铁箍加固', description: '还是没交代。' },
@@ -620,7 +628,7 @@ describe('合并后的复查（#1351）', () => {
     const next = await confirmReport(db, savedReview(db, saved.id), item => item.verdict === 'open' || item.change !== undefined, markOpen)
     expect(next.snapshot.items.map(item => [item.severity, item.verdict, item.follows?.item, item.change, item.decision])).toEqual([
       ['warning', undefined, undefined, 1, 'apply'], ['warning', 'skipped', 0, undefined, 'ignore'], ['error', 'open', 2, undefined, 'apply']])
-    const revision = await reviseFromConfirmation(owner, next, reinforced)
+    const revision = await reviseFromConfirmation(owner, next)
     merge(db, revision.id, revised, reinforced)
     const second = await runFollowUp(owner, latestCycle(db), reinforced, reply([{ id: 1, status: 'fixed', quote: '门闩上的裂纹已用铁箍加固', description: '交代了。' },
       { id: 2, status: 'open', quote: '门闩上的裂纹已用铁箍加固', description: '还是没交代。' }]), 'follow-up-2')

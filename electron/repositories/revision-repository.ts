@@ -3,6 +3,7 @@ import { getProjectDb } from '../database'
 import { ContentRepository } from './content-repository'
 import { ReviewCycleRepository } from './review-cycle-repository'
 import type { ExpectedDraftSource } from '../../src/shared/ipc-channels'
+import type { RevisionSkippedNote } from '../../src/shared/paragraph-revision'
 import { assertExpectedDraftSource, LIVE_PARENT, SourceDraftChangedError } from './draft-source-guard'
 
 const contentHash = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -29,6 +30,7 @@ export interface RevisionMeta {
 export interface RevisionFull extends RevisionMeta {
     content: string
     sourceDraft: ExpectedDraftSource | null
+    skippedNotes?: readonly RevisionSkippedNote[]
 }
 
 export interface MergeRevisionRequest {

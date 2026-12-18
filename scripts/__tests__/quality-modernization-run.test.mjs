@@ -571,8 +571,12 @@ test.for([
       assert.equal(countDraftUnits(response), revisionBounds.units)
     }
     const revisionBegin = owner.begin({ ...begin, operation: 'refine-from-review', uiActionNonce: 'refine', promptKeys: ['refine_from_review'], skillStages: ['refinement'],
-      output: 'visible-text', reviewRevisionContextId: refine.contextId, parentRootActionId: refine.parentRootActionId,
+      output: 'structured-data', reviewRevisionContextId: refine.contextId, parentRootActionId: refine.parentRootActionId,
       authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(refine.context) }] })
+    const storedRevisionBinding = JSON.parse(db.prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(revisionBegin.handle.runId))
+    storedRevisionBinding.sourceManifest.outputContract = 'visible-text'
+    const legacyRevisionBinding = rebuildGenerationSourceBinding(deps, storedRevisionBinding, 'epoch', undefined, undefined, 'visible-text').binding
+    db.prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(JSON.stringify(legacyRevisionBinding), revisionBegin.handle.runId)
     owner.bindMaterialDecision(revisionBegin.handle, { ...decision,
       capacity: { ...decision.capacity, admittedUnits: Buffer.byteLength(brief) }, coverage: { required: 1, included: 1, complete: true },
       included: [{ sourceId: `review:confirmed:${confirmation.id}`, revision: confirmation.id, contentHash: hash(brief),

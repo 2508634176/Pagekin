@@ -34,6 +34,7 @@ import type { AiSources } from '../../src/shared/novel-config-ai-sources'
 import type { BlueprintForPreflight } from '../../src/shared/consistency-preflight'
 import { DraftRepository } from '../repositories/draft-repository'
 import { validateEditorInlineInput } from '../services/editor-inline-generation'
+import { readRevisionSkippedNotes } from '../services/revision-skipped-notes'
 import { countDraftUnits } from '../../src/shared/draft-units'
 import type { DraftSourceDependency } from '../../src/shared/draft-source-dependency'
 import { FinalizedDraftImportRepository } from '../repositories/finalized-draft-import-repository'
@@ -1050,7 +1051,11 @@ export function registerDatabaseController() {
 
   revisions.handle('db:revision-get-full', async (_event, id: number, expectedProjectPath: string) => {
     assertRequiredExpectedProjectPath(getCurrentProjectPath(), expectedProjectPath)
-    return RevisionRepository.getFull(id)
+    const full = RevisionRepository.getFull(id)
+    if (!full || full.revisionType !== 'review-fix') return full
+    const db = getProjectDb()
+    const skippedNotes = db ? readRevisionSkippedNotes(db, full.id) : undefined
+    return skippedNotes ? { ...full, skippedNotes } : full
   })
 
   revisions.handle('db:revision-merge', async (_event, request: Parameters<typeof RevisionRepository.mergeIntoDraft>[0], expectedProjectPath: string) => {

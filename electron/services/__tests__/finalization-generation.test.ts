@@ -11,7 +11,7 @@ import { FinalizationRepository } from '../../repositories/finalization-reposito
 import { ChapterDeletionRepository } from '../../repositories/chapter-deletion-repository'
 import { DraftRepository } from '../../repositories/draft-repository'
 import { countDraftUnits } from '../../../src/shared/draft-units'
-import { SummaryRepository } from '../../repositories/summary-repository'
+import { SummaryRepository, invalidateContinuityProjectionFrom } from '../../repositories/summary-repository'
 import { getProjectDb } from '../../database'
 import { GenerationRunRepository, textHash } from '../../repositories/generation-run-repository'
 import { UNSETTLED_ROOTS, admitGenerationLedger } from '../../repositories/generation-ledger-admission'
@@ -1452,4 +1452,112 @@ it('#1293 读不到模型设置：没写入的要点报模型设置坏了，不�
  f.owner.commitFinalizationGeneration(f.commitRequest)
  f.setModelSettingsReadable(false)
  expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.effect).toMatchObject({ success: true, stepKey: 'chapter_notes' })
+})
+
+it('#1371 过期待审角色建议拒绝 cancel/readPendingFinalized，不堵死同槽位重试', async () => {
+ const f = fixture(async (_req, opts) => {
+  opts.onVisible({ kind: 'delta', text: JSON.stringify({ updates: [{ name: '周明', currentState: { location: '北塔' }, evidence: { text: prose } }] }) })
+  return { finishReason: 'stop', usage: null }
+ })
+ const slot = { source: f.prepared.context.source, stepKey: 'character_cards' as const }
+ const opened = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ const firstExecuted = await f.owner.executeFinalizationGeneration({ handle: opened.view.handle })
+ const first = f.owner.commitFinalizationGeneration({ handle: opened.view.handle, artifact: f.artifactOf(firstExecuted) })
+ if (first.stepKey !== 'character_cards' || !first.proposalBatchId) throw new Error('expected staged proposal')
+ const staleBatch = f.owner.characterProposals.read(first.proposalBatchId)
+
+ invalidateContinuityProjectionFrom(f.db, 1)
+ expect(() => f.owner.characterProposals.readPendingFinalized(staleBatch.proposalBatchId)).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+ expect(() => f.owner.characterProposals.cancel({
+  proposalBatchId: staleBatch.proposalBatchId,
+  expectedRevision: staleBatch.revision,
+ })).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+ expect(f.owner.characterProposals.read(staleBatch.proposalBatchId).status).toBe('pending-approval')
+
+ const retry = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ expect(retry.view.handle.runId).not.toBe(opened.view.handle.runId)
+ const executed = await f.owner.executeFinalizationGeneration({ handle: retry.view.handle })
+ const second = f.owner.commitFinalizationGeneration({ handle: retry.view.handle, artifact: f.artifactOf(executed) })
+ if (second.stepKey !== 'character_cards' || !second.proposalBatchId) throw new Error('expected fresh staged proposal')
+ expect(second.proposalBatchId).not.toBe(staleBatch.proposalBatchId)
+})
+
+it('#1371 旧摘要行不让当前代 character_cards 效果误判失效或在刷新摘要后翻回', async () => {
+ const f = fixture(async (_req, opts) => {
+  opts.onVisible({ kind: 'delta', text: JSON.stringify({ updates: [{ name: '周明', currentState: { location: '北塔' }, evidence: { text: prose } }] }) })
+  return { finishReason: 'stop', usage: null }
+ })
+ SummaryRepository.saveFinalizedContinuity({
+  draftId: 1,
+  chapterNumber: 1,
+  chapterNotes: '旧代摘要',
+  facts: [],
+  projectionGeneration: 0,
+  source: f.prepared.context.source,
+ }, f.db)
+ invalidateContinuityProjectionFrom(f.db, 1)
+
+ const slot = { source: f.prepared.context.source, stepKey: 'character_cards' as const }
+ const opened = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ const executed = await f.owner.executeFinalizationGeneration({ handle: opened.view.handle })
+ const committed = f.owner.commitFinalizationGeneration({ handle: opened.view.handle, artifact: f.artifactOf(executed) })
+ if (committed.stepKey !== 'character_cards' || !committed.proposalBatchId) throw new Error('expected staged proposal')
+
+ expect(f.owner.readFinalizationGeneration({ slot })?.effect).toMatchObject({ stepKey: 'character_cards', proposalBatchId: committed.proposalBatchId })
+ const replayBeforeRefresh = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ expect(replayBeforeRefresh.view.handle.runId).toBe(opened.view.handle.runId)
+ expect(replayBeforeRefresh.effect).toMatchObject({ stepKey: 'character_cards', proposalBatchId: committed.proposalBatchId })
+
+ const generation = f.db.prepare("SELECT generation FROM continuity_projection_meta WHERE id='main'").pluck().get() as number
+ SummaryRepository.saveFinalizedContinuity({
+  draftId: 1,
+  chapterNumber: 1,
+  chapterNotes: '刷新后的摘要',
+  facts: [],
+  projectionGeneration: generation,
+  source: f.prepared.context.source,
+ }, f.db)
+ const replayAfterRefresh = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ expect(replayAfterRefresh.view.handle.runId).toBe(opened.view.handle.runId)
+ expect(replayAfterRefresh.effect).toMatchObject({ stepKey: 'character_cards', proposalBatchId: committed.proposalBatchId })
+ expect(f.owner.characterProposals.readPendingFinalized(committed.proposalBatchId).proposalBatchId).toBe(committed.proposalBatchId)
+})
+
+it('#1371 当前代角色建议在旧摘要行尚未刷新时仍可取消，而旧代建议仍拒绝取消', async () => {
+ const f = fixture(async (_req, opts) => {
+  opts.onVisible({ kind: 'delta', text: JSON.stringify({ updates: [{ name: '周明', currentState: { location: '北塔' }, evidence: { text: prose } }] }) })
+  return { finishReason: 'stop', usage: null }
+ })
+ SummaryRepository.saveFinalizedContinuity({
+  draftId: 1,
+  chapterNumber: 1,
+  chapterNotes: '旧代摘要',
+  facts: [],
+  projectionGeneration: 0,
+  source: f.prepared.context.source,
+ }, f.db)
+ const slot = { source: f.prepared.context.source, stepKey: 'character_cards' as const }
+ const oldRun = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ const oldExec = await f.owner.executeFinalizationGeneration({ handle: oldRun.view.handle })
+ const oldCommit = f.owner.commitFinalizationGeneration({ handle: oldRun.view.handle, artifact: f.artifactOf(oldExec) })
+ if (oldCommit.stepKey !== 'character_cards' || !oldCommit.proposalBatchId) throw new Error('expected old staged proposal')
+ const oldBatch = f.owner.characterProposals.read(oldCommit.proposalBatchId)
+
+ invalidateContinuityProjectionFrom(f.db, 1)
+ expect(() => f.owner.characterProposals.cancel({
+  proposalBatchId: oldBatch.proposalBatchId,
+  expectedRevision: oldBatch.revision,
+ })).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+
+ const currentRun = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ const currentExec = await f.owner.executeFinalizationGeneration({ handle: currentRun.view.handle })
+ const currentCommit = f.owner.commitFinalizationGeneration({ handle: currentRun.view.handle, artifact: f.artifactOf(currentExec) })
+ if (currentCommit.stepKey !== 'character_cards' || !currentCommit.proposalBatchId) throw new Error('expected current staged proposal')
+ const currentBatch = f.owner.characterProposals.read(currentCommit.proposalBatchId)
+
+ const cancelled = f.owner.characterProposals.cancel({
+  proposalBatchId: currentBatch.proposalBatchId,
+  expectedRevision: currentBatch.revision,
+ })
+ expect(cancelled.status).toBe('cancelled')
 })
