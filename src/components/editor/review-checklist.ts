@@ -229,7 +229,7 @@ function editableItemsFromReview(
 
 function defaultDecision(issue: ReviewIssue): HumanConfirmedReviewItem['decision'] {
   const actionable = issue.severity === 'error' || issue.severity === 'warning'
-  if (issue.verdict) return issue.verdict === 'open' && actionable ? 'apply' : 'ignore'
+  if (issue.verdict) return issue.verdict === 'open' ? 'apply' : 'ignore'
   return actionable && !issue.goalId ? 'apply' : 'ignore'
 }
 

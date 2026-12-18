@@ -867,6 +867,18 @@ describe('合并后的复查结果（#1351）', () => {
     await expect.element(page.getByRole('button', { name: '定稿', exact: true })).toBeEnabled()
   })
 
+  it('待核实条目复查判没改好（verdict=open）：默认仍勾上', async () => {
+    const { sheet } = await openFollowUp(report([
+      item({ category: '节奏', severity: 'unknown', description: '待核实且仍未改好。', follows: { item: 0, severity: 'unknown' }, verdict: 'open' }),
+      item({ category: '措辞', severity: 'unknown', description: '这条说不准。', quote: NOW, follows: { item: 1, severity: 'warning' }, verdict: 'unsure' }),
+    ]))
+    const openCheckbox = sheet.getByText('待核实且仍未改好。', { exact: true }).element().closest('.stage-ch-issue')!.querySelector('input[type="checkbox"]') as HTMLInputElement
+    const unsureCheckbox = sheet.getByText('这条说不准。', { exact: true }).element().closest('.stage-ch-issue')!.querySelector('input[type="checkbox"]') as HTMLInputElement
+    expect(openCheckbox.checked).toBe(true)
+    expect(unsureCheckbox.checked).toBe(false)
+    await expect.element(sheet.getByText('1 / 2')).toBeVisible()
+  })
+
   it('有勾选：主按钮按勾选修稿，定稿是次按钮可点，提示还有几条严重；整章重审只在动作条上一处', async () => {
     await openFollowUp(MIXED)
     await expect.element(page.getByRole('button', { name: '按勾选修稿' })).toBeVisible()
