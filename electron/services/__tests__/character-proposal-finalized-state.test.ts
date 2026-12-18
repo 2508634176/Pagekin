@@ -376,6 +376,12 @@ describe('finalized-generation character proposal currentState preservation (#13
     invalidateContinuityProjectionFrom(f.db, 1)
 
     expect(f.owner.characterProposals.listPendingFinalized().some(item => item.proposalBatchId === staleBatch.proposalBatchId)).toBe(false)
+    expect(() => f.owner.characterProposals.readPendingFinalized(staleBatch.proposalBatchId)).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+    expect(() => f.owner.characterProposals.cancel({
+      proposalBatchId: staleBatch.proposalBatchId,
+      expectedRevision: staleBatch.revision,
+    })).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+    expect(f.owner.characterProposals.read(staleBatch.proposalBatchId).status).toBe('pending-approval')
     expect(() => f.owner.characterProposals.approve({
       proposalBatchId: staleBatch.proposalBatchId,
       expectedRevision: staleBatch.revision,

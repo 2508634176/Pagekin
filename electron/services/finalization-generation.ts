@@ -7,7 +7,7 @@ import type { GenerationTask } from '../../src/services/generation/generation-ha
 import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
 import { runIndexOf } from '../repositories/generation-run-index'
 import { finalizationSlotClick, finalizationSlotKey, readFinalizationGenerationContext, finalizationNotesBaseline } from './finalization-generation-source'
-import { readFinalizedNotesStatus } from '../repositories/finalized-character-state-helpers'
+import { isFinalizedProposalOutdated } from '../repositories/finalized-character-state-helpers'
 import { SummaryRepository } from '../repositories/summary-repository'
 import { BlueprintRepository } from '../repositories/blueprint-repository'
 import { parseDependencies } from '../repositories/draft-repository'
@@ -89,7 +89,7 @@ export class FinalizationGeneration {
     if (sealed.stepKey === 'character_cards' && sealed.proposalBatchId) {
       const batch = this.characters.read(sealed.proposalBatchId)
       if (batch.status === 'pending-approval'
-        && readFinalizedNotesStatus(this.db, context.slot.source.draftId, context.identity.projectionGeneration).kind === 'stale') {
+        && isFinalizedProposalOutdated(this.db, context.slot.source.draftId, context.identity.projectionGeneration)) {
         return undefined
       }
     }

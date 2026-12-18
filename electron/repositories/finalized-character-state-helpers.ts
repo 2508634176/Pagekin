@@ -221,33 +221,47 @@ export function isAuthoritativeSource(db: BetterSqlite3.Database, source: Finali
   return current !== null && sameSource(current.source, source)
 }
 
+export function isFinalizedProposalOutdated(
+  db: BetterSqlite3.Database,
+  draftId: number,
+  proposalGeneration?: number,
+): boolean {
+  const snapshot = readFinalizedSourceFromDb(db, draftId)
+  const latest = snapshot && db.prepare("SELECT id FROM drafts WHERE chapter_number=? AND status='finalized' ORDER BY version DESC,id DESC LIMIT 1")
+    .pluck().get(snapshot.source.chapterNumber) as number | undefined
+  if (!snapshot || latest !== draftId) return true
+  const staleFromChapter = db.prepare("SELECT stale_from_chapter FROM continuity_projection_meta WHERE id='main'").pluck().get() as number | null
+  if (proposalGeneration === undefined) {
+    return staleFromChapter !== null && snapshot.source.chapterNumber >= staleFromChapter
+  }
+  return proposalGeneration > snapshot.projectionGeneration
+    || (staleFromChapter !== null && snapshot.source.chapterNumber >= staleFromChapter && proposalGeneration < snapshot.projectionGeneration)
+}
+
 export function readFinalizedNotesStatus(
   db: BetterSqlite3.Database,
   draftId: number,
   proposalGeneration?: number,
 ): FinalizedNotesStatus {
+  if (proposalGeneration !== undefined && isFinalizedProposalOutdated(db, draftId, proposalGeneration)) {
+    return { kind: 'stale' }
+  }
   const row = db.prepare(`SELECT id,draft_id AS draftId,chapter_number AS chapterNumber,
     character_state_candidates AS candidates,source_finalization_id AS finalizationId,
     source_content_hash AS contentHash,projection_generation AS projectionGeneration
     FROM summary_snapshots WHERE draft_id=?`).get(draftId) as CharacterStateCandidateRow | undefined
+  if (!row) {
+    return isFinalizedProposalOutdated(db, draftId, proposalGeneration) ? { kind: 'stale' } : { kind: 'absent' }
+  }
   const snapshot = readFinalizedSourceFromDb(db, draftId)
   const latest = snapshot && db.prepare("SELECT id FROM drafts WHERE chapter_number=? AND status='finalized' ORDER BY version DESC,id DESC LIMIT 1")
     .pluck().get(snapshot.source.chapterNumber) as number | undefined
   if (!snapshot || latest !== draftId) return { kind: 'stale' }
   const staleFromChapter = db.prepare("SELECT stale_from_chapter FROM continuity_projection_meta WHERE id='main'").pluck().get() as number | null
-  const proposalOutdated = proposalGeneration !== undefined && (proposalGeneration > snapshot.projectionGeneration
-    || (staleFromChapter !== null && snapshot.source.chapterNumber >= staleFromChapter && proposalGeneration < snapshot.projectionGeneration))
-  if (proposalOutdated) return { kind: 'stale' }
-  if (row) {
-    const source = { draftId: row.draftId, finalizationId: row.finalizationId, chapterNumber: row.chapterNumber, contentHash: row.contentHash }
-    const invalidGeneration = row.projectionGeneration > snapshot.projectionGeneration
-      || (row.projectionGeneration < snapshot.projectionGeneration && staleFromChapter !== null && row.chapterNumber >= staleFromChapter)
-    return sameSource(source, snapshot.source) && !invalidGeneration ? { kind: 'current', row } : { kind: 'stale' }
-  }
-  if (staleFromChapter !== null && snapshot.source.chapterNumber >= staleFromChapter && proposalGeneration === undefined) {
-    return { kind: 'stale' }
-  }
-  return { kind: 'absent' }
+  const source = { draftId: row.draftId, finalizationId: row.finalizationId, chapterNumber: row.chapterNumber, contentHash: row.contentHash }
+  const invalidGeneration = row.projectionGeneration > snapshot.projectionGeneration
+    || (row.projectionGeneration < snapshot.projectionGeneration && staleFromChapter !== null && row.chapterNumber >= staleFromChapter)
+  return sameSource(source, snapshot.source) && !invalidGeneration ? { kind: 'current', row } : { kind: 'stale' }
 }
 
 export function evaluateFinalizedFieldPatch(
