@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 
-import { FIXTURE_PROSE } from './fake-model.mjs'
+import { FIXTURE_PROSE, lastSentence } from './fake-model.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import { selectEveryNote } from './followup-scenarios.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
@@ -402,7 +402,7 @@ export const CHAPTER_SCENARIOS = {
   'chapter-rereview-legacy': { model: true, setup: seed(), run: async context => {
     const saved = await rereviewChapter3(context)
     assert.deepEqual(saved, { reviewRequests: 1, reportShown: true, rawIpcError: 0 },
-      '重新审稿请求了模型并写回审稿报告，运行侧页没有原始 IPC 错误')
+      '整章重审请求了模型并写回审稿报告，运行侧页没有原始 IPC 错误')
     const unsaved = await rereviewChapter3(context, { unsaved: true })
     await reopenRunSheet(context)
     const card = runSheet.recovery(context.page).getByRole('article').filter({ hasText: '第3章审稿候选' })
@@ -431,7 +431,7 @@ export const CHAPTER_SCENARIOS = {
       evidence: [{ quote: '守塔人的屋子在灯塔背风的一侧' }] }] })
     fake.replyReview(prompt => prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? firstReview : null)
     fake.replyFollowUp((_prompt, { notes, now }) => {
-      const quote = now.find(Boolean).match(/[^。！？]+[。！？]?$/u)[0]
+      const quote = lastSentence(now.find(text => text && text !== '（已删除）') ?? '')
       return JSON.stringify({ previous: notes.map(note => ({ id: note.id, status: JSON.stringify(note).includes('连续性') ? 'fixed' : 'open',
         quote, removed: false, description: '对照改后的正文。' })), checks: now.map((_, index) => ({ change: index + 1, facts: '改了措辞', against: '前后文', ok: true })),
       items: [], summary: '复查：一条改好，一条没改好。' })

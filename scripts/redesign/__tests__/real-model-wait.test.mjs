@@ -59,9 +59,9 @@ it('传了 15 分钟上限时，审稿和修稿都按 15 分钟等', async () =>
   assertGaveUpAt(revise, 15)
 })
 
-it('合并后复验没有耗时依据，仍按 10 分钟等', async () => {
+it('合并后复查没有耗时依据，仍按 10 分钟等', async () => {
   const recheck = await gaveUp(3, page => reviewReviseMerge(page, 113, [], 15 * 60_000))
-  assert.match(recheck.message, /^第 113 章合并后复验：10 分钟内运行没有结束/)
+  assert.match(recheck.message, /^第 113 章合并后复查：10 分钟内运行没有结束/)
   assertGaveUpAt(recheck, 10)
 })
 

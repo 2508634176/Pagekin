@@ -87,4 +87,11 @@ describe('chapter workflow locale', () => {
       workflow.onComplete?.message ?? '',
     ]).join('\n')).not.toMatch(/[\u4e00-\u9fff]/u)
   })
+
+  it('复查运行的标题和完成提示都说复查', () => {
+    useLocaleStore.setState({ locale: 'en-US' })
+    const followUp = createReviewOnlyWorkflow({ projectPath, chapterNumber: 2, draftPath: 'ai-novel://draft/2', draftContent: 'Draft', sourceDraft, followUpCycleId: 'cycle-1' }, projectSession)
+    expect({ title: followUp.title, completion: followUp.onComplete?.message })
+      .toEqual({ title: 'Chapter 2 · Follow-up review', completion: 'Chapter 2 follow-up review completed' })
+  })
 })

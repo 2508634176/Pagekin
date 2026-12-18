@@ -342,11 +342,9 @@ export function createReviewOnlyWorkflow(
     ],
     onComplete: {
       mode: 'open',
-      message: localize(
-        uiLocale,
-        `第${params.chapterNumber}章审稿完成`,
-        `Chapter ${params.chapterNumber} review completed`,
-      ),
+      message: params.followUpCycleId
+        ? localize(uiLocale, `第${params.chapterNumber}章复查完成`, `Chapter ${params.chapterNumber} follow-up review completed`)
+        : localize(uiLocale, `第${params.chapterNumber}章审稿完成`, `Chapter ${params.chapterNumber} review completed`),
     },
   }
 }

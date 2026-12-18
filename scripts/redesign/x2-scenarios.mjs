@@ -486,7 +486,9 @@ export const X2_SCENARIOS = {
     const summary = await sheet.locator('.stage-ch-sheet-summary').innerText()
     const verdicts = await sheet.locator('.stage-ch-verdict').allTextContents()
     const measured = { hint: await chapterView.hint(page).innerText(), summary, verdicts }
-    const [, ticked, ...tally] = summary.match(/^上次勾选 (\d+) 条：已改好 (\d+)，没改好 (\d+)，说不准 (\d+)$/u).map(Number)
+    const counts = summary.match(/^上次勾选 (\d+) 条：已改好 (\d+)，没改好 (\d+)，说不准 (\d+)$/u)
+    assert.ok(counts, JSON.stringify(measured))
+    const [, ticked, ...tally] = counts.map(Number)
     const shown = ['已改好', '没改好', '说不准'].map(label => verdicts.filter(verdict => verdict === label).length)
     assert.deepEqual({ ticked, tally }, { ticked: verdicts.length, tally: shown }, JSON.stringify(measured))
     assert.deepEqual(measured, { hint: '没有未解决的严重问题，可以定稿', summary: '上次勾选 2 条：已改好 2，没改好 0，说不准 0', verdicts: ['已改好', '已改好'] }, JSON.stringify(measured))

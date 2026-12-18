@@ -113,7 +113,7 @@ ${EDIT}`)
     await stage.saveWithCtrlS(page)
     assert.equal(await saved(), original, '正文要原样改回')
     await chapterView.merge(page).waitFor({ state: 'visible', timeout: 30_000 })
-    assert.equal(await chapterView.merge(page).getByText(/合并后会自动复查/u).count(), 0, '合并的是恢复前的修稿：显示的虽是新审稿，合并视图也不说会复验')
+    assert.equal(await chapterView.merge(page).getByText(/合并后会自动复查/u).count(), 0, '合并的是恢复前的修稿：显示的虽是新审稿，合并视图也不说会复查')
     await shoot('r702-4-rereview-old-revision')
     await mergeAndExpectNoRecheck(page, fake, 3)
     return { chats: fake.chats.length }

@@ -280,7 +280,7 @@ describe('审稿候选的片段', () => {
 
   it('还没重建过、首次请求已用满两次又没拿到结果：按钮不可点，说次数用完；拿到了不能用的结果，下一次是重建，仍可点', () => {
     const twice = { ...FOLLOW_UP, attemptedPurposes: ['review-chapter', 'review-chapter'] }
-    expect(review(twice, output('{"summary": 没写完'))).toMatchObject({ canAct: false, notes: ['当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。'] })
+    expect(review(twice, output('{"summary": 没写完'))).toMatchObject({ canAct: false, notes: ['这次复查的请求次数已用尽。原稿保留，可在审稿侧页重新复查。'] })
     const unusable = { ...twice, latestArtifact: { artifactId: '报告', text: '{"summary": 没写完' }, latestArtifactFinishReason: 'stop' }
     expect(review(unusable, output('{"summary": 没写完'))).toMatchObject({ canAct: true })
   })
@@ -291,11 +291,14 @@ describe('审稿候选的片段', () => {
     expect(entry.actionLabel).toBe('重新复查')
   })
 
-  it.each([['复查', FOLLOW_UP, FOLLOW_UP_REPLY], ['审稿', {}, REPORT]] as const)('%s重来两次都没拿到能用的结果：按钮不可点，说次数用完，候选照样能复制', (_name, context, good) => {
+  it.each([
+    ['复查', FOLLOW_UP, FOLLOW_UP_REPLY, '这次复查的请求次数已用尽。原稿保留，可在审稿侧页重新复查。'],
+    ['审稿', {}, REPORT, '当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。'],
+  ] as const)('%s重来两次都没拿到能用的结果：按钮不可点，说次数用完，候选照样能复制', (_name, context, good, usedUp) => {
     const used = (times: number) => ({ ...context, attemptedPurposes: ['review-chapter', ...Array(times).fill('review-chapter-rebuild')] })
     const broken = output('{"summary": 没写完'), exhausted = review(used(2), broken)
     expect(exhausted.canAct).toBe(false)
-    expect(exhausted.notes).toEqual(['当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。'])
+    expect(exhausted.notes).toEqual([usedUp])
     expect(exhausted.artifacts[0].text).toBe('{"summary": 没写完')
     expect(review(used(1), broken)).toMatchObject({ canAct: true, notes: [expect.stringContaining('重新调用模型')] })
     expect(review({ ...used(2), latestArtifact: { artifactId: '报告', text: good }, latestArtifactFinishReason: 'stop' }, output(good)))

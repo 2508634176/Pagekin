@@ -18,6 +18,7 @@ import {
   createHumanConfirmedReviewSnapshot,
   hasIncludedReviewItems,
   isFollowUpVerdict,
+  parseFollows,
   parseHumanConfirmedReviewSnapshot,
   serializeHumanConfirmedReviewSnapshot,
   type FollowUpItemVerdict,
@@ -96,10 +97,9 @@ function extractJSON(text: string): string | null {
 }
 
 function followUpKeys(item: { follows?: unknown; verdict?: unknown; change?: unknown }): Pick<ReviewIssue, 'follows' | 'verdict' | 'change'> {
-  const follows = item.follows as { item?: unknown; severity?: unknown } | undefined
+  const follows = item.follows === undefined ? null : parseFollows(item.follows)
   return {
-    ...(follows && Number.isSafeInteger(follows.item) && typeof follows.severity === 'string'
-      ? { follows: { item: Number(follows.item), severity: follows.severity } } : {}),
+    ...(follows ? { follows } : {}),
     ...(isFollowUpVerdict(item.verdict) ? { verdict: item.verdict } : {}),
     ...(Number.isSafeInteger(item.change) && Number(item.change) > 0 ? { change: Number(item.change) } : {}),
   }
@@ -233,7 +233,7 @@ function defaultDecision(issue: ReviewIssue): HumanConfirmedReviewItem['decision
   return actionable && !issue.goalId ? 'apply' : 'ignore'
 }
 
-export function isFollowUpItem(item: Pick<EditableReviewItem, 'verdict' | 'change'>): boolean {
+function hasFollowUpMark(item: Pick<EditableReviewItem, 'verdict' | 'change'>): boolean {
   return item.verdict !== undefined || item.change !== undefined
 }
 
@@ -304,7 +304,7 @@ export function useReviewChecklist({
   const summary = initialSnapshot?.summary ?? parsedReport.summary
   const goalReview = confirmed?.snapshot.goalReview ?? initialSnapshot?.goalReview ?? parsedReport.goalReview
   const reportRead = parsedReport.structured || items.length > 0
-  const followUp = parsedReport.followUp === true || items.some(isFollowUpItem)
+  const followUp = parsedReport.followUp === true || items.some(hasFollowUpMark)
   const canManageChecklist = Boolean(draftPath && chapterDir)
 
   useEffect(() => {

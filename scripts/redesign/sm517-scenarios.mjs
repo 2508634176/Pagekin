@@ -146,7 +146,7 @@ export const SM517_SCENARIOS = {
     await stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])').waitFor({ state: 'detached', timeout: 90_000 })
     await waitForCompletionToast(page)
     await dismissCompletionToasts(page)
-    assert.equal(await chapterView.reviseButton(page).isEnabled(), true, '重新审稿写回后才能按意见修稿')
+    assert.equal(await chapterView.reviseButton(page).isEnabled(), true, '整章重审写回后才能按意见修稿')
     await page.getByRole('button', { name: '修稿选项', exact: true }).click()
     await page.getByRole('dialog', { name: '修稿选项' }).waitFor({ state: 'visible' })
     const reviseModel = page.getByLabel(/本次修稿模型/u)

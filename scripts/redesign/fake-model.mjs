@@ -230,7 +230,7 @@ export async function startFakeModel(diagnostics) {
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString('utf8'))
       await pass()
       const prompt = [body.system ?? '', ...(body.messages ?? []).map(message => message.content)].join('\n')
-      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, characterState, importInference, directoryBlueprints })
+      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, followUp, characterState, importInference, directoryBlueprints })
       chats.push({ kind, model: body.model, messages: body.messages, protocol: 'anthropic',
         anthropicVersion: request.headers['anthropic-version'] ?? null, system: body.system ?? null, maxTokens: body.max_tokens, stream: body.stream === true })
       record(kind, `anthropic ${prompt.slice(0, 100).replace(/\s+/g, ' ')}`)
@@ -275,7 +275,7 @@ export async function startFakeModel(diagnostics) {
     if (request.url === '/v1/responses') {
       await pass()
       const prompt = [body.instructions ?? '', ...(body.input ?? []).map(message => message.content)].join('\n')
-      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, characterState, importInference, directoryBlueprints })
+      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, followUp, characterState, importInference, directoryBlueprints })
       chats.push({ kind, model: body.model, messages: body.input, protocol: 'openai-responses', instructions: body.instructions ?? null,
         store: body.store, maxTokens: body.max_output_tokens, stream: body.stream === true })
       record(kind, `responses ${prompt.slice(0, 100).replace(/\s+/g, ' ')}`)

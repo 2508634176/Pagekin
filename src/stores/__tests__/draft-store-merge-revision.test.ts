@@ -270,6 +270,37 @@ describe('draft-store merged revision persistence', () => {
     expect(useFollowUpRuns.getState().byCycle['cycle-1']).toEqual({ runId: startWorkflow.mock.calls[0]?.[0].runId })
   })
 
+  it('复查已经开跑、后来才失败：不往外抛，也不留未处理的拒绝', async () => {
+    let finish: (id: string) => void = () => {}
+    startWorkflow.mockImplementation(async definition => {
+      definition.onStarted()
+      return new Promise<string>(resolve => { finish = resolve })
+    })
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+        if (channel === 'db:revision-merge') return { success: true, receipt: { revisionId: 1, targetDraftId: 11,
+          status: 'revised', wordCount: 4, idempotent: false, chapterNumber: 1, version: 1,
+          reviewCycle: { cycleId: 'cycle-1', mergedHash: 'a'.repeat(64), disposition: 'required' } } }
+        if (channel === 'db:draft-list') return []
+        return { success: true }
+      })
+      const result = await useDraftStore.getState().applyMergedRevision(1,
+        'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession)
+      expect(result.postCommitError).toBeUndefined()
+      const runId = startWorkflow.mock.calls[0]?.[0].runId as string
+      workflowHistory.push({ id: runId, status: 'failed' })
+      finish(runId)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+      workflowHistory.length = 0
+    }
+  })
+
   it('合并没有改动正文：不发起复查，记下这次没有改动', async () => {
     invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
       if (channel === 'db:revision-merge') return { success: true, receipt: { revisionId: 1, targetDraftId: 11,

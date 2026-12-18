@@ -233,7 +233,7 @@ export async function reviewReviseMerge(page, chapterNumber, confirmations, mode
   return measured
 }
 
-const FOLLOW_UP_ENDED = /合并没有改动正文|复查没跑成|没复查|没保存|已取消/u
+const FOLLOW_UP_ENDED = /合并没有改动正文|复查没跑成|不再复查|没保存|已取消/u
 
 async function followUpSettled(page, chapterNumber, before, confirmations) {
   const started = Date.now()

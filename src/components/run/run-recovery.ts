@@ -409,7 +409,8 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
   const digest = (item: RecoveryText) => followUp ? followUpDigest(item.text, recovery.context, locale) : recheck ? recheckDigest(recheckItems(item, recovery, recheck, locale), locale) : reviewDigest(item.text, locale)
   const shown = (item: RecoveryText): ReviewText => ({ ...item, display: review ? digest(item) : item.text })
   const requestsReview = review && !recovery.saved && !canCommitRecoveredReview(recovery)
-  const exhausted = requestsReview && recovery.attemptedPurposes.filter(purpose => purpose === nextReviewPurpose(recovery)).length >= REVIEW_REQUESTS_PER_PURPOSE
+  const nextPurpose = requestsReview ? nextReviewPurpose(recovery) : undefined
+  const exhausted = recovery.attemptedPurposes.filter(purpose => purpose === nextPurpose).length >= REVIEW_REQUESTS_PER_PURPOSE
   const canResume = reviewCanResume(view, recovery) && !exhausted
   const current = recovery.sourceStatus === 'current'
   const live = view.status !== 'cancelled'
@@ -420,7 +421,8 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
     current && !recovery.saved && !recovery.canResume && !review
       && t('候选未通过保存校验；可复制保留，请从原稿重新发起任务。', 'The candidate failed save validation. Copy it if needed, then start a new action from the source draft.'),
     current && live && !recovery.saved && (!recovery.canResume || exhausted) && review
-      && t('当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。', 'This task has used all review attempts. The source draft is preserved. Start a new review task from the source draft.'),
+      && (followUp ? t('这次复查的请求次数已用尽。原稿保留，可在审稿侧页重新复查。', 'This follow-up review has used all its attempts. The source draft is preserved. Retry it from the review panel.')
+        : t('当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。', 'This task has used all review attempts. The source draft is preserved. Start a new review task from the source draft.')),
     requestsReview && canResume
       && (followUp ? t('尚无完整复查结果。重新复查会重新调用模型；原稿保留。', 'No complete follow-up result is available. Trying again sends a new model request; the source draft is preserved.')
         : t('尚无完整审稿报告。重新审稿会重新调用模型；原稿保留。', 'No complete review report is available. Reviewing again sends a new model request; the source draft is preserved.')),
