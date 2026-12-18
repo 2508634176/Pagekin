@@ -4,7 +4,7 @@ import { LIVE_PARENT } from './draft-source-guard'
 import { canonicalM03FindingSetHash, verifyM03ReviewCycleById, type M03FindingDescriptor } from '../migrations/m03-review-cycle'
 import { parseHumanConfirmedReviewSnapshot, type HumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
 import { chapterGoalEvidenceFits, parseChapterGoalReview, type ChapterGoalReviewItem } from '../../src/shared/chapter-goal-review'
-import { isFollowUpItem } from '../../src/shared/review-follow-up'
+import { hasFollowUpChanges, isFollowUpItem } from '../../src/shared/review-follow-up'
 import { classifyFindingEvidenceChange, isReviewCycleRecheckVersion, unshownMustShowRecheckFindings, type ReviewCycleRecheckContext,
   type ReviewCycleRecheckFinding, type ReviewCycleProjection } from '../../src/shared/review-cycle'
 
@@ -456,10 +456,14 @@ function verifyCycles(db: Database.Database, cycleIds: readonly string[]): boole
 const LATEST_MERGE = `v.revision_index=(SELECT MAX(newer.revision_index) FROM revisions newer
   WHERE newer.base_draft_id=v.base_draft_id AND newer.status='merged')`
 
-function isCurrentMergedCycle(cycleId: string, mergedHash: string, db: Database.Database): boolean {
-  const body = db.prepare(`SELECT c.body FROM review_cycles rc JOIN revisions v ON v.id=rc.revision_id
+function latestMergedDraftBody(cycleId: string, db: Database.Database): string | undefined {
+  return db.prepare(`SELECT c.body FROM review_cycles rc JOIN revisions v ON v.id=rc.revision_id
     JOIN drafts d ON d.id=v.base_draft_id JOIN contents c ON c.id=d.content_id WHERE rc.cycle_id=? AND ${LATEST_MERGE}`)
     .pluck().get(cycleId) as string | undefined
+}
+
+function isCurrentMergedCycle(cycleId: string, mergedHash: string, db: Database.Database): boolean {
+  const body = latestMergedDraftBody(cycleId, db)
   return body !== undefined && hash(body) === mergedHash
 }
 
@@ -560,11 +564,15 @@ export class ReviewCycleRepository {
         ...(row.target_id ? { targetId: row.target_id } : {}) })) }
     if (projectId && this.isRestoredHistory(cycle.root_action_id, projectId, db)) projection.restoredHistory = true
     if (cycle.revision_status === 'merge-committed') {
-      if (cycle.merged_hash && isCurrentMergedCycle(cycle.cycle_id, cycle.merged_hash, db)) {
+      const mergedBody = latestMergedDraftBody(cycle.cycle_id, db)
+      if (cycle.merged_hash && mergedBody !== undefined && hash(mergedBody) === cycle.merged_hash) {
         projection.recheckDisposition = this.planRecheck(cycle.cycle_id, db).disposition
-        projection.followUp = db.prepare(`SELECT 1 FROM reviews r JOIN contents c ON c.id=r.content_id
+      }
+      if (mergedBody !== undefined) {
+        const done = Boolean(db.prepare(`SELECT 1 FROM reviews r JOIN contents c ON c.id=r.content_id
           WHERE r.base_draft_id=(SELECT base_draft_id FROM reviews WHERE id=?) AND ${LIVE_PARENT}
-          AND CASE WHEN json_valid(c.body) THEN json_extract(c.body,'$.followUp.cycleId') END=? LIMIT 1`).get(cycle.review_id, cycle.cycle_id) ? 'done' : 'none'
+          AND CASE WHEN json_valid(c.body) THEN json_extract(c.body,'$.followUp.cycleId') END=? LIMIT 1`).get(cycle.review_id, cycle.cycle_id))
+        projection.followUp = done ? 'done' : hasFollowUpChanges(review.source_content, mergedBody) ? 'none' : 'unchanged'
       }
     }
     return projection

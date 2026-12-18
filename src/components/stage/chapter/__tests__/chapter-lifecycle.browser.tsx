@@ -1569,7 +1569,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       backend.state.cycles.set(review.id, {
         ...backend.state.cycles.get(review.id)!,
         ...followUpPending,
-        followUp: 'unchanged' as never,
+        followUp: 'unchanged',
       })
       await mount()
       await openDraft(draft.id)

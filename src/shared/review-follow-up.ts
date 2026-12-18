@@ -89,6 +89,10 @@ function changesBetween(before: string, after: string): ReviewFollowUp['changes'
   return structuredClone(lastChanges.changes)
 }
 
+export function hasFollowUpChanges(before: string, after: string): boolean {
+  return changesBetween(before, after).length > 0
+}
+
 export function planReviewFollowUp(input: {
   cycleId: string
   confirmed: readonly HumanConfirmedReviewItem[]

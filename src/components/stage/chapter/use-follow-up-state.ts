@@ -15,13 +15,14 @@ const FAILURE_STATES: Record<string, FollowUpState> = {
 }
 
 export function useFollowUpState(cycle: ReviewCycleProjection | null | undefined): FollowUpState | null {
-  const due = cycle?.revisionStatus === 'merge-committed' && cycle.followUp === 'none' && !cycle.restoredHistory
-    && cycle.recheckDisposition !== 'completed'
-  const launch = useFollowUpRuns(state => (due ? state.byCycle[cycle.cycleId] : undefined))
+  const due = cycle?.revisionStatus === 'merge-committed' && !cycle.restoredHistory && cycle.recheckDisposition !== 'completed'
+    && (cycle.followUp === 'none' || cycle.followUp === 'unchanged')
+  const launch = useFollowUpRuns(state => (due && cycle.followUp === 'none' ? state.byCycle[cycle.cycleId] : undefined))
   const runId = launch && 'runId' in launch ? launch.runId : undefined
   const active = useWorkflowStore(state => Boolean(runId && state.activeRuns.some(run => run.id === runId)))
   const ended = useWorkflowStore(state => (runId ? state.history.find(run => run.id === runId) : undefined))
   if (!due) return null
+  if (cycle.followUp === 'unchanged') return 'unchanged'
   if (!launch) return 'missing'
   if (!runId) return 'unchanged'
   if (active) return 'running'
