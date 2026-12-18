@@ -1522,3 +1522,42 @@ it('#1371 旧摘要行不让当前代 character_cards 效果误判失效或在�
  expect(replayAfterRefresh.effect).toMatchObject({ stepKey: 'character_cards', proposalBatchId: committed.proposalBatchId })
  expect(f.owner.characterProposals.readPendingFinalized(committed.proposalBatchId).proposalBatchId).toBe(committed.proposalBatchId)
 })
+
+it('#1371 当前代角色建议在旧摘要行尚未刷新时仍可取消，而旧代建议仍拒绝取消', async () => {
+ const f = fixture(async (_req, opts) => {
+  opts.onVisible({ kind: 'delta', text: JSON.stringify({ updates: [{ name: '周明', currentState: { location: '北塔' }, evidence: { text: prose } }] }) })
+  return { finishReason: 'stop', usage: null }
+ })
+ SummaryRepository.saveFinalizedContinuity({
+  draftId: 1,
+  chapterNumber: 1,
+  chapterNotes: '旧代摘要',
+  facts: [],
+  projectionGeneration: 0,
+  source: f.prepared.context.source,
+ }, f.db)
+ const slot = { source: f.prepared.context.source, stepKey: 'character_cards' as const }
+ const oldRun = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ const oldExec = await f.owner.executeFinalizationGeneration({ handle: oldRun.view.handle })
+ const oldCommit = f.owner.commitFinalizationGeneration({ handle: oldRun.view.handle, artifact: f.artifactOf(oldExec) })
+ if (oldCommit.stepKey !== 'character_cards' || !oldCommit.proposalBatchId) throw new Error('expected old staged proposal')
+ const oldBatch = f.owner.characterProposals.read(oldCommit.proposalBatchId)
+
+ invalidateContinuityProjectionFrom(f.db, 1)
+ expect(() => f.owner.characterProposals.cancel({
+  proposalBatchId: oldBatch.proposalBatchId,
+  expectedRevision: oldBatch.revision,
+ })).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+
+ const currentRun = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ const currentExec = await f.owner.executeFinalizationGeneration({ handle: currentRun.view.handle })
+ const currentCommit = f.owner.commitFinalizationGeneration({ handle: currentRun.view.handle, artifact: f.artifactOf(currentExec) })
+ if (currentCommit.stepKey !== 'character_cards' || !currentCommit.proposalBatchId) throw new Error('expected current staged proposal')
+ const currentBatch = f.owner.characterProposals.read(currentCommit.proposalBatchId)
+
+ const cancelled = f.owner.characterProposals.cancel({
+  proposalBatchId: currentBatch.proposalBatchId,
+  expectedRevision: currentBatch.revision,
+ })
+ expect(cancelled.status).toBe('cancelled')
+})

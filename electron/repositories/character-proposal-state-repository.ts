@@ -13,7 +13,7 @@ import {
   buildFinalizedCharacterStateCandidate,
   evaluateFinalizedFieldPatch,
   hasUniqueFrozenDisplayName,
-  readFinalizedNotesStatus,
+  readFinalizedProposalNotesStatus,
   readFrozenCharacterSnapshot,
   stateSnapshot,
 } from './finalized-character-state-helpers'
@@ -146,7 +146,7 @@ export function applyFinalizedProposalCharacterStates(
   if (!db.inTransaction) throw new Error('FINALIZED_CHARACTER_TRANSACTION_REQUIRED')
   const { projectId, originProjectId, operationId, context, proposalGeneration, items, selections, created } = input
   const { source, sourceOrder, projectionGeneration, epoch, content } = context
-  const notesStatus = readFinalizedNotesStatus(db, source.draftId, proposalGeneration)
+  const notesStatus = readFinalizedProposalNotesStatus(db, source.draftId, proposalGeneration)
   if (notesStatus.kind === 'stale') throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
 
   const patchesByCharacter = new Map<string, Partial<Record<CharacterStateTextField, {

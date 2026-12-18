@@ -7,7 +7,7 @@ import { CHARACTER_ROLES } from '../../src/shared/character-role'
 import { hasAdoptedCharacterProposalSelection } from '../../src/shared/character-proposal-state'
 import type { FinalizedCharacterContext } from '../../src/shared/finalized-continuity'
 import { applyFinalizedProposalCharacterStates, applyImportProposalCharacterStates } from '../repositories/character-proposal-state-repository'
-import { isFinalizedProposalOutdated, readFinalizedNotesStatus } from '../repositories/finalized-character-state-helpers'
+import { isFinalizedProposalOutdated, readFinalizedProposalNotesStatus } from '../repositories/finalized-character-state-helpers'
 import { CharacterRosterRepository, commitCharacterIdentities, refreshCharacterIdentityProjection, type CharacterIdentityCommitRequest } from '../repositories/character-roster-repository'
 import { GenerationRunRepository, textHash } from '../repositories/generation-run-repository'
 import { SummaryRepository } from '../repositories/summary-repository'
@@ -181,39 +181,34 @@ export class CharacterProposalService {
           .get(source.sourceId) as { draftId: number; chapterNumber: number } | undefined
         if (!finalized) return []
         const proposalGeneration = this.readFinalizedProposalGeneration(envelope.batch.source)
-        if (isFinalizedProposalOutdated(this.db, finalized.draftId, proposalGeneration)
-          || readFinalizedNotesStatus(this.db, finalized.draftId, proposalGeneration).kind === 'stale') return []
+        if (readFinalizedProposalNotesStatus(this.db, finalized.draftId, proposalGeneration).kind === 'stale') return []
         return [{ proposalBatchId: proposal_id, revision: envelope.batch.revision, finalizationId: source.sourceId, chapterNumber: finalized.chapterNumber,
           characterNames: envelope.batch.items.map(item => item.fields.name) }]
       } catch { return [] }
     })
   }
-  private assertFinalizedProposalNotStale(envelope: Envelope): void {
-    if (envelope.batch.source.kind !== 'finalized-generation') return
-    this.assertFinalizedSourceCurrent(envelope)
-    const provenance = envelope.proof.provenance
-    const sourceId = provenance && 'source' in provenance ? provenance.source.sourceId : undefined
-    const finalized = sourceId
-      ? this.db.prepare('SELECT draft_id AS draftId FROM finalization_outbox WHERE finalization_id=?').get(sourceId) as { draftId: number } | undefined
-      : undefined
-    if (!finalized) throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
-    const proposalGeneration = this.readFinalizedProposalGeneration(envelope.batch.source)
-    if (isFinalizedProposalOutdated(this.db, finalized.draftId, proposalGeneration)
-      || readFinalizedNotesStatus(this.db, finalized.draftId, proposalGeneration).kind === 'stale') {
-      throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
-    }
-  }
   readPendingFinalized(proposalBatchId: string): CharacterProposalBatch {
-    const envelope = this.readEnvelope(proposalBatchId)
-    const batch = this.read(proposalBatchId)
-    if (batch.status !== 'pending-approval' || !['finalized-generation', 'import', 'directory'].includes(batch.source.kind))
-      throw new Error('CHARACTER_PROPOSAL_NOT_PENDING_FINALIZED')
-    if (batch.source.kind === 'directory') {
-      this.sourceProof(batch.source, true, 1)
-      assertDirectoryBlueprintsUnchanged(this.db, batch.source.operationId)
-    }
-    this.assertFinalizedProposalNotStale(envelope)
-    return batch
+    return this.db.transaction(() => {
+      const { envelope, finalizedContext } = this.readEnvelopeWithContext(proposalBatchId)
+      if (envelope.batch.status !== 'pending-approval' || !['finalized-generation', 'import', 'directory'].includes(envelope.batch.source.kind))
+        throw new Error('CHARACTER_PROPOSAL_NOT_PENDING_FINALIZED')
+      if (envelope.batch.source.kind === 'directory') {
+        this.sourceProof(envelope.batch.source, true, 1)
+        assertDirectoryBlueprintsUnchanged(this.db, envelope.batch.source.operationId)
+      }
+      if (envelope.batch.source.kind === 'finalized-generation') {
+        const proposalGeneration = this.readFinalizedProposalGeneration(envelope.batch.source)
+        if (!finalizedContext || readFinalizedProposalNotesStatus(this.db, finalizedContext.source.draftId, proposalGeneration).kind === 'stale') {
+          throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+        }
+      }
+      if (envelope.batch.revision !== this.revision()) {
+        const snapshot = this.identitySnapshot()
+        envelope.batch = { ...envelope.batch, revision: snapshot.revision, items: this.resolveItems(envelope.proof, snapshot) }
+        this.write(envelope)
+      }
+      return structuredClone(envelope.batch)
+    }).immediate()
   }
   evidence(proposalBatchId: string) {
     const envelope = this.readEnvelope(proposalBatchId)
@@ -260,11 +255,16 @@ export class CharacterProposalService {
       || !Number.isSafeInteger(request.expectedRevision)
       || Object.keys(request).some(key => !['proposalBatchId', 'expectedRevision'].includes(key))) throw new Error('CHARACTER_APPROVAL_INVALID')
     return this.db.transaction(() => {
-      const envelope = this.readEnvelope(request.proposalBatchId)
+      const { envelope, finalizedContext } = this.readEnvelopeWithContext(request.proposalBatchId)
       if (request.expectedRevision !== envelope.batch.revision) throw new Error('CHARACTER_ID_REVISION_CONFLICT')
       if (envelope.batch.status === 'approved') throw new Error('CHARACTER_PROPOSAL_ALREADY_APPROVED')
       if (envelope.batch.status === 'cancelled') return structuredClone(envelope.batch)
-      this.assertFinalizedProposalNotStale(envelope)
+      if (envelope.batch.source.kind === 'finalized-generation') {
+        const proposalGeneration = this.readFinalizedProposalGeneration(envelope.batch.source)
+        if (!finalizedContext || isFinalizedProposalOutdated(this.db, finalizedContext.source.draftId, proposalGeneration)) {
+          throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+        }
+      }
       envelope.batch.status = 'cancelled'; this.write(envelope)
       return structuredClone(envelope.batch)
     }).immediate()

@@ -221,47 +221,82 @@ export function isAuthoritativeSource(db: BetterSqlite3.Database, source: Finali
   return current !== null && sameSource(current.source, source)
 }
 
-export function isFinalizedProposalOutdated(
+interface AuthoritativeFinalizedWatermark {
+  snapshot: FinalizedSourceSnapshot
+  staleFromChapter: number | null
+}
+
+function readAuthoritativeFinalizedWatermark(
   db: BetterSqlite3.Database,
   draftId: number,
-  proposalGeneration?: number,
-): boolean {
+): AuthoritativeFinalizedWatermark | null {
   const snapshot = readFinalizedSourceFromDb(db, draftId)
   const latest = snapshot && db.prepare("SELECT id FROM drafts WHERE chapter_number=? AND status='finalized' ORDER BY version DESC,id DESC LIMIT 1")
     .pluck().get(snapshot.source.chapterNumber) as number | undefined
-  if (!snapshot || latest !== draftId) return true
+  if (!snapshot || latest !== draftId) return null
   const staleFromChapter = db.prepare("SELECT stale_from_chapter FROM continuity_projection_meta WHERE id='main'").pluck().get() as number | null
+  return { snapshot, staleFromChapter }
+}
+
+function isWatermarkProposalOutdated(
+  watermark: AuthoritativeFinalizedWatermark | null,
+  proposalGeneration: number | undefined,
+): boolean {
+  if (!watermark) return true
   if (proposalGeneration === undefined) {
-    return staleFromChapter !== null && snapshot.source.chapterNumber >= staleFromChapter
+    return watermark.staleFromChapter !== null && watermark.snapshot.source.chapterNumber >= watermark.staleFromChapter
   }
-  return proposalGeneration > snapshot.projectionGeneration
-    || (staleFromChapter !== null && snapshot.source.chapterNumber >= staleFromChapter && proposalGeneration < snapshot.projectionGeneration)
+  return proposalGeneration > watermark.snapshot.projectionGeneration
+    || (watermark.staleFromChapter !== null
+      && watermark.snapshot.source.chapterNumber >= watermark.staleFromChapter
+      && proposalGeneration < watermark.snapshot.projectionGeneration)
+}
+
+function readSummarySnapshotRow(db: BetterSqlite3.Database, draftId: number): CharacterStateCandidateRow | undefined {
+  return db.prepare(`SELECT id,draft_id AS draftId,chapter_number AS chapterNumber,
+    character_state_candidates AS candidates,source_finalization_id AS finalizationId,
+    source_content_hash AS contentHash,projection_generation AS projectionGeneration
+    FROM summary_snapshots WHERE draft_id=?`).get(draftId) as CharacterStateCandidateRow | undefined
+}
+
+function evaluateSummarySnapshotRow(
+  row: CharacterStateCandidateRow | undefined,
+  watermark: AuthoritativeFinalizedWatermark,
+): FinalizedNotesStatus {
+  if (!row) return { kind: 'absent' }
+  const source = { draftId: row.draftId, finalizationId: row.finalizationId, chapterNumber: row.chapterNumber, contentHash: row.contentHash }
+  const invalidGeneration = row.projectionGeneration > watermark.snapshot.projectionGeneration
+    || (row.projectionGeneration < watermark.snapshot.projectionGeneration
+      && watermark.staleFromChapter !== null
+      && row.chapterNumber >= watermark.staleFromChapter)
+  return sameSource(source, watermark.snapshot.source) && !invalidGeneration ? { kind: 'current', row } : { kind: 'stale' }
+}
+
+export function isFinalizedProposalOutdated(
+  db: BetterSqlite3.Database,
+  draftId: number,
+  proposalGeneration: number | undefined,
+): boolean {
+  return isWatermarkProposalOutdated(readAuthoritativeFinalizedWatermark(db, draftId), proposalGeneration)
 }
 
 export function readFinalizedNotesStatus(
   db: BetterSqlite3.Database,
   draftId: number,
-  proposalGeneration?: number,
 ): FinalizedNotesStatus {
-  if (proposalGeneration !== undefined && isFinalizedProposalOutdated(db, draftId, proposalGeneration)) {
-    return { kind: 'stale' }
-  }
-  const row = db.prepare(`SELECT id,draft_id AS draftId,chapter_number AS chapterNumber,
-    character_state_candidates AS candidates,source_finalization_id AS finalizationId,
-    source_content_hash AS contentHash,projection_generation AS projectionGeneration
-    FROM summary_snapshots WHERE draft_id=?`).get(draftId) as CharacterStateCandidateRow | undefined
-  if (!row) {
-    return isFinalizedProposalOutdated(db, draftId, proposalGeneration) ? { kind: 'stale' } : { kind: 'absent' }
-  }
-  const snapshot = readFinalizedSourceFromDb(db, draftId)
-  const latest = snapshot && db.prepare("SELECT id FROM drafts WHERE chapter_number=? AND status='finalized' ORDER BY version DESC,id DESC LIMIT 1")
-    .pluck().get(snapshot.source.chapterNumber) as number | undefined
-  if (!snapshot || latest !== draftId) return { kind: 'stale' }
-  const staleFromChapter = db.prepare("SELECT stale_from_chapter FROM continuity_projection_meta WHERE id='main'").pluck().get() as number | null
-  const source = { draftId: row.draftId, finalizationId: row.finalizationId, chapterNumber: row.chapterNumber, contentHash: row.contentHash }
-  const invalidGeneration = row.projectionGeneration > snapshot.projectionGeneration
-    || (row.projectionGeneration < snapshot.projectionGeneration && staleFromChapter !== null && row.chapterNumber >= staleFromChapter)
-  return sameSource(source, snapshot.source) && !invalidGeneration ? { kind: 'current', row } : { kind: 'stale' }
+  const watermark = readAuthoritativeFinalizedWatermark(db, draftId)
+  if (!watermark) return { kind: 'stale' }
+  return evaluateSummarySnapshotRow(readSummarySnapshotRow(db, draftId), watermark)
+}
+
+export function readFinalizedProposalNotesStatus(
+  db: BetterSqlite3.Database,
+  draftId: number,
+  proposalGeneration: number | undefined,
+): FinalizedNotesStatus {
+  const watermark = readAuthoritativeFinalizedWatermark(db, draftId)
+  if (!watermark || isWatermarkProposalOutdated(watermark, proposalGeneration)) return { kind: 'stale' }
+  return evaluateSummarySnapshotRow(readSummarySnapshotRow(db, draftId), watermark)
 }
 
 export function evaluateFinalizedFieldPatch(
