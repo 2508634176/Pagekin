@@ -12,6 +12,7 @@ import { readMainGenerationPolicy } from '../main-generation-plan'
 import { buildGenerationSourceBinding, rebuildGenerationSourceBinding } from '../generation-source-binding'
 import { ReviewRepository } from '../../repositories/review-repository'
 import { RevisionRepository } from '../../repositories/revision-repository'
+import { readRevisionSkippedNotes } from '../revision-skipped-notes'
 import { ReviewCycleRepository } from '../../repositories/review-cycle-repository'
 import { createHumanConfirmedReviewSnapshot, renderHumanConfirmedReviewBrief, serializeHumanConfirmedReviewSnapshot } from '../../../src/shared/human-confirmed-review'
 import { getProjectDb } from '../../database'
@@ -1710,7 +1711,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     expect(unacked[0]?.recovery).toMatchObject({ canResume: false, allSkipped: true })
   })
 
-  it('按段修稿部分跳过：RevisionRepository.getFull 读出 skippedNotes，合并后自动复查将其透传为 FollowUpAsk.skipReason（#1351）', async () => {
+  it('按段修稿部分跳过：readRevisionSkippedNotes 读出 skippedNotes，合并后自动复查将其透传为 FollowUpAsk.skipReason（#1351）', async () => {
     const s = await reviewed()
     const extraSource = s.f.db.prepare('SELECT body FROM contents WHERE id=1').pluck().get() as string
     const cycleRow = s.f.db.prepare('SELECT cycle_id, review_id FROM review_cycles').get() as { cycle_id: string; review_id: number }
@@ -1739,13 +1740,17 @@ describe('修稿停下之后再点一次（#1300）', () => {
       capacity: { maxInputUnits: 18_000, methodVersion: 'utf8-bytes-v1', admittedUnits: Buffer.byteLength(brief) },
       coverage: { required: 1, included: 1, complete: true },
       included: [{ sourceId: `review:confirmed:${conf.id}`, revision: conf.id, contentHash: textHash(brief), category: 'author', required: true, units: Buffer.byteLength(brief) }] })
+    expect(() => s.owner.acknowledgeReviewRevisionNoop(view.handle)).toThrow('GENERATION_REVIEW_COMMIT_INVALID')
     s.f.spy.mockImplementationOnce(async (_req, opts) => { opts.onVisible({ kind: 'delta', text: partialPatch }); return { finishReason: 'stop', usage: null } })
     const exec = await s.owner.execute({ handle: view.handle, invocationNonce: 'partial-skip-1',
       task: { purpose: 'refine-from-review', output: 'structured-data', messages: [{ role: 'user', content: '按段修' }] } })
+    expect(() => s.owner.acknowledgeReviewRevisionNoop(view.handle)).toThrow('GENERATION_REVIEW_COMMIT_INVALID')
     const art = exec.run.artifacts.at(-1)!
     const savedRev = s.owner.commitRevision({ contextId: prepared.contextId, handle: view.handle,
       artifact: { artifactId: art.artifactId, revision: art.revision, textHash: art.textHash } })
-    expect(RevisionRepository.getFull(savedRev.id, s.f.db)?.skippedNotes).toEqual([{
+    expect(() => s.owner.acknowledgeReviewRevisionNoop(view.handle)).toThrow('GENERATION_REVIEW_ALREADY_SAVED')
+    expect(RevisionRepository.getFull(savedRev.id, s.f.db)?.skippedNotes).toBeUndefined()
+    expect(readRevisionSkippedNotes(s.f.db, savedRev.id)).toEqual([{
       id: 2, itemIndex: 1, category: '细节', description: '改为熄灭灯火', quote: '灯火照亮了石阶',
       reason: '作者设定要求北塔夜里必须点灯。',
     }])

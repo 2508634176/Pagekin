@@ -111,6 +111,8 @@ describe('appliedReviewNotes', () => {
   })
 })
 
+const aiNotes = (count: number) => Array.from({ length: count }, (_, idx) => ({ id: idx + 1, origin: 'ai' as const }))
+
 describe('buildParagraphRevision', () => {
   it('replaces a single paragraph while keeping all untouched paragraphs and separators byte-identical', () => {
     const messySource = `  \n\n${LONG_PARAS[0]}\r\n \t \r\n${LONG_PARAS[1]}\r\n\r\n\r\n${LONG_PARAS.slice(2).join('\r\n\r\n')}\r\n  `
@@ -122,7 +124,7 @@ describe('buildParagraphRevision', () => {
     const result = buildParagraphRevision({
       source: messySource,
       rawOutput: raw,
-      appliedNotesCount: 2,
+      appliedNotes: aiNotes(2),
       wordsPerChapter: 800,
       uiLocale: 'zh-CN',
     })
@@ -138,7 +140,7 @@ describe('buildParagraphRevision', () => {
     const result = buildParagraphRevision({
       source: SOURCE_LF,
       rawOutput: raw,
-      appliedNotesCount: 1,
+      appliedNotes: aiNotes(1),
       wordsPerChapter: 800,
       uiLocale: 'zh-CN',
     })
@@ -151,7 +153,7 @@ describe('buildParagraphRevision', () => {
     const keepPrefix = buildParagraphRevision({
       source: logSource,
       rawOutput: JSON.stringify({ edits: [{ p: 1, op: 'replace', text: '[1] 2275-06-08 巡检日志：记录到异常信号。', for: [1] }] }),
-      appliedNotesCount: 1,
+      appliedNotes: aiNotes(1),
       wordsPerChapter: 800,
       uiLocale: 'zh-CN',
     })
@@ -160,12 +162,54 @@ describe('buildParagraphRevision', () => {
     const stripEcho = buildParagraphRevision({
       source: SOURCE_LF,
       rawOutput: JSON.stringify({ edits: [{ p: 3, op: 'replace', text: '[3] 第3段：改写后的新内容，林岚收起了钥匙并转身走下石阶。', for: [1] }] }),
-      appliedNotesCount: 1,
+      appliedNotes: aiNotes(1),
       wordsPerChapter: 800,
       uiLocale: 'zh-CN',
     })
     expect(stripEcho.content).toContain('\n\n第3段：改写后的新内容，林岚收起了钥匙并转身走下石阶。\n\n')
     expect(stripEcho.content).not.toContain('[3] 第3段')
+  })
+
+  it('preserves full-width indentation, detects exact echoes including indented [p] prefix and trailing spaces, collapses single-line blanks, and preserves custom interior gap on insert_after', () => {
+    const indent = '\u3000\u3000'
+    const indentedSource = [
+      `${indent}${LONG_PARAS[0]} `,
+      `${indent}${LONG_PARAS[1]}`,
+      ...LONG_PARAS.slice(2).map(p => `${indent}${p}`),
+    ]
+    const withCustomGap = `${indentedSource[0]}\n\n\n${indentedSource.slice(1).join('\n\n')}`
+    const editedP2 = `${indent}第2段：林岚换上了黑色风衣，手里攥着那枚编号零八的铁钥匙，风声从灯塔外墙掠过，远处船灯忽明忽暗。`
+    const insertedP1 = `${indent}补插段：雨珠顺着屋檐滴在青石板上。`
+    const result = buildParagraphRevision({
+      source: withCustomGap,
+      rawOutput: JSON.stringify({
+        edits: [
+          { p: 1, op: 'replace', text: `${indent}[1] ${LONG_PARAS[0]} `, for: [2] },
+          { p: 1, op: 'insert_after', text: insertedP1, for: [1] },
+          { p: 2, op: 'replace', text: `[2] ${editedP2}`, for: [1] },
+        ],
+        skipped: [{ id: 2, reason: '第1段核对后无需修改。' }],
+      }),
+      appliedNotes: aiNotes(2),
+      wordsPerChapter: 800,
+      uiLocale: 'zh-CN',
+    })
+    expect(result.kind).toBe('patched')
+    expect(result.appliedEditCount).toBe(2)
+    expect(result.content.startsWith(`${indentedSource[0]}\n\n${insertedP1}\n\n\n${editedP2}\n\n`)).toBe(true)
+
+    const singleLineCollapsed = buildParagraphRevision({
+      source: SOURCE_SINGLE,
+      rawOutput: JSON.stringify({
+        edits: [{ p: 2, op: 'replace', text: '第2段甲句。\n \n \n第2段乙句，林岚沿着旧港石阶继续往下走。', for: [1] }],
+      }),
+      appliedNotes: aiNotes(1),
+      wordsPerChapter: 800,
+      uiLocale: 'zh-CN',
+    })
+    expect(singleLineCollapsed.kind).toBe('patched')
+    expect(singleLineCollapsed.content).toContain('第2段甲句。\n第2段乙句，林岚沿着旧港石阶继续往下走。')
+    expect(singleLineCollapsed.content).not.toContain('\n \n')
   })
 
   it('supports splitting a paragraph, insert_after at p=0 and p=N, multiple inserts, replace+insert_after, and deleting first/middle/last without double blank lines', () => {
@@ -183,7 +227,7 @@ describe('buildParagraphRevision', () => {
     const result = buildParagraphRevision({
       source: SOURCE_LF,
       rawOutput: raw,
-      appliedNotesCount: 2,
+      appliedNotes: aiNotes(2),
       wordsPerChapter: 800,
       uiLocale: 'zh-CN',
     })
@@ -200,7 +244,7 @@ describe('buildParagraphRevision', () => {
     const result = buildParagraphRevision({
       source: SOURCE_SINGLE,
       rawOutput: JSON.stringify({ edits: [{ p: 5, op: 'replace', text: replacement, for: [1] }] }),
-      appliedNotesCount: 1,
+      appliedNotes: aiNotes(1),
       wordsPerChapter: 800,
       uiLocale: 'zh-CN',
     })
@@ -224,7 +268,7 @@ describe('buildParagraphRevision', () => {
     const result = buildParagraphRevision({
       source: SOURCE_LF,
       rawOutput: raw,
-      appliedNotesCount: 2,
+      appliedNotes: aiNotes(2),
       authorGuidance: '',
       wordsPerChapter: 800,
       uiLocale: 'zh-CN',
@@ -248,7 +292,7 @@ describe('buildParagraphRevision', () => {
     expect(() => buildParagraphRevision({
       source: SOURCE_LF,
       rawOutput: fullSkipped,
-      appliedNotesCount: 1,
+      appliedNotes: aiNotes(1),
       authorGuidance: '把结尾气氛写得更紧张些',
       wordsPerChapter: 800,
       uiLocale: 'zh-CN',
@@ -257,7 +301,7 @@ describe('buildParagraphRevision', () => {
     expect(() => buildParagraphRevision({
       source: SOURCE_LF,
       rawOutput: fullSkipped,
-      appliedNotesCount: 2,
+      appliedNotes: aiNotes(2),
       authorGuidance: '',
       wordsPerChapter: 800,
       uiLocale: 'zh-CN',
@@ -272,7 +316,6 @@ describe('buildParagraphRevision', () => {
     expect(() => buildParagraphRevision({
       source: SOURCE_LF,
       rawOutput: allSkipped,
-      appliedNotesCount: 1,
       appliedNotes: [{ id: 1, origin: 'author' }],
       authorGuidance: '',
       wordsPerChapter: 800,
@@ -286,7 +329,6 @@ describe('buildParagraphRevision', () => {
     expect(() => buildParagraphRevision({
       source: SOURCE_LF,
       rawOutput: mixedSkippedAuthor,
-      appliedNotesCount: 2,
       appliedNotes: [{ id: 1, origin: 'ai' }, { id: 2, origin: 'author' }],
       authorGuidance: '',
       wordsPerChapter: 800,
@@ -319,7 +361,7 @@ describe('buildParagraphRevision', () => {
       buildParagraphRevision({
         source: SOURCE_LF,
         rawOutput,
-        appliedNotesCount: 2,
+        appliedNotes: aiNotes(2),
         wordsPerChapter: 800,
         uiLocale: 'zh-CN',
       })
@@ -337,7 +379,7 @@ describe('buildParagraphRevision', () => {
     expect(() => buildParagraphRevision({
       source: SOURCE_LF,
       rawOutput: deleteNine,
-      appliedNotesCount: 1,
+      appliedNotes: aiNotes(1),
       wordsPerChapter: 800,
       uiLocale: 'zh-CN',
     })).toThrow('修稿比原稿短太多')

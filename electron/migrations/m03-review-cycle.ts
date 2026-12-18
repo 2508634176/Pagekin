@@ -9,7 +9,7 @@ import { buildReviewCycleRecheckReport, classifyFindingEvidenceChange, isReviewC
 import { parseHumanConfirmedReviewSnapshot, type HumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
 import { composeVisibleContinuation } from '../../src/shared/visible-continuation'
 import { splitDraftReply } from '../../src/shared/draft-visible-text'
-import { appliedReviewNotes, buildParagraphRevision } from '../../src/shared/paragraph-revision'
+import { buildParagraphRevisionFromSnapshot } from '../../src/shared/paragraph-revision'
 import { reviewWordsPerChapter, type ReviewRevisionContext } from '../../src/shared/review-revision-generation'
 import type { DamagedReviewCycle } from '../../src/shared/damaged-review-cycle'
 import { unverifiedReviewSource, readReviewProof } from '../../src/shared/review-proof'
@@ -256,13 +256,10 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
       const confirmationSnapshot = frozen.confirmation?.snapshot
       if (!confirmationSnapshot) return false
       try {
-        const notes = appliedReviewNotes(confirmationSnapshot)
-        const built = buildParagraphRevision({
+        const built = buildParagraphRevisionFromSnapshot({
           source: frozen.source.content,
           rawOutput: artifact.text as string,
-          appliedNotesCount: notes.length,
-          appliedNotes: notes,
-          authorGuidance: confirmationSnapshot.authorGuidance,
+          snapshot: confirmationSnapshot,
           wordsPerChapter: reviewWordsPerChapter(frozen),
           uiLocale: frozen.uiLocale,
         })

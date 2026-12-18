@@ -12,7 +12,7 @@ import { useProjectStore } from '../../../stores/project-store'
 import { ipc } from '../../ipc-client'
 import { readWorkflowDraftMeta } from '../workflow-draft-meta'
 import { requireWorkflowProjectSession, workflowUiLocale, workflowUiText } from '../workflow-project-session'
-import { assertMateriallyCompleteRevision } from './refinement-completeness'
+import { assertMateriallyCompleteRevision } from '../../../shared/refinement-completeness'
 import { countDraftUnits, DRAFT_UNIT_NAMES, draftTargetUnitRange } from '../../../shared/draft-units'
 import { throwIfSourceDraftChanged } from '../source-draft-changed'
 import { pluralEn } from '../../../shared/plural-en'
@@ -215,19 +215,11 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
         : effectiveParams
       return this.executeWithGenerationRuntime('text', runtimeParams, async () => {
         const outcome = await this.generateAndCommit(prepared, runtimeParams)
-        if ('kind' in outcome && outcome.kind === 'all-skipped') {
+        if (outcome.kind === 'all-skipped') {
+          this.assertSession(effectiveParams)
+          this.assertNotCancelled(effectiveParams.context)
+          effectiveParams.context.data.revisionAllSkipped = true
           effectiveParams.callbacks.replaceText?.(outcome.summary)
-          if (typeof document !== 'undefined') {
-            await ignoreFailure('failed to show all-skipped info toast', async () => {
-              const { toast } = await import('../../../components/ui/Toast')
-              toast.info(selectCopy(
-                effectiveParams.context.interfaceLocale,
-                '核对后未修改正文，已列出不改理由。',
-                'No changes were needed after verification. Reasons are listed.',
-                '確認の結果、本文は修正していません。理由を一覧に示しました。',
-              ))
-            })
-          }
           const handle = effectiveParams.context.mainGenerationRunHandle
           if (handle) {
             await ignoreFailure('failed to acknowledge all-skipped revision run', () =>

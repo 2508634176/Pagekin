@@ -3,7 +3,7 @@ import type { WorkflowGenerationRuntimeDependencies } from '../base-command'
 import type { ReviewRevisionCommandSource } from '../review-revision-command'
 import { reviewRevisionContextV2, reviewWordsPerChapter, type PrepareReviewRevisionRequest, type PreparedReviewRevisionContext,
   type ReviewRevisionMaterials, type ReviewRevisionRecovery, type RevisionGenerationCommitRequest } from '../../../../shared/review-revision-generation'
-import { appliedReviewNotes, buildParagraphRevision } from '../../../../shared/paragraph-revision'
+import { buildParagraphRevisionFromSnapshot } from '../../../../shared/paragraph-revision'
 import type { MainGenerationSnapshot } from '../../../generation/generation-runtime'
 import type { GenerationAttemptReceipt } from '../../../generation/generation-harness'
 import { freezeChapterGoals } from '../../../../shared/chapter-goal-review'
@@ -160,13 +160,10 @@ export class ReviewRevisionRuntimeFixture {
         : request && 'artifact' in request
           ? (() => {
               const snapshot = frozen.confirmation!.snapshot
-              const notes = appliedReviewNotes(snapshot)
-              const built = buildParagraphRevision({
+              const built = buildParagraphRevisionFromSnapshot({
                 source: frozen.source.content,
                 rawOutput: this.artifacts.get(request.artifact.artifactId)?.text ?? recovery.latestArtifact!.text,
-                appliedNotesCount: notes.length,
-                appliedNotes: notes,
-                authorGuidance: snapshot.authorGuidance,
+                snapshot,
                 wordsPerChapter: reviewWordsPerChapter(frozen),
                 uiLocale: frozen.uiLocale,
               })

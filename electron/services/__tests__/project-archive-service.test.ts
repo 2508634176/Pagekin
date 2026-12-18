@@ -53,6 +53,7 @@ import { readMainGenerationPolicy } from '../main-generation-plan'
 import { buildGenerationSourceBinding, rebuildGenerationSourceBinding } from '../generation-source-binding'
 import { ReviewRepository } from '../../repositories/review-repository'
 import { RevisionRepository } from '../../repositories/revision-repository'
+import { readRevisionSkippedNotes } from '../revision-skipped-notes'
 import { createHumanConfirmedReviewSnapshot, renderHumanConfirmedReviewBrief, serializeHumanConfirmedReviewSnapshot } from '../../../src/shared/human-confirmed-review'
 import { generationOutputContract, type BeginGenerationRequest } from '../../../src/shared/generation-owner-contract'
 import type { ModelProfile } from '../../../src/shared/ipc-channels'
@@ -2452,7 +2453,8 @@ describe('修稿续写过一次的审修循环照样能导出（#702）', () => 
       const savedRevision = owner.commitRevision({ contextId: prepared.contextId, handle: view.handle,
         artifact: { artifactId: patchArtifact.artifactId, revision: patchArtifact.revision, textHash: patchArtifact.textHash } })
       expect(savedRevision.content).toBe(assembled)
-      expect(RevisionRepository.getFull(savedRevision.id, db)?.skippedNotes).toEqual([{
+      expect(RevisionRepository.getFull(savedRevision.id, db)?.skippedNotes).toBeUndefined()
+      expect(readRevisionSkippedNotes(db, savedRevision.id)).toEqual([{
         id: 2, itemIndex: 1, category: '道具', description: '铜灯不应发烫', quote: '手里的铜灯还在发烫',
         reason: '核对前章设定，铜灯本来就应保持温热。',
       }])
@@ -2470,7 +2472,7 @@ describe('修稿续写过一次的审修循环照样能导出（#702）', () => 
       restored.pragma('foreign_keys = ON')
       expect(inspectM03ReviewCycles(restored)).toEqual({ structureOk: true, unprovable: [] })
       const revId = restored.prepare('SELECT revision_id FROM review_cycles').pluck().get() as number
-      expect(RevisionRepository.getFull(revId, restored)?.skippedNotes).toEqual([{
+      expect(readRevisionSkippedNotes(restored, revId)).toEqual([{
         id: 2, itemIndex: 1, category: '道具', description: '铜灯不应发烫', quote: '手里的铜灯还在发烫',
         reason: '核对前章设定，铜灯本来就应保持温热。',
       }])

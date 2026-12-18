@@ -3,12 +3,8 @@ import { getProjectDb } from '../database'
 import { ContentRepository } from './content-repository'
 import { ReviewCycleRepository } from './review-cycle-repository'
 import type { ExpectedDraftSource } from '../../src/shared/ipc-channels'
-import { ignoreFailureSync } from '../../src/shared/ignore-failure'
-import { appliedReviewNotes, buildParagraphRevision, resolveSkippedNotes, type RevisionSkippedNote } from '../../src/shared/paragraph-revision'
-import { readReviewProof } from '../../src/shared/review-proof'
-import { reviewWordsPerChapter } from '../../src/shared/review-revision-generation'
+import type { RevisionSkippedNote } from '../../src/shared/paragraph-revision'
 import { assertExpectedDraftSource, LIVE_PARENT, SourceDraftChangedError } from './draft-source-guard'
-import { readPatchRevisionProofSource } from './generation-run-repository'
 
 const contentHash = (value: string) => createHash('sha256').update(value).digest('hex')
 const hasReviewCycleSchema = (db: import('better-sqlite3').Database) => Boolean(
@@ -35,37 +31,6 @@ export interface RevisionFull extends RevisionMeta {
     content: string
     sourceDraft: ExpectedDraftSource | null
     skippedNotes?: readonly RevisionSkippedNote[]
-}
-
-export function readRevisionSkippedNotes(
-    db: import('better-sqlite3').Database,
-    revisionId: number,
-): readonly RevisionSkippedNote[] | undefined {
-    if (!hasReviewCycleSchema(db)) return undefined
-    const cycle = db.prepare('SELECT root_action_id FROM review_cycles WHERE revision_id = ?')
-        .get(revisionId) as { root_action_id: string } | undefined
-    if (!cycle) return undefined
-    const proofSource = readPatchRevisionProofSource(db, cycle.root_action_id, revisionId)
-    if (!proofSource) return undefined
-    const proof = readReviewProof(proofSource.sourceManifest, contentHash)
-    if (proof.kind === 'absent' || proof.kind === 'unproven') return undefined
-    const snapshot = proof.context.confirmation?.snapshot
-    if (!snapshot) return undefined
-    const notes = appliedReviewNotes(snapshot)
-    return ignoreFailureSync(`Failed to rebuild skipped notes for revision ${revisionId}`, () => {
-        const built = buildParagraphRevision({
-            source: proof.context.source.content,
-            rawOutput: proofSource.rawOutput,
-            appliedNotesCount: notes.length,
-            appliedNotes: notes,
-            authorGuidance: snapshot.authorGuidance,
-            wordsPerChapter: reviewWordsPerChapter(proof.context),
-            uiLocale: proof.context.uiLocale,
-        })
-        if (built.kind !== 'patched' || built.skipped.length === 0) return undefined
-        const list = resolveSkippedNotes(notes, built.skipped)
-        return list.length > 0 ? list : undefined
-    })
 }
 
 export interface MergeRevisionRequest {
@@ -237,8 +202,7 @@ export class RevisionRepository {
         if (!row) return null
         const meta = rowToMeta(row)
         const body = ContentRepository.getBody(meta.contentId, db)
-        const skippedNotes = meta.revisionType === 'review-fix' ? readRevisionSkippedNotes(db, meta.id) : undefined
-        return { ...meta, content: body ?? '', sourceDraft: rowToSourceDraft(row), ...(skippedNotes ? { skippedNotes } : {}) }
+        return { ...meta, content: body ?? '', sourceDraft: rowToSourceDraft(row) }
     }
 
     static mergeIntoDraft(request: MergeRevisionRequest, db = getProjectDb(), projectId?: string): MergeRevisionReceipt {

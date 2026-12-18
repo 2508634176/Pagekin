@@ -117,6 +117,7 @@ export interface WorkflowRun {
   promptBudgetReport?: PromptBudgetReport
   pauseRequested?: boolean
   finalizeOutcome?: FinalizeOutcome
+  revisionAllSkipped?: boolean
   followUpCycleId?: string
 }
 
@@ -776,6 +777,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
     await cancellationRequestSettled()
     const finalizeOutcome = context.data[FINALIZE_POST_PROCESS_KEY] as FinalizeOutcome | undefined
     if (finalizeOutcome) updateRunById(set, run.id, { finalizeOutcome })
+    if (context.data.revisionAllSkipped === true) updateRunById(set, run.id, { revisionAllSkipped: true })
     let finalRun = get().activeRuns.find(r => r.id === run.id)
     if (finalRun?.status !== 'failed' && (finalRun?.status === 'cancelling' || context.cancelled)) {
       const finalizeCancellation = cancelBoundaryHooks.get(run.id)

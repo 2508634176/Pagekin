@@ -17,7 +17,7 @@ import {
 } from '../../../shared/human-confirmed-review'
 import {
   appliedReviewNotes,
-  buildParagraphRevision,
+  buildParagraphRevisionFromSnapshot,
   formatAllSkippedSummary,
   formatNumberedParagraphs,
   indexParagraphs,
@@ -142,38 +142,19 @@ function paragraphPatchFailureDetail(error: unknown, text: (zh: string, en: stri
   return text('输出不符合按段修稿 JSON 合同', 'the output does not match the paragraph-revision JSON contract')
 }
 
-function validatePatchOutput(
-  source: string,
-  rawOutput: string,
-  snapshot: HumanConfirmedReviewSnapshot,
-  wordsPerChapter: number,
-  uiLocale: 'zh-CN' | 'en-US',
-) {
-  const notes = appliedReviewNotes(snapshot)
-  return buildParagraphRevision({
-    source,
-    rawOutput,
-    appliedNotesCount: notes.length,
-    appliedNotes: notes,
-    authorGuidance: snapshot.authorGuidance,
-    wordsPerChapter,
-    uiLocale,
-  })
-}
-
 export function canCommitRecoveredParagraphRevision(recovery: ReviewRevisionRecovery | undefined): boolean {
   if (!recovery || recovery.context.operation !== 'refine-from-review' || recovery.outputContract !== 'structured-data') return false
   if (!recovery.latestArtifact || recovery.latestArtifactFinishReason !== 'stop') return false
   const snapshot = recovery.context.confirmation?.snapshot
   if (!snapshot) return false
   try {
-    const built = validatePatchOutput(
-      recovery.context.source.content,
-      redactVisibleCompletionText(recovery.latestArtifact.text),
+    const built = buildParagraphRevisionFromSnapshot({
+      source: recovery.context.source.content,
+      rawOutput: redactVisibleCompletionText(recovery.latestArtifact.text),
       snapshot,
-      reviewWordsPerChapter(recovery.context),
-      recovery.context.uiLocale,
-    )
+      wordsPerChapter: reviewWordsPerChapter(recovery.context),
+      uiLocale: recovery.context.uiLocale,
+    })
     return built.kind === 'patched'
   } catch {
     return false
@@ -217,24 +198,20 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
     return super.execute(params)
   }
 
-  protected async generateAndCommit(
+  private async prepareRevisionPrompt(
     prepared: PreparedReviewRevisionContext,
     params: CommandExecuteParams,
-  ): Promise<ReviewRevisionExecutionOutcome> {
-    if (!this.isStructuredOutput) {
-      return this.generateLegacyVisibleRevision(prepared, params)
-    }
-    if (canCommitRecoveredParagraphRevision(this.recovery)) {
-      this.reportKnowledgeUse(params, this.recovery?.knowledgeUse)
-      return this.commitPatchRevision(prepared, params)
-    }
+    options: {
+      draftContent: string
+      appendContract: (basePrompt: string, confirmation: HumanConfirmedReviewSnapshot) => string
+    },
+  ): Promise<{ confirmation: HumanConfirmedReviewSnapshot; prompt: string; systemRole: string }> {
     const frozen = prepared.materials
     const confirmation = frozen.confirmation?.snapshot
     if (!confirmation?.sourceDraft || !hasIncludedReviewItems(confirmation)) {
       throw authorError(params.context.interfaceLocale, { note: note('缺少有效的已确认审稿清单，请重新确认。', 'A valid confirmed review checklist is required. Confirm the review again.', '有効な確認済みレビューチェックリストがありません。もう一度確認してください。') })
     }
-    const text = (zh: string, en: string) => workflowUiText(params.context, zh, en)
-    params.callbacks.log(text('正在根据已确认的审稿项精准修复...', 'Revising from the confirmed review checklist...'))
+    params.callbacks.log(workflowUiText(params.context, '正在根据已确认的审稿项精准修复...', 'Revising from the confirmed review checklist...'))
     const projectSession = requireWorkflowProjectSession(params.context)
     const template = await resolvePromptTemplate('refine_from_review', projectSession, frozen.writingLanguage)
     if (!template) {
@@ -242,31 +219,23 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
     }
     const current = { projectId: projectSession.projectId, epoch: projectSession.leaseId }
     const aiReviewSourceId = `review:confirmed:${frozen.confirmation!.reviewSourceId}`
-    const doc = indexParagraphs(frozen.source.content)
-    const numberedDraft = formatNumberedParagraphs(doc)
-    const notes = appliedReviewNotes(confirmation)
     const render = (admitted: ReviewRevisionMaterialAdmission['admitted']) => {
       const basis = admitted.filter(material => material.identity.sourceId !== aiReviewSourceId)
         .map(material => material.text).join('\n\n')
       const builder = new ChapterPromptBuilder(template, frozen.writingLanguage)
         .withReviewReport(admitted.filter(material => material.identity.sourceId === aiReviewSourceId)
           .map(material => material.text).join('\n\n'))
-        .withDraftContent(numberedDraft)
+        .withDraftContent(options.draftContent)
         .withGlobalGuidance(frozen.config.globalGuidance || '')
         .withUserRefinePrompt('')
+      const basePrompt = [
+        promptLanguageText(frozen.writingLanguage, '【修稿依据｜作者材料与前驱原文】', '[Revision sources | author material and predecessor prose]'),
+        basis,
+        builder.build(),
+      ].join('\n\n')
       return {
         systemRole: builder.getSystemRole(),
-        prompt: appendParagraphRevisionContract(
-          [
-            promptLanguageText(frozen.writingLanguage, '【修稿依据｜作者材料与前驱原文】', '[Revision sources | author material and predecessor prose]'),
-            basis,
-            builder.build(),
-          ].join('\n\n'),
-          doc.paragraphs.length,
-          notes,
-          confirmation.authorGuidance,
-          frozen.writingLanguage,
-        ),
+        prompt: options.appendContract(basePrompt, confirmation),
       }
     }
     const bare = render([])
@@ -286,16 +255,48 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
     }
     const { prompt, systemRole } = render(admission.admitted)
     await this.bindMaterialDecision(params, admission.decision, prompt)
+    return { confirmation, prompt, systemRole }
+  }
+
+  protected async generateAndCommit(
+    prepared: PreparedReviewRevisionContext,
+    params: CommandExecuteParams,
+  ): Promise<ReviewRevisionExecutionOutcome> {
+    if (!this.isStructuredOutput) {
+      return this.generateLegacyVisibleRevision(prepared, params)
+    }
+    if (canCommitRecoveredParagraphRevision(this.recovery)) {
+      this.reportKnowledgeUse(params, this.recovery?.knowledgeUse)
+      return this.commitPatchRevision(prepared, params)
+    }
+    const frozen = prepared.materials
+    const text = (zh: string, en: string) => workflowUiText(params.context, zh, en)
+    const doc = indexParagraphs(frozen.source.content)
+    const numberedDraft = formatNumberedParagraphs(doc)
+    let notes: AppliedReviewNote[] = []
+    const { confirmation, prompt, systemRole } = await this.prepareRevisionPrompt(prepared, params, {
+      draftContent: numberedDraft,
+      appendContract: (basePrompt, snapshot) => {
+        notes = appliedReviewNotes(snapshot)
+        return appendParagraphRevisionContract(basePrompt, doc.paragraphs.length, notes, snapshot.authorGuidance, frozen.writingLanguage)
+      },
+    })
 
     const attempts = this.recovery?.attemptedPurposes ?? []
-    let result: ReturnType<typeof buildParagraphRevision> | undefined
+    let result: ReturnType<typeof buildParagraphRevisionFromSnapshot> | undefined
     let parseFailure: unknown
     let needsRebuild = attempts.includes('refine-from-review-rebuild')
 
     if (this.recovery?.latestArtifact && this.recovery.latestArtifactFinishReason === 'stop') {
       const raw = this.stripThinkingTags(this.recovery.latestArtifact.text)
       try {
-        result = validatePatchOutput(frozen.source.content, raw, confirmation, frozen.config.wordsPerChapter, frozen.uiLocale)
+        result = buildParagraphRevisionFromSnapshot({
+          source: frozen.source.content,
+          rawOutput: raw,
+          snapshot: confirmation,
+          wordsPerChapter: frozen.config.wordsPerChapter,
+          uiLocale: frozen.uiLocale,
+        })
       } catch (error) {
         parseFailure = error
         needsRebuild = true
@@ -318,7 +319,13 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
     if (result === undefined && !needsRebuild) {
       const raw = await generate('refine-from-review', prompt)
       try {
-        result = validatePatchOutput(frozen.source.content, raw, confirmation, frozen.config.wordsPerChapter, frozen.uiLocale)
+        result = buildParagraphRevisionFromSnapshot({
+          source: frozen.source.content,
+          rawOutput: raw,
+          snapshot: confirmation,
+          wordsPerChapter: frozen.config.wordsPerChapter,
+          uiLocale: frozen.uiLocale,
+        })
       } catch (error) {
         parseFailure = error
         needsRebuild = true
@@ -347,7 +354,13 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
         [instruction, promptLanguageText(language, '【原始修稿任务】', '[Original revision task]'), prompt, strictReminder].join('\n\n'),
       )
       try {
-        result = validatePatchOutput(frozen.source.content, raw, confirmation, frozen.config.wordsPerChapter, frozen.uiLocale)
+        result = buildParagraphRevisionFromSnapshot({
+          source: frozen.source.content,
+          rawOutput: raw,
+          snapshot: confirmation,
+          wordsPerChapter: frozen.config.wordsPerChapter,
+          uiLocale: frozen.uiLocale,
+        })
       } catch {
         throw authorError(params.context.interfaceLocale, {
           note: note(
@@ -389,46 +402,10 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
       return this.generateRevision(prepared, params, '', '')
     }
     const frozen = prepared.materials
-    const confirmation = frozen.confirmation?.snapshot
-    if (!confirmation?.sourceDraft || !hasIncludedReviewItems(confirmation)) {
-      throw authorError(params.context.interfaceLocale, { note: note('缺少有效的已确认审稿清单，请重新确认。', 'A valid confirmed review checklist is required. Confirm the review again.', '有効な確認済みレビューチェックリストがありません。もう一度確認してください。') })
-    }
-    params.callbacks.log(workflowUiText(params.context, '正在根据已确认的审稿项精准修复...', 'Revising from the confirmed review checklist...'))
-    const projectSession = requireWorkflowProjectSession(params.context)
-    const template = await resolvePromptTemplate('refine_from_review', projectSession, frozen.writingLanguage)
-    if (!template) {
-      throw authorError(params.context.interfaceLocale, { note: note('未找到审稿修复模板', 'The review-based revision template was not found.', 'レビューに基づく改稿用のテンプレートが見つかりません。') })
-    }
-    const current = { projectId: projectSession.projectId, epoch: projectSession.leaseId }
-    const aiReviewSourceId = `review:confirmed:${frozen.confirmation!.reviewSourceId}`
-    const render = (admitted: ReviewRevisionMaterialAdmission['admitted']) => {
-      const basis = admitted.filter(material => material.identity.sourceId !== aiReviewSourceId)
-        .map(material => material.text).join('\n\n')
-      const builder = new ChapterPromptBuilder(template, frozen.writingLanguage)
-        .withReviewReport(admitted.filter(material => material.identity.sourceId === aiReviewSourceId)
-          .map(material => material.text).join('\n\n'))
-        .withDraftContent(frozen.source.content)
-        .withGlobalGuidance(frozen.config.globalGuidance || '')
-        .withUserRefinePrompt('')
-      return {
-        systemRole: builder.getSystemRole(),
-        prompt: appendLegacyCompleteRevisionContract([
-          promptLanguageText(frozen.writingLanguage, '【修稿依据｜作者材料与前驱原文】', '[Revision sources | author material and predecessor prose]'),
-          basis, builder.build(),
-        ].join('\n\n'), frozen.source.content, frozen.writingLanguage),
-      }
-    }
-    const bare = render([])
-    let admission: ReviewRevisionMaterialAdmission
-    try {
-      admission = await selectFrozenReviewRevisionMaterials(frozen, current, await this.materialAdmission(params),
-        this.nonMaterialUnits(params, bare.prompt, bare.systemRole), 1, prepared.knowledgeSnapshot)
-    } catch (error) {
-      if (!(error instanceof ChapterMaterialCapacityError)) throw error
-      throw authorError(params.context.interfaceLocale, { note: note('内容太长，没有修稿。请少选几条意见，或精简设定、前一章。', 'Too long, so nothing was revised. Select fewer review notes, or shorten the settings or the previous chapter.', '長すぎて改稿できませんでした。選ぶ指摘を減らすか、設定か前の章を短くしてください。') })
-    }
-    const { prompt, systemRole } = render(admission.admitted)
-    await this.bindMaterialDecision(params, admission.decision, prompt)
+    const { prompt, systemRole } = await this.prepareRevisionPrompt(prepared, params, {
+      draftContent: frozen.source.content,
+      appendContract: basePrompt => appendLegacyCompleteRevisionContract(basePrompt, frozen.source.content, frozen.writingLanguage),
+    })
     return this.generateRevision(prepared, params, prompt, systemRole)
   }
 }

@@ -22,7 +22,7 @@ import { SummaryRepository } from '../repositories/summary-repository'
 import { ConsistencyExemptionRepository } from '../repositories/consistency-exemption-repository'
 import { ReviewRepository } from '../repositories/review-repository'
 import { ReviewCycleRepository } from '../repositories/review-cycle-repository'
-import { readRevisionSkippedNotes } from '../repositories/revision-repository'
+import { readRevisionSkippedNotes } from './revision-skipped-notes'
 import { GenerationRunRepository, textHash } from '../repositories/generation-run-repository'
 
 export const REVIEW_REVISION_OPERATIONS = ['review-chapter', 'refine-draft', 'refine-from-review'] as const
