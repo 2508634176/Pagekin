@@ -62,9 +62,7 @@ const RE_EN_CHAPTER_PREFIX = /^Chapter\s+\d+/i
 
 const RE_SEPARATORS_ONLY = /^[\s.．。、_：:·—–-]*$/
 
-const RE_CN_EXPLICIT_SEPARATOR = /^(?:[：:·—–-、]|\.(?!\.))/
-
-const RE_EN_EXPLICIT_SEPARATOR = /^(?:[：:·—–-]|\.(?!\.))/
+const RE_CN_HEADING_SEPARATOR = /^[\s：:·—–\-、.．]/
 
 const RE_CN_LEADING_PROSE_PUNCT = /^[，；。]/
 
@@ -177,25 +175,10 @@ function extractChapterNumber(line: string): number {
   return 0
 }
 
-function endsWithSingleSentencePeriod(text: string, period: '。' | '.'): boolean {
+function endsWithChineseSentencePeriod(text: string): boolean {
   let end = text.length
   while (end > 0 && TRAILING_CLOSING_MARKS.has(text[end - 1]!)) end--
-  const core = text.slice(0, end)
-  if (!core.endsWith(period)) return false
-  return period === '。' || !core.endsWith('..')
-}
-
-function isMarkerHeading(
-  rest: string,
-  explicitSeparator: RegExp,
-  leadingProsePunct: RegExp,
-  period: '。' | '.',
-  requireLeadingSpaceBeforePeriod: boolean,
-): boolean {
-  if (RE_SEPARATORS_ONLY.test(rest) || explicitSeparator.test(rest.trimStart())) return true
-  if (leadingProsePunct.test(rest)) return false
-  if (requireLeadingSpaceBeforePeriod && !/^\s/.test(rest)) return true
-  return !endsWithSingleSentencePeriod(rest, period)
+  return text.slice(0, end).endsWith('。')
 }
 
 function isChapterHeading(line: string): boolean {
@@ -203,11 +186,13 @@ function isChapterHeading(line: string): boolean {
   if (RE_MD_HEADING.test(trimmed)) return true
   const cnMatch = RE_CN_CHAPTER_PREFIX.exec(trimmed)
   if (cnMatch) {
-    return isMarkerHeading(trimmed.slice(cnMatch[0].length), RE_CN_EXPLICIT_SEPARATOR, RE_CN_LEADING_PROSE_PUNCT, '。', false)
+    const rest = trimmed.slice(cnMatch[0].length)
+    if (RE_SEPARATORS_ONLY.test(rest) || RE_CN_HEADING_SEPARATOR.test(rest)) return true
+    return !RE_CN_LEADING_PROSE_PUNCT.test(rest) && !endsWithChineseSentencePeriod(rest)
   }
   const enMatch = RE_EN_CHAPTER_PREFIX.exec(trimmed)
   if (enMatch) {
-    return isMarkerHeading(trimmed.slice(enMatch[0].length), RE_EN_EXPLICIT_SEPARATOR, RE_EN_LEADING_PROSE_PUNCT, '.', true)
+    return !RE_EN_LEADING_PROSE_PUNCT.test(trimmed.slice(enMatch[0].length))
   }
   return false
 }
