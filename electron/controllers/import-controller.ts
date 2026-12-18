@@ -56,6 +56,16 @@ const RE_MD_HEADING = /^#{1,3}\s+(?:第[一二三四五六七八九十百千零\
 
 const CHAPTER_PATTERNS = [RE_CN_CHAPTER, RE_EN_CHAPTER, RE_MD_HEADING]
 
+const RE_CN_CHAPTER_PREFIX = /^第[一二三四五六七八九十百千零\d]+章/
+
+const RE_EN_CHAPTER_PREFIX = /^Chapter\s+\d+/i
+
+const RE_SEPARATORS_ONLY = /^[\s.．。、_：:·—–-]*$/
+
+const RE_CN_PROSE_AFTER_MARKER = /^(?:[，；。]|.*。[”’」』）)]*$)/
+
+const RE_EN_PROSE_AFTER_MARKER = /^(?:[,;]|\s+(?![：:·—–-]).*(?<!\.)\.[”’"'）)]*$)/
+
 const IMPORT_GRANT_TTL_MS = 5 * 60 * 1000
 
 export type ImportFileIdentityProvider = (filePath: string) => ImportSourceFileIdentity
@@ -163,7 +173,16 @@ function extractChapterNumber(line: string): number {
 
 function isChapterHeading(line: string): boolean {
   const trimmed = line.trim()
-  return CHAPTER_PATTERNS.some(re => re.test(trimmed))
+  if (RE_MD_HEADING.test(trimmed)) return true
+  if (RE_CN_CHAPTER.test(trimmed)) {
+    const rest = trimmed.replace(RE_CN_CHAPTER_PREFIX, '')
+    return RE_SEPARATORS_ONLY.test(rest) || !RE_CN_PROSE_AFTER_MARKER.test(rest)
+  }
+  if (RE_EN_CHAPTER.test(trimmed)) {
+    const rest = trimmed.replace(RE_EN_CHAPTER_PREFIX, '')
+    return RE_SEPARATORS_ONLY.test(rest) || !RE_EN_PROSE_AFTER_MARKER.test(rest)
+  }
+  return false
 }
 
 function extractTitle(line: string): string {
