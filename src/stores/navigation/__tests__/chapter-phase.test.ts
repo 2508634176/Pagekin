@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { createHumanConfirmedReviewSnapshot, serializeHumanConfirmedReviewSnapshot } from '../../../shared/human-confirmed-review'
 import { setActiveProjectSessionContext } from '../../../shared/project-session-context'
 import { refreshChapterFacts } from '../chapter-facts'
 import type { DraftMeta } from '../../../../electron/repositories/draft-repository'
 import { chapterPhase, deriveChapters, deriveStages, focusChapter, landingStage, type ChapterFacts, type WorkFacts } from '../stage-progress'
 import { useStageStore } from '../stage-store'
 
-interface FakeRevision { id: number; status: 'pending' | 'merged' | 'discarded'; updatedAt: string; sourceContent: string | null }
-interface FakeReview { id: number; reviewIndex: number; createdAt: string; cycle: string | null; followUp?: true }
+interface FakeRevision { id: number; revisionIndex?: number; status: 'pending' | 'merged' | 'discarded'; updatedAt: string; sourceContent: string | null; reviewSourceId?: number | null }
+interface FakeReview { id: number; reviewIndex: number; createdAt: string; cycle: string | null; cycleId?: string; followUpCycleId?: string; content?: string }
 
 const db = vi.hoisted(() => ({
   draft: { id: 7, chapterNumber: 3, version: 1, status: 'draft', content: '雨从傍晚开始就没有停过。' },
@@ -21,18 +22,31 @@ vi.mock('../../../services/ipc-client', () => ({
     invokeWithProjectSession: async (_session: unknown, channel: string, id: number) => {
       switch (channel) {
         case 'db:revision-list': {
-          const listed = db.revisions.map(({ id, status, updatedAt }) => ({ id, status, updatedAt }))
+          const listed = db.revisions.map(({ id, revisionIndex, status, updatedAt, reviewSourceId }, index) => ({
+            id,
+            revisionIndex: revisionIndex ?? index + 1,
+            status,
+            updatedAt,
+            reviewSourceId: reviewSourceId ?? null,
+          }))
           const hold = db.hold
           db.hold = null
           await hold
           return listed
         }
         case 'db:review-list': return db.reviews.map(({ id, reviewIndex, createdAt }) => ({ id, reviewIndex, createdAt }))
-        case 'db:review-get-full': return { id, content: db.reviews.find(review => review.id === id)?.followUp
-          ? '{"summary":"","items":[],"followUp":{"cycleId":"c","changes":1}}' : '{"summary":"","items":[]}' }
+        case 'db:review-get-full': {
+          const review = db.reviews.find(candidate => candidate.id === id)
+          return {
+            id,
+            content: review?.content ?? (review?.followUpCycleId
+              ? JSON.stringify({ summary: '', items: [], followUp: { cycleId: review.followUpCycleId, changes: 1 } })
+              : '{"summary":"","items":[]}'),
+          }
+        }
         case 'db:review-cycle-get': {
-          const cycle = db.reviews.find(review => review.id === id)?.cycle
-          return cycle ? { revisionStatus: cycle } : null
+          const review = db.reviews.find(candidate => candidate.id === id)
+          return review?.cycle ? { cycleId: review.cycleId ?? `cycle-${id}`, revisionStatus: review.cycle } : null
         }
         case 'db:draft-get-full': return db.draft
         case 'db:revision-get-full': {
@@ -119,18 +133,48 @@ describe('一稿走到哪一步（chapter-facts 读记录，chapterPhase 判断�
   })
 
   it('合并后的复查和合并落在同一秒：复查一定在合并之后，回到已审稿（#1351）', async () => {
+    const confirmation = serializeHumanConfirmedReviewSnapshot(createHumanConfirmedReviewSnapshot({
+      sourceReviewId: 1,
+      sourceDraft: { ...db.draft, status: 'draft' },
+      cycleId: 'cycle-1',
+      summary: '',
+      authorGuidance: '',
+      items: [{ category: '连续性', severity: 'error', description: '改这里。', decision: 'apply', origin: 'ai' }],
+    })!)
     db.reviews = [
-      { id: 1, reviewIndex: 1, createdAt: '2026-10-13 20:00:01', cycle: 'merge-committed' },
-      { id: 2, reviewIndex: 2, createdAt: '2026-10-13 20:00:05', cycle: 'not-generated', followUp: true },
+      { id: 1, reviewIndex: 1, createdAt: '2026-10-13 20:00:01', cycle: 'merge-committed', cycleId: 'cycle-1' },
+      { id: 101, reviewIndex: 2, createdAt: '2026-10-13 20:00:02', cycle: null, content: confirmation },
+      { id: 2, reviewIndex: 3, createdAt: '2026-10-13 20:00:05', cycle: 'not-generated', cycleId: 'cycle-2', followUpCycleId: 'cycle-1' },
     ]
-    db.revisions = [{ id: 9, status: 'merged', updatedAt: '2026-10-13 20:00:05', sourceContent: db.draft.content }]
+    db.revisions = [{ id: 9, revisionIndex: 1, status: 'merged', updatedAt: '2026-10-13 20:00:05', sourceContent: db.draft.content, reviewSourceId: 101 }]
     expect((await phaseOf('revised')).phase).toBe('reviewed')
+  })
+
+  it('复查完成后的同一秒又合并了一份直接修稿：复查不属于最近一次合并，仍按已修稿', async () => {
+    const confirmation = serializeHumanConfirmedReviewSnapshot(createHumanConfirmedReviewSnapshot({
+      sourceReviewId: 1,
+      sourceDraft: { ...db.draft, status: 'draft' },
+      cycleId: 'cycle-1',
+      summary: '',
+      authorGuidance: '',
+      items: [{ category: '连续性', severity: 'error', description: '改这里。', decision: 'apply', origin: 'ai' }],
+    })!)
+    db.reviews = [
+      { id: 1, reviewIndex: 1, createdAt: '2026-10-13 20:00:01', cycle: 'merge-committed', cycleId: 'cycle-1' },
+      { id: 101, reviewIndex: 2, createdAt: '2026-10-13 20:00:02', cycle: null, content: confirmation },
+      { id: 2, reviewIndex: 3, createdAt: '2026-10-13 20:00:05', cycle: 'not-generated', cycleId: 'cycle-2', followUpCycleId: 'cycle-1' },
+    ]
+    db.revisions = [
+      { id: 9, revisionIndex: 1, status: 'merged', updatedAt: '2026-10-13 20:00:05', sourceContent: db.draft.content, reviewSourceId: 101 },
+      { id: 10, revisionIndex: 2, status: 'merged', updatedAt: '2026-10-13 20:00:05', sourceContent: db.draft.content, reviewSourceId: null },
+    ]
+    expect((await phaseOf('revised')).phase).toBe('revised')
   })
 
   it('复查之后又合并了一份修稿：按已修稿，复查不顶替后来的合并', async () => {
     db.reviews = [
-      { id: 1, reviewIndex: 1, createdAt: '2026-10-13 20:00:01', cycle: 'merge-committed' },
-      { id: 2, reviewIndex: 2, createdAt: '2026-10-13 20:00:05', cycle: 'not-generated', followUp: true },
+      { id: 1, reviewIndex: 1, createdAt: '2026-10-13 20:00:01', cycle: 'merge-committed', cycleId: 'cycle-1' },
+      { id: 2, reviewIndex: 2, createdAt: '2026-10-13 20:00:05', cycle: 'not-generated', cycleId: 'cycle-2', followUpCycleId: 'cycle-1' },
     ]
     db.revisions = [{ id: 9, status: 'merged', updatedAt: '2026-10-13 20:03:00', sourceContent: db.draft.content }]
     expect((await phaseOf('revised')).phase).toBe('revised')
