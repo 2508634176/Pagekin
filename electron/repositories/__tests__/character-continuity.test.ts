@@ -20,6 +20,7 @@ import { findBlueprintContinuityRisks } from '../../../src/shared/consistency-pr
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterRosterEntry, type CharacterRosterCharacterState } from '../../../src/shared/character-roster'
 import { parseFinalizedCharacterStateResponse } from '../../../src/shared/finalized-continuity'
 import { registerAsReopenDraft } from '../../../test/helpers/reopened-draft'
+import { isDeathState, writesCausedDeath } from '../../../src/shared/character-death-state'
 import authorDeathCorpus from './fixtures/author-death-corpus.json'
 
 vi.mock('../../database', () => ({ getProjectDb: vi.fn() }))
@@ -785,14 +786,12 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
   })
 
   it('作者写的身体状态，master 护住的这里全都护住', () => {
-    const guarded = (value: string) => {
-      const f = fixture()
-      finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: value }))
-      finalize(f, 2); finalize(f, 3)
-      return f.derive(3, { physicalState: '左肩有伤' }).candidates.length > 0
-    }
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '已死，据说凶手姓李' }))
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: '左肩有伤' }).candidates).toMatchObject([{ value: '左肩有伤' }])
     expect(authorDeathCorpus.masterGuarded).toHaveLength(30)
-    expect(authorDeathCorpus.masterGuarded.filter(value => !guarded(value))).toEqual([])
+    expect(authorDeathCorpus.masterGuarded.filter(value => !isDeathState(value) && !writesCausedDeath(value))).toEqual([])
   })
 
   it('盖过作者的那一章删掉后，写章材料用时间线上还算数的值，名单里的派生判定不变', () => {
