@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import corpus from './fixtures/physical-state-values.json'
-import { isDeathState } from '../character-death-state'
+import afterDeath from './fixtures/after-death-states.json'
+import { isDeathState, writesCausedDeath } from '../character-death-state'
 
 describe('身体状态写的是不是本人已死', () => {
   it('真实作品库里的全部身体状态：死亡全认出，其余一条都不误认', () => {
@@ -39,4 +40,21 @@ describe('身体状态写的是不是本人已死', () => {
     expect(isDeathState('王明已死', '王')).toBe(false)
     expect(isDeathState('温若身亡，右手脱力', '裴远舟')).toBe(false)
   })
+})
+
+describe('写入保护认作者写的死因加死', () => {
+  it('真实模型写的死法只漏没写死字的那条；真实身体状态里不是死亡的、复活后的一条都不认', () => {
+    const named = afterDeath.filter(item => item.death !== null)
+    expect(named.length).toBeGreaterThan(12)
+    expect(named.filter(item => !isDeathState(item.death!) && !writesCausedDeath(item.death!)).map(item => item.death)).toEqual(
+      ['服下黑色药丸后倒地不动，被摸不到脉搏、羽毛试探也无气息，身子发凉，垂下的手冰凉、指甲发青'])
+    expect(corpus.notDead.filter(value => writesCausedDeath(value))).toEqual([])
+    expect(afterDeath.flatMap(item => item.revived && item.after ? [item.after] : []).filter(value => writesCausedDeath(value))).toEqual([])
+  })
+
+  it.each(['左肋中刀，失血身亡', '左肋中刀，透背，伤重身亡', '心口中箭，当场身亡', '肺中积水，病重不治，已离世。', '高烧五日未退，夜里离世。'])('认：%s', value =>
+    expect(writesCausedDeath(value)).toBe(true))
+
+  it.each(['险些失血身亡', '几乎伤重身亡', '坠崖身亡（传闻）', '伤重身亡？', '左肋中刀，失血身亡后被救活', '十二年前被认定溺水身亡（真相待确认）', '已复活，左肩有伤', '左肩有伤'])('不认：%s', value =>
+    expect(writesCausedDeath(value)).toBe(false))
 })

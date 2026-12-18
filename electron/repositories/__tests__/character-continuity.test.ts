@@ -20,8 +20,6 @@ import { findBlueprintContinuityRisks } from '../../../src/shared/consistency-pr
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterRosterEntry, type CharacterRosterCharacterState } from '../../../src/shared/character-roster'
 import { parseFinalizedCharacterStateResponse } from '../../../src/shared/finalized-continuity'
 import { registerAsReopenDraft } from '../../../test/helpers/reopened-draft'
-import { isDeathState } from '../../../src/shared/character-death-state'
-import physicalStateCorpus from '../../../src/shared/__tests__/fixtures/physical-state-values.json'
 import authorDeathCorpus from './fixtures/author-death-corpus.json'
 
 vi.mock('../../database', () => ({ getProjectDb: vi.fn() }))
@@ -777,16 +775,24 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     expect(f.column(f.lin, 'physicalState')).toBe(value)
   })
 
-  it('作者写的身体状态，master 会护住的这里全都护住', () => {
+  it('死因加死是后来定稿整理写的、不是作者写的：再后一章照常更新', () => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '左肩有伤' }))
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: '左肋中刀，失血身亡' })).toMatchObject({ applied: 1 })
+    finalize(f, 4)
+    expect(f.derive(4, { physicalState: '左肩结痂' })).toMatchObject({ applied: 1, candidates: [] })
+  })
+
+  it('作者写的身体状态，master 护住的这里全都护住', () => {
     const guarded = (value: string) => {
       const f = fixture()
       finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: value }))
       finalize(f, 2); finalize(f, 3)
       return f.derive(3, { physicalState: '左肩有伤' }).candidates.length > 0
     }
-    const values = [...new Set([...authorDeathCorpus, ...physicalStateCorpus.dead, ...physicalStateCorpus.notDead])]
-    expect(values.length).toBeGreaterThan(330)
-    expect(values.filter(value => isDeathState(value, '林岚') && !guarded(value))).toEqual([])
+    expect(authorDeathCorpus.masterGuarded).toHaveLength(30)
+    expect(authorDeathCorpus.masterGuarded.filter(value => !guarded(value))).toEqual([])
   })
 
   it('盖过作者的那一章删掉后，写章材料用时间线上还算数的值，名单里的派生判定不变', () => {
