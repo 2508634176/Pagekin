@@ -14,6 +14,7 @@ import { resolveManuscriptTarget } from '../services/manuscript-publisher'
 import { ChapterDeletionRepository } from './chapter-deletion-repository'
 import { isReceiptedDraftStatus } from '../../src/shared/draft-status'
 import { nextDraftVersion } from './draft-version'
+import { freezeFinalizedCharacterSnapshot } from './summary-repository'
 
 interface ImportOperationRow {
   operation_id: string
@@ -419,6 +420,12 @@ export class FinalizedDraftImportRepository {
           chapter.content,
           target.fileName,
         )
+        freezeFinalizedCharacterSnapshot(db, {
+          draftId,
+          finalizationId: frozenFinalizationId,
+          chapterNumber: chapter.chapterNumber,
+          contentHash: frozenContentHash,
+        })
         drafts.push({
           chapterNumber: chapter.chapterNumber,
           draftId,

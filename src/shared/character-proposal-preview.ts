@@ -1,13 +1,87 @@
 import type { ApproveCharacterProposalRequest, CharacterProposalBatch } from './character-proposal'
+import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from './character-roster'
 import { getCharacterRoleLabels } from './character-role'
 
 type Text = (zhCNText: string, enUSText: string, jaJPText: string) => string
+
+const IMPORT_STATE_PLACEHOLDERS = new Set([
+  '（待确认）',
+  '(待确认)',
+  '待确认',
+  '(to be confirmed)',
+  '(unknown)',
+])
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+
+export function isPlaceholderStateValue(value: string): boolean {
+  const trimmed = value.trim()
+  return !trimmed || IMPORT_STATE_PLACEHOLDERS.has(trimmed.toLocaleLowerCase('en-US'))
+}
+
+export function extractImportProposalCurrentState(rawValue: unknown): {
+  fields: Partial<Record<CharacterStateTextField, string>>
+  updatedAtChapter: number
+} {
+  const rawState = isRecord(rawValue) && isRecord(rawValue.currentState) ? rawValue.currentState : null
+  if (!rawState) return { fields: {}, updatedAtChapter: 0 }
+  const fields: Partial<Record<CharacterStateTextField, string>> = {}
+  for (const field of CHARACTER_STATE_TEXT_FIELDS) {
+    const value = rawState[field]
+    if (typeof value !== 'string' || isPlaceholderStateValue(value)) continue
+    fields[field] = value.trim()
+  }
+  const rawUpdated = rawState.updatedAtChapter
+  const updatedAtChapter = typeof rawUpdated === 'number' && Number.isSafeInteger(rawUpdated) && rawUpdated >= 0
+    ? rawUpdated : 0
+  return { fields, updatedAtChapter }
+}
+
+export interface ProposalStatePreview {
+  fields: Partial<Record<CharacterStateTextField, string>>
+  updatedAtChapter?: number
+  evidenceText?: string
+}
+
+export function extractProposalStatePreview(
+  sourceKind: CharacterProposalBatch['source']['kind'],
+  rawValue: unknown,
+): ProposalStatePreview | null {
+  if (sourceKind === 'import') {
+    const extracted = extractImportProposalCurrentState(rawValue)
+    return Object.keys(extracted.fields).length
+      ? { fields: extracted.fields, updatedAtChapter: extracted.updatedAtChapter }
+      : null
+  }
+  if (sourceKind === 'finalized-generation') {
+    if (!isRecord(rawValue) || !isRecord(rawValue.currentState)) return null
+    const fields: Partial<Record<CharacterStateTextField, string>> = {}
+    for (const field of CHARACTER_STATE_TEXT_FIELDS) {
+      const value = rawValue.currentState[field]
+      if (typeof value !== 'string' || !value.trim()) continue
+      fields[field] = value.trim()
+    }
+    if (!Object.keys(fields).length) return null
+    const evidenceText = isRecord(rawValue.evidence) && typeof rawValue.evidence.text === 'string' && rawValue.evidence.text.trim()
+      ? rawValue.evidence.text.trim()
+      : undefined
+    return { fields, ...(evidenceText ? { evidenceText } : {}) }
+  }
+  return null
+}
+
+const hasStaticProfile = (fields: CharacterProposalBatch['items'][number]['fields']): boolean =>
+  Object.entries(fields).some(([key, value]) => key !== 'name' && typeof value === 'string' && value.trim().length > 0)
+
 export function defaultCharacterProposalSelections(batch: CharacterProposalBatch) {
   return batch.items.map(item => item.resolution.status === 'resolved'
     ? { selectionKey: item.selectionKey, action: 'map' as const, characterId: item.resolution.characterId }
-    : item.resolution.status === 'unresolved' && item.resolution.candidateIds.length === 0
-      ? { selectionKey: item.selectionKey, action: 'create' as const }
-      : { selectionKey: item.selectionKey, action: 'keep-unresolved' as const })
+    : batch.source.kind === 'finalized-generation' && !hasStaticProfile(item.fields)
+      ? { selectionKey: item.selectionKey, action: 'keep-unresolved' as const }
+      : item.resolution.status === 'unresolved' && item.resolution.candidateIds.length === 0
+        ? { selectionKey: item.selectionKey, action: 'create' as const }
+        : { selectionKey: item.selectionKey, action: 'keep-unresolved' as const })
 }
 type Identity = { characterId: string; name: string; role?: string }
 type Relationship = NonNullable<ApproveCharacterProposalRequest['relationships']>[number]

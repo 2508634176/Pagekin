@@ -4,6 +4,7 @@ import type BetterSqlite3 from 'better-sqlite3'
 import { getProjectDb } from '../database'
 import type {
   FinalizedAuthorRelation,
+  FinalizedCharacterEvidence,
   FinalizedCharacterStateCandidate,
   FinalizedCharacterStateDecisionReceipt,
   FinalizedCharacterStateDecisionRequest,
@@ -34,7 +35,7 @@ import {
 } from '../../src/shared/character-roster'
 import { decideDerivedPatch, type CharacterFieldSnapshot, type DerivedSourceOrder } from '../../src/shared/character-identity'
 import { isDeathState, writesCausedDeath } from '../../src/shared/character-death-state'
-import { derivedRelationRuns, latestNodesBefore, type CharacterRelationNode, type ContinuityNode, type DerivedRelationRun } from '../../src/shared/character-continuity'
+import { derivedRelationRuns, latestNodesBefore, type CharacterRelationNode, type CharacterStateNode, type ContinuityNode, type DerivedRelationRun } from '../../src/shared/character-continuity'
 import { parseFinalizedCharacterStateResponse } from '../../src/shared/finalized-continuity'
 import { hasCharacterIdentitySchema } from './character-repository'
 import { commitCharacterIdentities, refreshCharacterIdentityProjection, refreshCharacterStateProjection } from './character-roster-repository'
@@ -606,6 +607,89 @@ function stateDecisionPayloadHash(request: FinalizedCharacterStateDecisionReques
     request.expectedFieldRevision, request.expectedFieldValueHash, request.operationId, request.decision]))
 }
 
+type FieldPatchOutcome =
+  | { kind: 'apply' }
+  | { kind: 'unchanged' }
+  | { kind: 'candidate'; reason: 'author-protected' | 'legacy-protected' }
+  | { kind: 'source-conflict' }
+  | { kind: 'field-conflict' }
+
+interface FieldPatchEvaluationInput {
+  projectId: string
+  epoch: string
+  characterId: string
+  displayName: string
+  field: CharacterStateTextField
+  value: string
+  actual: CharacterFieldSnapshot
+  base: CharacterFieldSnapshot
+  source: FinalizedSourceIdentity
+  sourceOrder: DerivedSourceOrder
+  originProjectId?: string
+  nodes: readonly CharacterStateNode[]
+  chapterStart: readonly CharacterStateNode[]
+}
+
+function evaluateFinalizedFieldPatch(db: BetterSqlite3.Database, input: FieldPatchEvaluationInput): FieldPatchOutcome {
+  const { projectId, epoch, characterId, displayName, field, value, actual, base, source, sourceOrder, originProjectId, nodes, chapterStart } = input
+  const authorChapters = nodes.filter(node => node.aspect === field && (node.provenance.kind === 'author' || node.provenance.kind === 'adopted')).map(node => node.effectiveChapter)
+  const decision = decideDerivedPatch(actual, {
+    projectId,
+    epoch,
+    characterId,
+    field,
+    value,
+    valueHash: sha256(value),
+    baseFieldRevision: base.revision,
+    baseValueHash: base.valueHash,
+    baseProvenance: base.provenance,
+    source,
+    sourceOrder,
+  }, {
+    source,
+    order: sourceOrder,
+    originProjectId,
+    ownerAuthoritative: actual.provenance.kind === 'derived' && isAuthoritativeSource(db, actual.provenance.source),
+    ...(authorChapters.length && { authorEffectiveChapter: Math.max(...authorChapters) }),
+  })
+  if (decision === 'source-conflict') return { kind: 'source-conflict' }
+  if (decision === 'field-conflict') return { kind: 'field-conflict' }
+  if (decision === 'already-applied' || decision === 'later-source-owns') return { kind: 'unchanged' }
+  const authorFilled = decision === 'proposal-required' || actual.provenance.kind === 'author'
+  const before = chapterStart.find(node => node.aspect === field)
+  const authorBefore = before !== undefined && before.provenance.kind !== 'derived'
+  const guardedDeath = field === 'physicalState' && before !== undefined && (authorBefore || authorChapters.length > 0)
+    && (isDeathState(before.value, before.subjectName) || (authorBefore && writesCausedDeath(before.value, before.subjectName)))
+  const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && value === actual.value
+  const blanksAuthor = (authorFilled || authorBefore || guardedDeath) && !value.trim()
+  if (repeatsAuthor || blanksAuthor) return { kind: 'unchanged' }
+  const hidesDeath = guardedDeath && !isDeathState(value, displayName)
+  if (decision === 'proposal-required' || hidesDeath) {
+    return { kind: 'candidate', reason: actual.provenance.kind === 'legacy' ? 'legacy-protected' : 'author-protected' }
+  }
+  return { kind: 'apply' }
+}
+
+export interface FinalizedProposalCharacterPatch {
+  characterId: string
+  fields: Partial<Record<CharacterStateTextField, {
+    value: string
+    evidence: FinalizedCharacterEvidence
+    rawValue: unknown
+  }>>
+}
+
+export interface ApplyFinalizedProposalStatesInput {
+  projectId: string
+  epoch: string
+  operationId: string
+  source: FinalizedSourceIdentity
+  sourceOrder: DerivedSourceOrder
+  projectionGeneration: number
+  originProjectId?: string
+  patches: readonly FinalizedProposalCharacterPatch[]
+}
+
 export function invalidateContinuityProjectionFrom(
   db: BetterSqlite3.Database,
   chapterNumber: number,
@@ -679,33 +763,33 @@ export class SummaryRepository {
         let changed = false
         for (const field of CHARACTER_STATE_TEXT_FIELDS) {
           if (!Object.hasOwn(update.currentState, field)) continue
-          const authorChapters = nodes.filter(node => node.aspect === field && (node.provenance.kind === 'author' || node.provenance.kind === 'adopted')).map(node => node.effectiveChapter)
           const base = captured.fields.find(item => item.field === field), actual = currentCharacter.fields.find(item => item.field === field)!
           if (!base || base.valueHash !== sha256(base.value)) throw new Error('FINALIZED_CHARACTER_CONTEXT_CHANGED')
           const value = update.currentState[field]!
-          const decision = decideDerivedPatch(actual, { projectId: context.projectId, epoch: context.epoch, characterId: update.characterId, field, value, valueHash: sha256(value),
-            baseFieldRevision: base.revision, baseValueHash: base.valueHash, baseProvenance: base.provenance,
-            source: context.source, sourceOrder: context.sourceOrder }, { source: current.source, order: current.sourceOrder, originProjectId,
-            ownerAuthoritative: actual.provenance.kind === 'derived' && isAuthoritativeSource(db, actual.provenance.source),
-            ...(authorChapters.length && { authorEffectiveChapter: Math.max(...authorChapters) }) })
-          if (decision === 'source-conflict') throw new Error('FINALIZED_CHARACTER_SOURCE_CONFLICT')
-          if (decision === 'field-conflict') throw new Error('FINALIZED_CHARACTER_FIELD_CONFLICT')
-          if (decision === 'already-applied' || decision === 'later-source-owns') { receipt.unchanged++; continue }
-          const authorFilled = decision === 'proposal-required' || actual.provenance.kind === 'author'
-          const before = chapterStart.find(node => node.aspect === field)
-          const authorBefore = before !== undefined && before.provenance.kind !== 'derived'
-          const guardedDeath = field === 'physicalState' && before !== undefined && (authorBefore || authorChapters.length > 0)
-            && (isDeathState(before.value, before.subjectName) || (authorBefore && writesCausedDeath(before.value, before.subjectName)))
-          const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && value === actual.value
-          const blanksAuthor = (authorFilled || authorBefore || guardedDeath) && !value.trim()
-          if (repeatsAuthor || blanksAuthor) { receipt.unchanged++; continue }
-          const hidesDeath = guardedDeath && !isDeathState(value, captured.displayNameSnapshot)
-          if (decision === 'proposal-required' || hidesDeath) {
+          const outcome = evaluateFinalizedFieldPatch(db, {
+            projectId: context.projectId,
+            epoch: context.epoch,
+            characterId: update.characterId,
+            displayName: captured.displayNameSnapshot,
+            field,
+            value,
+            actual,
+            base,
+            source: current.source,
+            sourceOrder: current.sourceOrder,
+            originProjectId,
+            nodes,
+            chapterStart,
+          })
+          if (outcome.kind === 'source-conflict') throw new Error('FINALIZED_CHARACTER_SOURCE_CONFLICT')
+          if (outcome.kind === 'field-conflict') throw new Error('FINALIZED_CHARACTER_FIELD_CONFLICT')
+          if (outcome.kind === 'unchanged') { receipt.unchanged++; continue }
+          if (outcome.kind === 'candidate') {
             receipt.candidates.push({ candidateKey: characterStateCandidateKey(context.source, update.characterId, field, value), source: structuredClone(context.source),
               expectedFieldRevision: actual.revision, expectedFieldValueHash: actual.valueHash,
               characterId: update.characterId, characterName: captured.displayNameSnapshot, displayName: captured.displayNameSnapshot,
               selectionKey: `state:${update.characterId}:${field}`, field, value, evidence: update.evidence, rawValue: structuredClone(update),
-              reason: actual.provenance.kind === 'legacy' ? 'legacy-protected' : 'author-protected' })
+              reason: outcome.reason })
             continue
           }
           writeCharacterStateField(db, { characterId: update.characterId, characterName: captured.displayNameSnapshot, field, value,
@@ -722,6 +806,119 @@ export class SummaryRepository {
       if (receipt.applied) refreshCharacterStateProjection(db)
       return receipt
     }).immediate()
+  }
+
+  static applyFinalizedProposalCharacterStates(db: BetterSqlite3.Database, input: ApplyFinalizedProposalStatesInput): { applied: number; skipped: number } {
+    if (!db.inTransaction) throw new Error('FINALIZED_CHARACTER_TRANSACTION_REQUIRED')
+    const { projectId, epoch, operationId, source, sourceOrder, projectionGeneration, originProjectId, patches } = input
+    if (!patches.length) return { applied: 0, skipped: 0 }
+    const notesRow = currentCharacterStateCandidateRow(db, source.draftId)
+    const effectiveSourceOrder: DerivedSourceOrder = notesRow
+      ? { ...sourceOrder, continuityEpoch: `${projectId}:${notesRow.projectionGeneration}` }
+      : sourceOrder
+    const frozen = notesRow ? readFrozenCharacterSnapshot(db, source) : null
+    const candidates: FinalizedCharacterStateCandidate[] = []
+    let applied = 0
+    let skipped = 0
+    for (const patch of patches) {
+      const characterRow = activeCharacterRow(db, patch.characterId)
+      if (!characterRow) continue
+      const characterName = String(characterRow.name)
+      const provenance = JSON.parse(String(characterRow.cs_provenance || '{}')) as Record<string, unknown>
+      const nodes = readCharacterStateNodes(db, [patch.characterId])
+      const chapterStart = latestNodesBefore(nodes, source.chapterNumber).states
+      const frozenCharacter = frozen?.characters.find(item => item.characterId === patch.characterId)
+      const canStageCandidate = Boolean(notesRow && frozen && frozenCharacter
+        && frozen.characters.filter(item => item.displayNameSnapshot === frozenCharacter.displayNameSnapshot).length === 1)
+      let changed = false
+      for (const field of CHARACTER_STATE_TEXT_FIELDS) {
+        if (!Object.hasOwn(patch.fields, field)) continue
+        const entry = patch.fields[field]!
+        const actual = stateSnapshot(characterRow, field, { projectId, epoch })
+        const outcome = evaluateFinalizedFieldPatch(db, {
+          projectId,
+          epoch,
+          characterId: patch.characterId,
+          displayName: characterName,
+          field,
+          value: entry.value,
+          actual,
+          base: actual,
+          source,
+          sourceOrder: effectiveSourceOrder,
+          originProjectId,
+          nodes,
+          chapterStart,
+        })
+        if (outcome.kind === 'field-conflict') throw new Error('FINALIZED_CHARACTER_FIELD_CONFLICT')
+        if (outcome.kind === 'unchanged' || outcome.kind === 'source-conflict') { skipped++; continue }
+        if (outcome.kind === 'candidate') {
+          if (canStageCandidate && frozenCharacter) {
+            candidates.push({
+              candidateKey: characterStateCandidateKey(source, patch.characterId, field, entry.value),
+              source: structuredClone(source),
+              expectedFieldRevision: actual.revision,
+              expectedFieldValueHash: actual.valueHash,
+              characterId: patch.characterId,
+              characterName: frozenCharacter.displayNameSnapshot,
+              displayName: frozenCharacter.displayNameSnapshot,
+              selectionKey: `state:${patch.characterId}:${field}`,
+              field,
+              value: entry.value,
+              evidence: entry.evidence,
+              rawValue: structuredClone(entry.rawValue),
+              reason: outcome.reason,
+            })
+          }
+          skipped++
+          continue
+        }
+        if (notesRow) {
+          writeCharacterStateField(db, {
+            characterId: patch.characterId,
+            characterName,
+            field,
+            value: entry.value,
+            origin: { kind: 'derived', source, quote: entry.evidence, fieldRevision: actual.revision + 1 },
+          })
+          provenance[field] = {
+            kind: 'derived',
+            source: structuredClone(source),
+            revision: actual.revision + 1,
+            sourceOrder: structuredClone(effectiveSourceOrder),
+          }
+        } else {
+          writeCharacterStateField(db, {
+            characterId: patch.characterId,
+            characterName,
+            field,
+            value: entry.value,
+            origin: { kind: 'adopted', operationId, source, quote: entry.evidence },
+          })
+          provenance[field] = {
+            kind: 'author',
+            chapterNumber: source.chapterNumber,
+            revision: actual.revision + 1,
+          }
+        }
+        applied++
+        changed = true
+      }
+      if (changed) {
+        db.prepare("UPDATE characters SET cs_provenance=?,cs_updated_at_chapter=MAX(COALESCE(cs_updated_at_chapter,0),?),updated_at=datetime('now') WHERE character_id=?")
+          .run(JSON.stringify(provenance), source.chapterNumber, patch.characterId)
+      }
+    }
+    if (candidates.length) {
+      SummaryRepository.saveFinalizedCharacterStateCandidates({
+        draftId: source.draftId,
+        chapterNumber: source.chapterNumber,
+        projectionGeneration,
+        source,
+        candidates,
+      }, db)
+    }
+    return { applied, skipped }
   }
 
   static listPendingFinalizedCharacterStateCandidates(database = getProjectDb()): PendingFinalizedCharacterStateCandidateSummary[] {

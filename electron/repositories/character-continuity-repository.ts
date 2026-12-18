@@ -13,7 +13,8 @@ export const CHARACTER_STATE_COLUMNS: Readonly<Record<CharacterStateTextField, s
 
 export type StateWriteOrigin =
   | { kind: 'author'; operationId: string; effectiveChapter: number }
-  | { kind: 'adopted'; operationId: string; source: FinalizedSourceIdentity; quote?: FinalizedCharacterEvidence }
+  | { kind: 'adopted'; operationId: string; source: FinalizedSourceIdentity; effectiveChapter?: number; quote?: FinalizedCharacterEvidence }
+  | { kind: 'adopted'; operationId: string; effectiveChapter: number; source?: undefined; quote?: FinalizedCharacterEvidence }
   | { kind: 'derived'; source: FinalizedSourceIdentity; quote: FinalizedCharacterEvidence; fieldRevision: number }
 
 export interface CharacterStateWrite {
@@ -81,8 +82,9 @@ function stateNodePlacement(write: CharacterStateWrite): Pick<NodeWrite, 'eventI
       return { eventId: `author:${origin.operationId}:${characterId}:${field}`, effectiveChapter: origin.effectiveChapter,
         provenance: { kind: 'author', operationId: origin.operationId }, draftId: null, evidence: {} }
     case 'adopted':
-      return { eventId: `adopted:${origin.operationId}:${characterId}:${field}`, effectiveChapter: origin.source.chapterNumber,
-        provenance: { kind: 'adopted', operationId: origin.operationId, source: origin.source }, draftId: null, evidence: origin.quote ? { quote: origin.quote } : {} }
+      return { eventId: `adopted:${origin.operationId}:${characterId}:${field}`, effectiveChapter: origin.effectiveChapter ?? origin.source.chapterNumber,
+        provenance: origin.source ? { kind: 'adopted', operationId: origin.operationId, source: origin.source } : { kind: 'adopted', operationId: origin.operationId },
+        draftId: null, evidence: origin.quote ? { quote: origin.quote } : {} }
     case 'derived':
       return { eventId: `derived:${origin.source.finalizationId}:${characterId}:${field}:${origin.fieldRevision}`, effectiveChapter: origin.source.chapterNumber,
         provenance: { kind: 'derived', source: origin.source }, draftId: origin.source.draftId, evidence: { quote: origin.quote } }
