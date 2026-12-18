@@ -31,7 +31,7 @@ import { retryFinalizationPublication } from '../../services/finalization-client
 import { captureFinalizationSnapshot } from '../../services/finalization-snapshot'
 import { countDraftUnits } from '../../shared/draft-units'
 import { globalEventBus } from '../../shared/event-bus'
-import { sameProjectSessionContext } from '../../shared/project-session-context'
+import { sameProjectPathKey, sameProjectSessionContext } from '../../shared/project-session-context'
 import type { SaveOutcome } from './save-feedback'
 import { forgetMergeChoices, mergeChoicesKey } from './merge-segments'
 import type { EditorInlineAnnotation } from '../../shared/editor-inline-generation'
@@ -371,11 +371,19 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     definition: Pick<WorkflowDefinition, 'projectPath' | 'resourceKeys' | 'readResourceKeys'>,
     action: OccupiedAction,
     draftSaved = false,
+    ignoreRunIds?: ReadonlySet<string>,
   ): boolean => {
-    const run = useWorkflowStore.getState().getResourceConflict(definition)
+    const run = useWorkflowStore.getState().getResourceConflict(definition, ignoreRunIds)
     if (run && meta) explainChapterOccupied(run, meta.chapterNumber, action, text, draftSaved)
     return Boolean(run)
   }
+
+  const liveChapterFollowUpRuns = (chapterNumber: number) => useWorkflowStore.getState().activeRuns.filter(run =>
+    sameProjectPathKey(run.projectPath, projectKey)
+    && run.type === 'chapter_creation'
+    && Boolean(run.followUpCycleId)
+    && run.resourceKeys?.includes(workflowResourceKey('chapter', chapterNumber)),
+  )
 
   const refine = async (userRefinePrompt: string) => {
     const projectSession = captureProjectSession(currentProject)
@@ -434,7 +442,11 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
   const canFinalize = Boolean(projectMatches && currentProject && meta && (!isChapterBusy || followUpRunId) && !finalizationConflict && !finalizationPending)
 
   const requestFinalize = (openConfirm: () => void) => {
-    if (meta && !followUpRunId && explainIfOccupied({ projectPath: projectKey, ...finalizeResourceClaims(meta.chapterNumber) }, 'finalize')) return
+    if (meta) {
+      const ignore = new Set(liveChapterFollowUpRuns(meta.chapterNumber).map(run => run.id))
+      if (followUpRunId) ignore.add(followUpRunId)
+      if (explainIfOccupied({ projectPath: projectKey, ...finalizeResourceClaims(meta.chapterNumber) }, 'finalize', false, ignore.size ? ignore : undefined)) return
+    }
     openConfirm()
   }
 
@@ -475,7 +487,11 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
         chapterTitle,
       })
       if (!isProjectSessionCurrent(projectSession)) return
-      if (followUpRunId) await stopFollowUp(followUpRunId)
+      const activeFollowUps = liveChapterFollowUpRuns(meta.chapterNumber)
+      const ignore = new Set(activeFollowUps.map(run => run.id))
+      if (followUpRunId) ignore.add(followUpRunId)
+      if (explainIfOccupied({ projectPath: projectSession.projectPath, ...finalizeResourceClaims(meta.chapterNumber) }, 'finalize', false, ignore.size ? ignore : undefined)) return
+      for (const run of activeFollowUps) await stopFollowUp(run.id)
       if (!isProjectSessionCurrent(projectSession)) return
       const definition = createFinalizeWorkflow({
         projectPath: projectSession.projectPath,

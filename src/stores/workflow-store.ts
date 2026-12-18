@@ -245,9 +245,11 @@ const sessionChanged = (): Failure => ({ note: note('项目会话已切换或失
 function findResourceConflict(
   activeRuns: readonly WorkflowRun[],
   definition: Pick<WorkflowDefinition, 'projectPath' | 'resourceKeys' | 'readResourceKeys'>,
+  ignoreRunIds?: ReadonlySet<string>,
 ): WorkflowRun | null {
   return activeRuns.find(run => (
-    sameProjectPathKey(run.projectPath, definition.projectPath)
+    !ignoreRunIds?.has(run.id)
+    && sameProjectPathKey(run.projectPath, definition.projectPath)
     && workflowResourceClaimsConflict(run, definition)
   )) ?? null
 }
@@ -264,10 +266,10 @@ interface WorkflowState {
   waitingRuns: Record<string, { waitingForConfirm: boolean; waitingAfterStepIndex: number }>
 
   isTypeRunning: (type: WorkflowType) => boolean
-  getResourceConflict: (definition: Pick<
-    WorkflowDefinition,
-    'projectPath' | 'resourceKeys' | 'readResourceKeys'
-  >) => WorkflowRun | null
+  getResourceConflict: (
+    definition: Pick<WorkflowDefinition, 'projectPath' | 'resourceKeys' | 'readResourceKeys'>,
+    ignoreRunIds?: ReadonlySet<string>,
+  ) => WorkflowRun | null
   hasActiveRun: () => boolean
   activeCount: () => number
 
@@ -319,7 +321,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
     r.type === type
     && (r.status === 'running' || r.status === 'waiting' || r.status === 'paused' || r.status === 'cancelling')
   ),
-  getResourceConflict: (definition) => findResourceConflict(get().activeRuns, definition),
+  getResourceConflict: (definition, ignoreRunIds) => findResourceConflict(get().activeRuns, definition, ignoreRunIds),
   hasActiveRun: () => get().activeRuns.length > 0,
   activeCount: () => get().activeRuns.length,
 
