@@ -185,6 +185,50 @@
   background: var(--paper);
 }
 
+.stage-preflight-state-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.stage-preflight-state-issue {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--ink);
+}
+
+.stage-preflight-state-item:has(.stage-preflight-details[open]) .stage-preflight-state-issue {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+.stage-preflight-details > summary {
+  width: fit-content;
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.stage-preflight-details > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.stage-preflight-basis {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin-top: var(--s-1);
+}
+
+.stage-preflight-quote {
+  padding-left: var(--s-2);
+  border-left: 2px solid var(--rule-strong);
+  color: var(--ink-3);
+}
+
 .stage-preflight-save {
   display: flex;
   flex-wrap: wrap;

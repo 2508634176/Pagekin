@@ -11,6 +11,7 @@ import type { ChapterBlueprint } from '../../../services/workflows/directory-wor
 import {
   continuityFindingKey, isChapterAsChecked, selectContinuityCheckScope, type ContinuityCheckNode, type ContinuityCheckPoint,
 } from '../../../shared/blueprint-continuity-check'
+import { isAiFindingCoveredByStateFindings, type StateFinding } from '../../../shared/blueprint-state-check'
 import type { ContinuityNode } from '../../../shared/character-continuity'
 import { exemptedFactKeys, type ConsistencyExemption } from '../../../shared/consistency-preflight'
 import { LatestRequestGate } from '../../../shared/latest-request-gate'
@@ -41,7 +42,11 @@ function sessionFor(projectKey: string) {
   return session && isProjectSessionPath(session, projectKey) ? session : null
 }
 
-export function useBlueprintAiCheck(projectKey: string, blueprints: readonly ChapterBlueprint[]) {
+export function useBlueprintAiCheck(
+  projectKey: string,
+  blueprints: readonly ChapterBlueprint[],
+  visibleStateByChapter?: ReadonlyMap<number, readonly StateFinding[]>,
+) {
   const sessionLease = useProjectStore(s => s.currentProject?.sessionLease)
   const [status, setStatus] = useState<CheckStatus>(() => {
     const session = sessionFor(projectKey)
@@ -173,11 +178,15 @@ export function useBlueprintAiCheck(projectKey: string, blueprints: readonly Cha
     if (!report || stale) return []
     return report.result.findings.flatMap(finding => {
       const stableFactKey = continuityFindingKey(finding.eventIds)
-      if (!unchanged(finding.chapterNumber) || exemptedFactKeys(exemptions, finding.chapterNumber).has(stableFactKey)) return []
+      if (
+        !unchanged(finding.chapterNumber)
+        || exemptedFactKeys(exemptions, finding.chapterNumber).has(stableFactKey)
+        || isAiFindingCoveredByStateFindings(finding.eventIds, visibleStateByChapter?.get(finding.chapterNumber) ?? [])
+      ) return []
       return [{ stableFactKey, chapterNumber: finding.chapterNumber, points: finding.points,
         basis: finding.eventIds.map(id => report.nodes.get(id)!) }]
     })
-  }, [report, stale, unchanged, exemptions])
+  }, [report, stale, unchanged, exemptions, visibleStateByChapter])
 
   const exempt = async (finding: AiFinding, scope: ExemptionScope) => {
     const session = currentSession()

@@ -366,6 +366,7 @@ function productionDependencies(
         stopOnFailure: true,
         onlyFailed: true,
         retryInvalidResult: true,
+        skipBlueprintStateCheck: true,
         onStepStart: label => callbacks.setActivityText?.(textForLocale(
           run.locale, `第 ${chapter.number} 章 · ${label}`, `Chapter ${chapter.number} · ${label}`,
         )),

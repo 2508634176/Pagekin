@@ -46,9 +46,9 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
   selectRequest?: number
 }) {
   const text = useLocaleStore(s => s.text)
-  const continuity = useBlueprintContinuityNotice()
+  const continuity = useBlueprintContinuityNotice(projectKey)
   const plan = useChapterBlueprints({ projectKey, initialChapterNumber, selectRequest, onSaved: (session, saved) => void continuity.check(session, saved), onExternalRefresh: continuity.clear })
-  const ai = useBlueprintAiCheck(projectKey, plan.blueprints)
+  const ai = useBlueprintAiCheck(projectKey, plan.blueprints, continuity.visibleStateByChapter)
   const trash = useChapterTrash()
   const { chapters } = useStageView()
   const rows = useMemo(() => new Map(chapters.map(row => [row.number, row])), [chapters])

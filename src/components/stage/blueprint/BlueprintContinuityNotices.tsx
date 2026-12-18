@@ -1,12 +1,14 @@
+import { Fragment } from 'react'
 import { useCharacterStore } from '../../../stores/character-store'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { openBuiltinEditor } from '../../../stores/open-builtin-editor'
 import { Button } from '../../ui/Button'
 import { Notice } from '../../ui/Notice'
 import { PreflightExemptButtons, PreflightFindingSource } from '../write/PreflightFindingParts'
-import type { BlueprintContinuityNotice } from './use-blueprint-continuity-notice'
+import { basisLine } from './basis-line'
 import { BlueprintAiFindings } from './BlueprintAiCheckParts'
 import type { BlueprintAiCheck } from './use-blueprint-ai-check'
+import type { BlueprintContinuityNotice } from './use-blueprint-continuity-notice'
 
 function openCharacter(characterId: string, name: string) {
   useCharacterStore.getState().setSelectedId(characterId)
@@ -16,6 +18,7 @@ function openCharacter(characterId: string, name: string) {
 export default function BlueprintContinuityNotices({ chapterNumber, notice, ai }: { chapterNumber: number; notice: BlueprintContinuityNotice; ai: BlueprintAiCheck }) {
   const text = useLocaleStore(s => s.text)
   const exempted = notice.exempted(chapterNumber)
+  const stateFindings = notice.stateFindings(chapterNumber)
   return (
     <>
       {notice.findings(chapterNumber).map(finding => (
@@ -38,6 +41,34 @@ export default function BlueprintContinuityNotices({ chapterNumber, notice, ai }
           <p>{text(finding.suggestion.zhCN, finding.suggestion.enUS, finding.suggestion.jaJP ?? finding.suggestion.enUS)}</p>
         </Notice>
       ))}
+      {stateFindings.map(finding => {
+        const detail = finding.stateCheck!
+        return (
+          <Notice
+            key={finding.stableFactKey}
+            tone="warn"
+            title={text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)}
+          >
+            <div className="stage-bp-ai-item stage-bp-state-item">
+              <p className="stage-bp-ai-issue stage-bp-state-issue">{detail.issue}</p>
+              <details className="stage-bp-state-details">
+                <summary>{text('查看依据与原文', 'View basis & quote', '根拠と原文を見る')}</summary>
+                <div className="stage-bp-state-basis">
+                  {detail.basis.map(item => (
+                    <Fragment key={item.node.eventId}>
+                      <p>{text('依据：', 'Basis: ', '根拠：')}{basisLine(item.node, text)}</p>
+                      {item.quote && <p className="stage-bp-state-quote">{text(`原文：「${item.quote}」`, `Quote: “${item.quote}”`, `原文：「${item.quote}」`)}</p>}
+                    </Fragment>
+                  ))}
+                </div>
+              </details>
+              <div className="stage-bp-ai-actions">
+                <PreflightExemptButtons busy={notice.busy} onExempt={scope => void notice.exempt(chapterNumber, finding, scope)} />
+              </div>
+            </div>
+          </Notice>
+        )
+      })}
       {exempted && (
         <Notice
           tone="info"

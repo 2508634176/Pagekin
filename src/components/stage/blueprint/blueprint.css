@@ -90,6 +90,51 @@
   margin-top: var(--s-1);
 }
 
+.stage-bp-state-issue {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.stage-bp-state-item:has(.stage-bp-state-details[open]) .stage-bp-state-issue {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+.stage-bp-state-details {
+  margin-top: var(--s-1);
+}
+
+.stage-bp-state-details > summary {
+  width: fit-content;
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.stage-bp-state-details > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.stage-bp-state-basis {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin-top: var(--s-1);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+
+.stage-bp-state-quote {
+  padding-left: var(--s-2);
+  border-left: 2px solid var(--rule-strong);
+  color: var(--ink-3);
+}
+
 .stage-bp-prewrap {
   white-space: pre-line;
 }

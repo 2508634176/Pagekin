@@ -8,6 +8,7 @@ import {
   type CharacterRelationNode, type CharacterStateNode, type ContinuityNode,
 } from './character-continuity'
 import { characterRosterIdentityKey } from './character-roster'
+import { deathFindingCharacterId, exemptedFactKeys, type ConsistencyExemption } from './consistency-preflight'
 import { estimateMaterialTokens } from './generation-owner-contract'
 import type { DatabaseChannels } from './ipc-channels'
 import { writingLanguageText, type WritingLanguage } from './writing-language'
@@ -214,7 +215,7 @@ export function buildBlueprintStateCheckTask(input: { writingLanguage: WritingLa
   }
 }
 
-const factKey = (subject: StateFindingSubject) => subject.aspect === 'relation'
+export const stateFactKey = (subject: StateFindingSubject) => subject.aspect === 'relation'
   ? `state:${subject.subjectId}:relation:${subject.targetId}`
   : `state:${subject.subjectId}:${subject.aspect}`
 
@@ -276,7 +277,7 @@ export function stateFindings(runs: readonly StateCheckRun[], current: {
         const subject: StateFindingSubject = node.aspect === 'relation'
           ? { subjectId: node.subjectId, aspect: 'relation', targetId: node.targetId }
           : { subjectId: node.subjectId, aspect: node.aspect }
-        byKey.set(factKey(subject), subject)
+        byKey.set(stateFactKey(subject), subject)
       }
       const stableFactKeys = [...byKey.keys()].sort()
       const subjects = stableFactKeys.map(fact => byKey.get(fact)!)
@@ -294,4 +295,69 @@ export function stateFindings(runs: readonly StateCheckRun[], current: {
     }
   }
   return findings.sort((left, right) => left.chapterNumber - right.chapterNumber)
+}
+
+export function stateFindingTitle(sourceChapter: number): { zhCN: string; enUS: string; jaJP: string } {
+  if (sourceChapter > 0) {
+    return {
+      zhCN: `和第 ${sourceChapter} 章定稿后的状态对不上`,
+      enUS: `Conflicts with the state after chapter ${sourceChapter}`,
+      jaJP: `第${sourceChapter}章確定後の状態と食い違っています`,
+    }
+  }
+  return {
+    zhCN: '和已记录的人物状态对不上',
+    enUS: 'Conflicts with a recorded character state',
+    jaJP: '記録済みの人物の状態と食い違っています',
+  }
+}
+
+export function filterStateFindingsForPreflight(
+  findings: readonly StateFinding[],
+  fixedFindings: readonly { chapterNumber: number; stableFactKey: string }[],
+  exemptions: readonly ConsistencyExemption[],
+  chapters?: ReadonlySet<number>,
+): StateFinding[] {
+  const fixedDeathByChapter = new Map<number, Set<string>>()
+  const fixedRelationByChapter = new Map<number, Set<string>>()
+  for (const fixed of fixedFindings) {
+    const deadSubject = deathFindingCharacterId(fixed.stableFactKey)
+    if (deadSubject) {
+      let set = fixedDeathByChapter.get(fixed.chapterNumber)
+      if (!set) fixedDeathByChapter.set(fixed.chapterNumber, set = new Set())
+      set.add(deadSubject)
+      continue
+    }
+    if (fixed.stableFactKey.startsWith('relation:')) {
+      let set = fixedRelationByChapter.get(fixed.chapterNumber)
+      if (!set) fixedRelationByChapter.set(fixed.chapterNumber, set = new Set())
+      set.add(fixed.stableFactKey.slice('relation:'.length))
+    }
+  }
+  const seenKeysByChapter = new Map<number, Set<string>>()
+  const kept: StateFinding[] = []
+  for (const finding of findings) {
+    if (chapters && !chapters.has(finding.chapterNumber)) continue
+    const deadSubjects = fixedDeathByChapter.get(finding.chapterNumber)
+    if (deadSubjects && finding.subjects.some(subject => subject.aspect === 'physicalState' && deadSubjects.has(subject.subjectId))) continue
+    const relationEvents = fixedRelationByChapter.get(finding.chapterNumber)
+    if (relationEvents && finding.eventIds.some(eventId => relationEvents.has(eventId))) continue
+    let seen = seenKeysByChapter.get(finding.chapterNumber)
+    if (!seen) seenKeysByChapter.set(finding.chapterNumber, seen = new Set())
+    if (finding.stableFactKeys.length > 0 && finding.stableFactKeys.every(key => seen.has(key))) continue
+    for (const key of finding.stableFactKeys) seen.add(key)
+    const exempted = exemptedFactKeys(exemptions, finding.chapterNumber)
+    if (finding.stableFactKeys.length > 0 && finding.stableFactKeys.every(key => exempted.has(key))) continue
+    kept.push(finding)
+  }
+  return kept
+}
+
+export function isAiFindingCoveredByStateFindings(
+  aiEventIds: readonly string[],
+  visibleStateFindings: readonly Pick<StateFinding, 'eventIds'>[],
+): boolean {
+  if (aiEventIds.length === 0 || visibleStateFindings.length === 0) return false
+  const covered = new Set(visibleStateFindings.flatMap(finding => finding.eventIds))
+  return aiEventIds.every(eventId => covered.has(eventId))
 }

@@ -97,4 +97,24 @@ describe('settings persistence truthfulness', () => {
     await renderSection('appearance')
     await expect.element(page.getByRole('switch', { name: '在后台时通知我' })).not.toBeChecked()
   })
+
+  it('定稿后自动检查后面的蓝图默认开着，关掉后写进配置', async () => {
+    await renderSection('appearance')
+    const toggle = page.getByRole('switch', { name: '定稿后自动检查后面的蓝图' })
+    await expect.element(toggle).toBeChecked()
+
+    await act(async () => (toggle.element() as HTMLInputElement).click())
+
+    await expect.element(toggle).not.toBeChecked()
+    expect(invoke).toHaveBeenCalledWith('config:set', { blueprintStateCheckAfterFinalize: false })
+  })
+
+  it('读到已关闭的定稿后自动检查开关时显示为关', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'config:get') return { blueprintStateCheckAfterFinalize: false }
+      throw new Error(`Unexpected IPC channel: ${channel}`)
+    })
+    await renderSection('appearance')
+    await expect.element(page.getByRole('switch', { name: '定稿后自动检查后面的蓝图' })).not.toBeChecked()
+  })
 })

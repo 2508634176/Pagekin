@@ -100,6 +100,7 @@ function installIpc() {
     }
     if (channel === 'generation:find-blueprint-recovery') return null
     if (channel === 'graph-generation:latest-continuity') return null
+    if (channel === 'graph-generation:state-findings') return []
     if (channel === 'db:consistency-exemption-list') {
       if (exemptionsFail) throw new Error('exemptions unavailable')
       return exemptions

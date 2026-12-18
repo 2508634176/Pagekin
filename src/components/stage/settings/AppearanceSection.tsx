@@ -78,6 +78,8 @@ export default function AppearanceSection() {
     reason => text(`自动打开下一章设置保存失败：${reason}`, `Could not save the open-next-chapter setting: ${reason}`, `次の章を自動で開く設定を保存できませんでした：${reason}`))
   const notifyInBackground = useConfigSwitch('backgroundStageNotifications', true,
     reason => text(`后台通知设置保存失败：${reason}`, `Could not save the background notification setting: ${reason}`, `バックグラウンド通知の設定を保存できませんでした：${reason}`))
+  const autoStateCheck = useConfigSwitch('blueprintStateCheckAfterFinalize', true,
+    reason => text(`自动检查蓝图设置保存失败：${reason}`, `Could not save the automatic blueprint-check setting: ${reason}`, `ブループリント自動チェックの設定を保存できませんでした：${reason}`))
   const languageId = useId()
   const uiFontId = useId()
   const writingFontId = useId()
@@ -129,6 +131,14 @@ export default function AppearanceSection() {
           label={<span className="stage-visually-hidden">{text('在后台时通知我', 'Notify me in the background', 'バックグラウンドで通知')}</span>} />}
       >
         {notifyInBackground.error && <p className="stage-set-error" role="alert">{notifyInBackground.error}</p>}
+      </Row>
+      <Row
+        title={text('定稿后自动检查后面的蓝图', 'Check later blueprints after finalizing', '確定後に後続のブループリントを自動チェック')}
+        desc={text('每次定稿后查后面 5 章，会用少量额度。', 'Checks the next 5 chapters after each finalization. Uses a little quota.', '確定のたびに後続の 5 章を確認します。少量のクォータを使います。')}
+        control={<Check kind="switch" checked={autoStateCheck.enabled} disabled={autoStateCheck.saving} onChange={checked => void autoStateCheck.set(checked)}
+          label={<span className="stage-visually-hidden">{text('定稿后自动检查后面的蓝图', 'Check later blueprints after finalizing', '確定後に後続のブループリントを自動チェック')}</span>} />}
+      >
+        {autoStateCheck.error && <p className="stage-set-error" role="alert">{autoStateCheck.error}</p>}
       </Row>
     </div>
   )

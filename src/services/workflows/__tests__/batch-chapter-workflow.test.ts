@@ -819,5 +819,21 @@ describe('恢复中断的批量运行', () => {
       await createBatchRecoveryWorkflow(projectSession(), '中断批次')
       expect(doubles.switches).toEqual([])
     })
+
+    it('批量自动定稿与补跑后处理都传入 skipBlueprintStateCheck 以避免逐章触发状态检查', async () => {
+      doubles.batch = {
+        ...doubles.batch!,
+        mode: 'auto_finalize',
+        completedChapters: [{
+          chapterNumber: 1, draftId: 11, version: 1, contentHash: 'h1',
+          sourceRunHandle: { projectId: 'test-project', epoch: 'lease-test-project', rootActionId: '原预算根', runId: '运行1' },
+          finalizationId: '定稿1', postProcessComplete: false, characterStatePending: ['character_cards'],
+        }],
+        nextChapterNumber: 2,
+      }
+      await useWorkflowStore.getState().startWorkflow(await createBatchRecoveryWorkflow(projectSession(), '中断批次'))
+      expect(doubles.repairParams).toEqual([expect.objectContaining({ chapterNumber: 1, skipBlueprintStateCheck: true })])
+      expect(doubles.finalizeChapterParams).toEqual([expect.objectContaining({ chapterNumber: 2, skipBlueprintStateCheck: true })])
+    })
   })
 })

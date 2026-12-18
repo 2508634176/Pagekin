@@ -1,8 +1,10 @@
+import { Fragment } from 'react'
 import { RotateCcw, ShieldAlert } from 'lucide-react'
 import type { ConsistencyPreflightResult, ExemptionScope, PreflightFinding } from '../../../services/consistency-preflight'
 import type { ConsistencyExemption } from '../../../shared/consistency-preflight'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { Button } from '../../ui/Button'
+import { basisLine } from '../blueprint/basis-line'
 import { PreflightExemptButtons, PreflightFindingSource } from './PreflightFindingParts'
 
 interface WritePreflightProps {
@@ -33,16 +35,40 @@ export default function WritePreflight({ preflight, busy, onIgnoreOnce, onRerun,
       {findings.length > 0 && preflight.statesUnread && (
         <p className="stage-preflight-note">{text('人物状态没读到，这次没查完。', 'Character states could not be read, so this check is incomplete.', '人物の状態を読み込めず、確認は完了していません。')}</p>
       )}
-      {findings.map(finding => (
-        <div key={`${finding.stableFactKey}:${finding.chapterNumber}`} className="stage-preflight-item">
-          <p>{text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)}</p>
-          <p><PreflightFindingSource finding={finding} className="stage-preflight-source" /></p>
-          <p>{text(finding.suggestion.zhCN, finding.suggestion.enUS, finding.suggestion.jaJP ?? finding.suggestion.enUS)}</p>
-          <div className="stage-preflight-save">
-            <PreflightExemptButtons busy={busy} onExempt={scope => onExempt(finding, scope)} />
+      {findings.map(finding => {
+        const stateCheck = finding.stateCheck
+        return (
+          <div key={`${finding.stableFactKey}:${finding.chapterNumber}`} className={stateCheck ? 'stage-preflight-item stage-preflight-state-item' : 'stage-preflight-item'}>
+            <p className={stateCheck ? 'stage-preflight-state-title' : undefined}>{text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)}</p>
+            {stateCheck ? (
+              <>
+                <p className="stage-preflight-state-issue">{stateCheck.issue}</p>
+                {stateCheck.basis.length > 0 && (
+                  <details className="stage-preflight-details">
+                    <summary>{text('查看依据与原文', 'View basis & quote', '根拠と原文を見る')}</summary>
+                    <div className="stage-preflight-basis">
+                      {stateCheck.basis.map(item => (
+                        <Fragment key={item.node.eventId}>
+                          <p className="stage-preflight-source">{text('依据：', 'Basis: ', '根拠：')}{basisLine(item.node, text)}</p>
+                          {item.quote && <p className="stage-preflight-quote">{text(`原文：「${item.quote}」`, `Quote: “${item.quote}”`, `原文：「${item.quote}」`)}</p>}
+                        </Fragment>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </>
+            ) : (
+              <>
+                <p><PreflightFindingSource finding={finding} className="stage-preflight-source" /></p>
+                <p>{text(finding.suggestion.zhCN, finding.suggestion.enUS, finding.suggestion.jaJP ?? finding.suggestion.enUS)}</p>
+              </>
+            )}
+            <div className="stage-preflight-save">
+              <PreflightExemptButtons busy={busy} onExempt={scope => onExempt(finding, scope)} />
+            </div>
           </div>
-        </div>
-      ))}
+        )
+      })}
       {findings.length > 0 && (
         <div className="stage-preflight-actions">
           <Button variant="text" size="sm" disabled={busy} onClick={onIgnoreOnce}>{text('仅本次忽略', 'Ignore this time', '今回のみ無視')}</Button>

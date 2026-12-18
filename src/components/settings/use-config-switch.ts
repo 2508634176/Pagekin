@@ -5,7 +5,7 @@ import { currentInterfaceLocale } from '../../stores/locale-store'
 import { displayedErrorMessage, resultFailure, authorErrorOr, catalogNote } from '../../i18n/app-errors'
 import type { GlobalConfig } from '../../shared/ipc-channels'
 
-type SwitchKey = 'autoOpenNextChapterAfterFinalize' | 'backgroundStageNotifications'
+type SwitchKey = 'autoOpenNextChapterAfterFinalize' | 'backgroundStageNotifications' | 'blueprintStateCheckAfterFinalize'
 
 export function useConfigSwitch(key: SwitchKey, fallback: boolean, failure: (reason: string) => string) {
   const [enabled, setEnabled] = useState(fallback)
