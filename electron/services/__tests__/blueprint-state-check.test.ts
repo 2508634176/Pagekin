@@ -10,7 +10,7 @@ import { buildGenerationSourceBinding, rebuildGenerationSourceBinding } from '..
 import { generationOutputContract } from '../../../src/shared/generation-owner-contract'
 import { getProjectDb } from '../../database'
 import { FinalizationRepository } from '../../repositories/finalization-repository'
-import { textHash } from '../../repositories/generation-run-repository'
+import { GenerationRunRepository, textHash } from '../../repositories/generation-run-repository'
 import type { ModelProfile } from '../../../src/shared/ipc-channels'
 import type { GenerationRunServiceDependencies } from '../generation-run-service'
 import { getBuiltinPromptTemplate } from '../../../src/services/builtin-prompt-templates'
@@ -324,4 +324,18 @@ it('来源校验失败时不提前读取状态检查历史', () => {
     { readStateCheckHistory },
   )).toThrow('GENERATION_GRAPH_FINALIZATION_REQUIRED')
   expect(readStateCheckHistory).not.toHaveBeenCalled()
+})
+
+it('未开始的运行重绑冻结上下文后，stateCheckChapters 缓存同步失效', () => {
+  const f = fixture()
+  const started = f.owner().beginGraphGeneration({ input: { kind: 'state-check', finalizationId: '定稿1' }, modelId: 'synthetic', uiActionNonce: 'cache-evict' })
+  const runId = started.view.handle.runId
+  const repo = new GenerationRunRepository(() => f.db)
+  expect(repo.stateCheckChapters(runId)?.[0]?.keyEvents).toBe('温若在船头探水')
+  const run = repo.get(runId)
+  const next = structuredClone(run.binding)
+  const ctx = next.sourceManifest.graphGenerationContext as { chapters: { keyEvents: string }[] }
+  ctx.chapters[0]!.keyEvents = '温若在船尾划桨'
+  repo.replaceUnstartedBinding(runId, run.binding, next)
+  expect(repo.stateCheckChapters(runId)?.[0]?.keyEvents).toBe('温若在船尾划桨')
 })

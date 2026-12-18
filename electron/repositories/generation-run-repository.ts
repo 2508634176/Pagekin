@@ -17,6 +17,7 @@ const byOrder = (a: RunIndexEntry, b: RunIndexEntry) => a.order < b.order ? -1 :
 import type { PortableRuntimeFreezeTable } from '../services/portable-runtime-freeze';
 import { assertReservation, assertAttemptTransition, rootActionIdempotencyKey, rootBudgetExhausted, type RootAction, type RootBudget, type PhysicalAttempt, type VisibleArtifact, type ProviderUsagePolicy } from '../../src/shared/generation-contract';
 import { isContentHash, sameProjectEpoch, type FrozenInputFingerprint, type SourceRef, type ProjectEpoch } from '../../src/shared/source-ref';
+import { isContinuityCheckChapter, type ContinuityCheckChapter } from '../../src/shared/blueprint-continuity-check';
 import { PLOT_OUTLINE_PROTOCOL, plotOutlinePolicy, plotOutlineExpected, plotOutlineConfirmedPrefix, plotOutlineSourceInvalid, derivePlotOutlineCursor, parsePlotOutlinePurpose, plotOutlinePurpose, validPlotOutlineEntry, joinPlotOutlineEntries, plotOutlineRequestContract, type PlotOutlineProgress, type PlotOutlineAuthorEditReceipt, type PlotOutlineRange } from '../../src/shared/plot-outline-contract';
 export interface RunBinding extends ProjectEpoch {
     fingerprint: FrozenInputFingerprint;
@@ -128,7 +129,6 @@ function splitStoredBinding(json: unknown): { frozen: RunBinding; records: Recor
     return { frozen: Object.fromEntries(entries.filter(([key]) => !key.startsWith('$'))) as unknown as RunBinding,
         records: Object.fromEntries(entries.filter(([key]) => key.startsWith('$'))) };
 }
-import type { ContinuityCheckChapter } from '../../src/shared/blueprint-continuity-check';
 const stateCheckChapterCache = new WeakMap<Database.Database, {
     chapters: Map<string, readonly ContinuityCheckChapter[]>;
     stmt: Database.Statement<[string], unknown>;
@@ -196,7 +196,7 @@ export class GenerationRunRepository {
         if (!entry) {
             entry = {
                 chapters: new Map(),
-                stmt: database.prepare("SELECT json_extract(binding_json,'$.sourceManifest.graphGenerationContext.chapters') FROM generation_runs WHERE run_id=?").pluck() as Database.Statement<[string], unknown>,
+                stmt: database.prepare<[string], unknown>("SELECT json_extract(binding_json,'$.sourceManifest.graphGenerationContext.chapters') FROM generation_runs WHERE run_id=?").pluck(),
             };
             stateCheckChapterCache.set(database, entry);
         }
@@ -206,14 +206,9 @@ export class GenerationRunRepository {
             const raw = entry.stmt.get(runId);
             if (typeof raw !== 'string') return null;
             const parsed: unknown = JSON.parse(raw);
-            if (!Array.isArray(parsed)) return null;
-            for (const chapter of parsed) {
-                if (!chapter || typeof chapter !== 'object' || typeof (chapter as { chapterNumber?: unknown }).chapterNumber !== 'number'
-                    || !Array.isArray((chapter as { characters?: unknown }).characters)) return null;
-            }
-            const chapters = parsed as ContinuityCheckChapter[];
-            if (!database.inTransaction) entry.chapters.set(runId, chapters);
-            return chapters;
+            if (!Array.isArray(parsed) || !parsed.every(isContinuityCheckChapter)) return null;
+            if (!database.inTransaction) entry.chapters.set(runId, parsed);
+            return parsed;
         } catch {
             return null;
         }
@@ -227,6 +222,7 @@ export class GenerationRunRepository {
     private replaceFrozenBinding(runId: string, frozen: RunBinding): void {
         const { records } = splitStoredBinding(this.db().prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(runId) as string);
         this.db().prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(encode({ ...frozen, ...records }), runId);
+        stateCheckChapterCache.get(this.db())?.chapters.delete(runId);
     }
     private authorEditedRoot(rootId: string): boolean {
         return this.anyInTree(rootId, authorEffectPath);

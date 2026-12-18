@@ -1,6 +1,6 @@
 import { continuityBasis } from './blueprint-relation-conflict'
 import {
-  continuityCheckChapter, continuityCheckNode, continuityTimeline, isChapterAsChecked,
+  continuityCheckChapter, continuityCheckNode, continuityTimeline, isChapterAsChecked, sameCheckedChapter,
   type ContinuityCheckChapter, type ContinuityCheckNode, type ContinuityCheckResult,
 } from './blueprint-continuity-check'
 import {
@@ -100,19 +100,6 @@ function material(
 const comparedWith = (node: ContinuityCheckNode, chapter: number) =>
   node.fromChapter <= chapter && (node.untilChapter === undefined || chapter < node.untilChapter)
 
-export function sameCheckedChapter(left: ContinuityCheckChapter, right: ContinuityCheckChapter): boolean {
-  return left.chapterNumber === right.chapterNumber
-    && left.keyEvents === right.keyEvents
-    && left.title === right.title
-    && left.role === right.role
-    && left.purpose === right.purpose
-    && left.suspenseHook === right.suspenseHook
-    && left.userGuidance === right.userGuidance
-    && left.notes === right.notes
-    && left.characters.length === right.characters.length
-    && left.characters.every((name, index) => name === right.characters[index])
-}
-
 function checkedFor(chapter: ContinuityCheckChapter, history: readonly StateCheckRun[]): Set<string> {
   const ids = new Set<string>()
   for (const run of history) {
@@ -137,16 +124,11 @@ const PROMPT_OVERHEAD_TOKENS = 1024
 
 function hadGapBefore(wanted: readonly ChapterInForce[], id: string): boolean {
   let seenActive = false
-  let seenGap = false
   for (const entry of wanted) {
-    if (entry.ids.has(id)) {
-      if (seenGap) return true
-      seenActive = true
-    } else if (seenActive) {
-      seenGap = true
-    }
+    if (entry.ids.has(id)) seenActive = true
+    else if (seenActive) return true
   }
-  return seenGap
+  return false
 }
 
 export function stateCheckScope(input: {
@@ -169,9 +151,9 @@ export function stateCheckScope(input: {
     const fresh = inForce.filter(node => !checked.has(node.eventId) && appears(chapter, node))
     if (fresh.length === 0) continue
     const ids = new Set(inForce.map(node => node.eventId))
-    if (wanted.length > 0 && ([...seenNodes].some(id => ids.has(id) && hadGapBefore(wanted, id))
-      || fresh.some(node => hadGapBefore(wanted, node.eventId)))) break
     const addedNodes = fresh.filter(node => !seenNodes.has(node.eventId))
+    if (wanted.length > 0 && (inForce.some(node => seenNodes.has(node.eventId) && hadGapBefore(wanted, node.eventId))
+      || addedNodes.some(node => hadGapBefore(wanted, node.eventId)))) break
     const addedBytes = Number.isFinite(inputTokens)
       ? utf8Bytes(chapter) + addedNodes.reduce((sum, node) => sum + utf8Bytes(continuityCheckNode(node)), 0)
       : 0

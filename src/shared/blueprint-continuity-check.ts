@@ -61,8 +61,34 @@ export function continuityCheckChapter(blueprint: BlueprintData): ContinuityChec
   }
 }
 
+export function isContinuityCheckChapter(value: unknown): value is ContinuityCheckChapter {
+  return typeof value === 'object' && value !== null
+    && 'chapterNumber' in value && typeof value.chapterNumber === 'number'
+    && 'title' in value && typeof value.title === 'string'
+    && 'role' in value && typeof value.role === 'string'
+    && 'purpose' in value && typeof value.purpose === 'string'
+    && 'keyEvents' in value && typeof value.keyEvents === 'string'
+    && 'characters' in value && Array.isArray(value.characters) && value.characters.every(item => typeof item === 'string')
+    && 'suspenseHook' in value && typeof value.suspenseHook === 'string'
+    && 'userGuidance' in value && typeof value.userGuidance === 'string'
+    && 'notes' in value && typeof value.notes === 'string'
+}
+
+export function sameCheckedChapter(left: ContinuityCheckChapter, right: ContinuityCheckChapter): boolean {
+  return left.chapterNumber === right.chapterNumber
+    && left.keyEvents === right.keyEvents
+    && left.title === right.title
+    && left.role === right.role
+    && left.purpose === right.purpose
+    && left.suspenseHook === right.suspenseHook
+    && left.userGuidance === right.userGuidance
+    && left.notes === right.notes
+    && left.characters.length === right.characters.length
+    && left.characters.every((name, index) => name === right.characters[index])
+}
+
 export function isChapterAsChecked(checked: ContinuityCheckChapter, current: BlueprintData | undefined): boolean {
-  return current !== undefined && JSON.stringify(continuityCheckChapter(current)) === JSON.stringify(checked)
+  return current !== undefined && sameCheckedChapter(checked, continuityCheckChapter(current))
 }
 
 function nodesInForce(nodes: readonly ContinuityNode[], chapter: number): ContinuityNode[] {
