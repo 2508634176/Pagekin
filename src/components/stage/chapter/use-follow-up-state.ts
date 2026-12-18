@@ -23,8 +23,7 @@ export function useFollowUpState(cycle: ReviewCycleProjection | null | undefined
   const ended = useWorkflowStore(state => (runId ? state.history.find(run => run.id === runId) : undefined))
   if (!due) return null
   if (cycle.followUp === 'unchanged') return 'unchanged'
-  if (!launch) return 'missing'
-  if (!runId) return 'unchanged'
+  if (!runId) return 'missing'
   if (active) return 'running'
   if (!ended) return 'missing'
   if (ended.status === 'cancelled') return 'cancelled'

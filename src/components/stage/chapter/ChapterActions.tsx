@@ -112,6 +112,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
     projectKey,
     initialSnapshot: review?.snapshot ?? null,
     cycle: review?.cycle ?? null,
+    saveDraft: () => draft.save(draft.currentBodyRef.current, true),
   })
   const dims = reviewDimensions(text)
   const [checkedDims, setCheckedDims] = useState<Record<string, boolean>>(() => Object.fromEntries(dims.map(dim => [dim.key, true])))

@@ -271,7 +271,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
         const settledTab = useEditorStore.getState().tabs.find(tab => tab.id === currentTab.id)
         setSaveOutcome(settledTab?.dirty ? 'idle' : 'saved')
       }
-      if (pendingRevisions.length > 0) reload()
+      if (pendingRevisions.length > 0 || status === 'revised') reload()
     } catch (error) {
       if (isProjectSessionCurrent(projectSession)) {
         setSaveOutcome('failed')
@@ -294,7 +294,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
       const result = await ipc.invokeWithProjectSession(projectSession, 'db:annotation-commit', { draftId: meta.id, expectedSaved: savedTab.savedContent, before, after, annotations }, projectSession.projectPath)
       if (!result.success) throw new Error(resultFailure(result)?.code ?? 'ANNOTATION_COMMIT_FAILED')
       if (!isProjectSessionCurrent(projectSession)) return
-      if (pendingRevisions.length > 0) reload()
+      if (pendingRevisions.length > 0 || status === 'revised') reload()
       const current = annotationTab()
       if (!current || current.content !== before) return
       onBodyChange(after)

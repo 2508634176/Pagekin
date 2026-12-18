@@ -267,6 +267,7 @@ export interface ReviewChecklistInput {
   projectKey: string
   initialSnapshot: HumanConfirmedReviewSnapshot | null
   cycle?: ReviewCycleProjection | null
+  saveDraft?: () => Promise<void>
 }
 
 export function useReviewChecklist({
@@ -278,6 +279,7 @@ export function useReviewChecklist({
   reviewId,
   initialSnapshot,
   cycle,
+  saveDraft,
 }: ReviewChecklistInput) {
   const text = useLocaleStore(s => s.text)
   const parsedReport = parseReport(reportText, text('综合检查', 'General review', '総合チェック'))
@@ -691,6 +693,17 @@ export function useReviewChecklist({
         import('../../services/workflows/review-follow-up-run'),
       ])
       if (!isProjectSessionCurrent(projectSession)) return
+      const tabDirty = () => useEditorStore.getState().tabs.find(tab => tab.projectKey === projectSession.projectPath && tab.filePath === draftPath)?.dirty
+      const unsavedError = () => authorError(currentInterfaceLocale(), { note: note(
+        '正文还有未保存的修改，请先保存再复查。',
+        'The draft still has unsaved changes. Save first, then retry the follow-up review.',
+        '本文に未保存の変更があります。保存してから再確認してください。',
+      ) })
+      if (tabDirty()) {
+        if (saveDraft) await saveDraft()
+        if (!isProjectSessionCurrent(projectSession)) return
+        if (tabDirty()) throw unsavedError()
+      }
       const [draftMeta, draftContent] = await Promise.all([
         parseDraftMeta(draftPath, projectSession.projectPath, projectSession),
         readResourceContent(draftPath, projectSession),
@@ -698,6 +711,7 @@ export function useReviewChecklist({
       if (!isProjectSessionCurrent(projectSession)) return
       if (!draftMeta || !draftContent) throw authorError(currentInterfaceLocale(), { note: note('读不到合并后的正文，没能复查。', 'The merged text could not be read, so the follow-up review did not start.', 'マージ後の本文を読み込めず、再確認できませんでした。') })
       const draftTab = useEditorStore.getState().tabs.find(tab => tab.projectKey === projectSession.projectPath && tab.filePath === draftPath)
+      if (draftTab?.dirty) throw unsavedError()
       await startFollowUp({
         projectPath: projectSession.projectPath,
         chapterNumber: draftMeta.chapterNumber,
