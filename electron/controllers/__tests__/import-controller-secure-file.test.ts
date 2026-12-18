@@ -297,9 +297,14 @@ describe('novel import external-file capability', () => {
       '第一章结束。”',
       '第一章结束。】',
       '第一章结束。]',
+      '第一章结束。》',
+      '第一章结束。〉',
+      '第一章结束。〕',
       '第一章，他没有回头',
       '第一章。她合上了书',
       'Chapter 1, he paused.',
+      'Chapter 1 , he paused.',
+      'Chapter 1 ; he paused.',
     ]
     const proseFile = path.join(temporaryRoot, 'prose-corpus.md')
     const proseContent = [
@@ -347,6 +352,10 @@ describe('novel import external-file capability', () => {
       '第十五段',
       'Chapter 16 The End.',
       '第十六段',
+      '第17章_再见。',
+      '第十七段',
+      '第18章_',
+      '第十八段',
     ].join('\n')
     fs.writeFileSync(headingsFile, headingsContent, 'utf8')
 
@@ -375,9 +384,9 @@ describe('novel import external-file capability', () => {
       success: boolean
       inspection?: { inspectionId: string; chapterCount: number }
     }
-    expect(headingsResult).toMatchObject({ success: true, inspection: { chapterCount: 16 } })
+    expect(headingsResult).toMatchObject({ success: true, inspection: { chapterCount: 18 } })
     const consumedHeadings = inspections.consume(headingsResult.inspection!.inspectionId, 29)
-    expect(consumedHeadings.chapters.map(chapter => chapter.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    expect(consumedHeadings.chapters.map(chapter => chapter.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
   })
 
   it('tells the author to finish open imports when too many inspections are pending (#474)', async () => {
