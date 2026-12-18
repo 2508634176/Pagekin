@@ -23,7 +23,7 @@ export const seed = context => seedStageSample(context, { beforeReload: async ({
 export const idle = page => stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])').waitFor({ state: 'detached', timeout: 90_000 })
 
 export function replyReview(fake, { unmet = GOALS.length, items = [CONTINUITY, WORDING] } = {}) {
-  const review = JSON.stringify({ summary: '本章目标还没落地。', items, goalReviews: GOALS.map(({ text, quote }, index) => ({
+  const review = JSON.stringify({ summary: '本章目标还没落地。', items, goalReviews: GOALS.map(({ quote }, index) => ({
     id: `ch4:keyEvents:${index + 1}`, status: index < unmet ? 'unmet' : 'completed', description: index < unmet ? '正文还没写到这件事。' : '正文写到了。', evidence: [{ quote }] })) })
   fake.replyReview(prompt => prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? review : null)
 }
