@@ -56,6 +56,16 @@ const RE_MD_HEADING = /^#{1,3}\s+(?:第[一二三四五六七八九十百千零\
 
 const CHAPTER_PATTERNS = [RE_CN_CHAPTER, RE_EN_CHAPTER, RE_MD_HEADING]
 
+const RE_CN_CHAPTER_PREFIX = /^第[一二三四五六七八九十百千零\d]+章/
+
+const RE_EN_CHAPTER_HEADING = /^Chapter\s+\d+(?!\d)(?!\s*[,;])/i
+
+const RE_CN_LEADING_PROSE_PUNCT = /^(?:[，；]|。(?!。*$))/
+
+const RE_CN_PROSE_BODY_START = /^[\p{L}\p{N}\p{Pe}\p{Pf}]/u
+
+const RE_CN_PROSE_PERIOD_END = /。[\p{Pe}\p{Pf}"']*$/u
+
 const IMPORT_GRANT_TTL_MS = 5 * 60 * 1000
 
 export type ImportFileIdentityProvider = (filePath: string) => ImportSourceFileIdentity
@@ -163,7 +173,12 @@ function extractChapterNumber(line: string): number {
 
 function isChapterHeading(line: string): boolean {
   const trimmed = line.trim()
-  return CHAPTER_PATTERNS.some(re => re.test(trimmed))
+  if (RE_MD_HEADING.test(trimmed) || RE_EN_CHAPTER_HEADING.test(trimmed)) return true
+  const cnMatch = RE_CN_CHAPTER_PREFIX.exec(trimmed)
+  if (!cnMatch) return false
+  const rest = trimmed.slice(cnMatch[0].length)
+  if (RE_CN_LEADING_PROSE_PUNCT.test(rest)) return false
+  return !(RE_CN_PROSE_BODY_START.test(rest) && RE_CN_PROSE_PERIOD_END.test(rest))
 }
 
 function extractTitle(line: string): string {

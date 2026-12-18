@@ -250,6 +250,157 @@ describe('novel import external-file capability', () => {
     expect(grants.activeCount()).toBe(0)
   })
 
+  it('keeps body prose starting with a chapter marker inside the chapter instead of flagging a duplicate (#1369)', async () => {
+    const selected = path.join(temporaryRoot, 'prose-chapter-marker.md')
+    const content = [
+      '## 第1章 开端',
+      '正文一',
+      '',
+      '## 第2章 某章',
+      '正文二',
+      '',
+      '第一章结束。',
+      '',
+      '后续正文',
+      '',
+      '## 第3章 后续',
+      '正文三',
+    ].join('\n')
+    fs.writeFileSync(selected, content, 'utf8')
+    const { fileSystem } = boundedReader({ 'prose-chapter-marker.md': content })
+    mocks.handlers.clear()
+    register(fileSystem, filePath => ({ canonicalLocation: filePath }))
+    mocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [selected] })
+
+    const result = await handler('dialog:select-novel-files')(event(), 'author-manuscript') as {
+      success: boolean
+      inspection?: { inspectionId: string; chapterCount: number; preview: Array<{ number: number; title: string }> }
+      error?: string
+    }
+
+    expect(result).toMatchObject({
+      success: true,
+      inspection: {
+        chapterCount: 3,
+        preview: [{ number: 1 }, { number: 2 }, { number: 3 }],
+      },
+    })
+    const consumed = inspections.consume(result.inspection!.inspectionId, 29)
+    expect(consumed.chapters[1]?.content).toContain('第一章结束。')
+    expect(consumed.chapters[1]?.content).toContain('后续正文')
+  })
+
+  it('ignores narrative prose lines with chapter markers while preserving all real heading formats (#1369)', async () => {
+    const proseLines = [
+      '第一章结束。',
+      '第1章结束了。',
+      '第一章结束。”',
+      '第一章结束。】',
+      '第一章结束。]',
+      '第一章结束。》',
+      '第一章结束。〉',
+      '第一章结束。〕',
+      '第一章，他没有回头',
+      '第一章。她合上了书',
+      'Chapter 1, he paused.',
+      'Chapter 1 , he paused.',
+      'Chapter 1 ; he paused.',
+    ]
+    const proseFile = path.join(temporaryRoot, 'prose-corpus.md')
+    const proseContent = [
+      '## 第1章 起',
+      '开头正文',
+      '## 第2章 承',
+      '承接正文',
+      ...proseLines.flatMap(line => [line, '接续行文']),
+      '## 第3章 合',
+      '结尾正文',
+    ].join('\n')
+    fs.writeFileSync(proseFile, proseContent, 'utf8')
+
+    const headingsFile = path.join(temporaryRoot, 'valid-headings.txt')
+    const headingsContent = [
+      '第1章',
+      '第一段',
+      '第2章。',
+      '第二段',
+      '第3章 匿名信',
+      '第三段',
+      '第四章茶馆',
+      '第四段',
+      '第5章、河对岸',
+      '第五段',
+      '第6章.茶馆',
+      '第六段',
+      '第7章 ？',
+      '第七段',
+      'Chapter 8.',
+      '第八段',
+      'Chapter 9. The Teahouse',
+      '第九段',
+      'Chapter 10: The End.',
+      '第十段',
+      '第11章：再见。',
+      '第十一段',
+      '第12章、终局。',
+      '第十二段',
+      'Chapter 13  : The End.',
+      '第十三段',
+      `Chapter 14${' '.repeat(20_000)}The End`,
+      '第十四段',
+      '第15章 再见。',
+      '第十五段',
+      'Chapter 16 The End.',
+      '第十六段',
+      '第17章_再见。',
+      '第十七段',
+      '第18章_',
+      '第十八段',
+      '第19章【再见。】',
+      '第十九段',
+      '第20章「回家。」',
+      '第二十段',
+      '第21章“回家。”',
+      '第二十一段',
+      '第22章"归途。"',
+      '第二十二段',
+      '第23章－再见。',
+      '第二十三段',
+      '第24章｜再见。',
+      '第二十四段',
+    ].join('\n')
+    fs.writeFileSync(headingsFile, headingsContent, 'utf8')
+
+    const { fileSystem } = boundedReader({
+      'prose-corpus.md': proseContent,
+      'valid-headings.txt': headingsContent,
+    })
+
+    mocks.handlers.clear()
+    register(fileSystem, filePath => ({ canonicalLocation: filePath }))
+    mocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [proseFile] })
+    const proseResult = await handler('dialog:select-novel-files')(event(), 'author-manuscript') as {
+      success: boolean
+      inspection?: { inspectionId: string; chapterCount: number }
+    }
+    expect(proseResult).toMatchObject({ success: true, inspection: { chapterCount: 3 } })
+    const consumedProse = inspections.consume(proseResult.inspection!.inspectionId, 29)
+    for (const line of proseLines) {
+      expect(consumedProse.chapters[1]?.content).toContain(line)
+    }
+
+    mocks.handlers.clear()
+    register(fileSystem, filePath => ({ canonicalLocation: filePath }))
+    mocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [headingsFile] })
+    const headingsResult = await handler('dialog:select-novel-files')(event(), 'author-manuscript') as {
+      success: boolean
+      inspection?: { inspectionId: string; chapterCount: number }
+    }
+    expect(headingsResult).toMatchObject({ success: true, inspection: { chapterCount: 24 } })
+    const consumedHeadings = inspections.consume(headingsResult.inspection!.inspectionId, 29)
+    expect(consumedHeadings.chapters.map(chapter => chapter.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24])
+  })
+
   it('tells the author to finish open imports when too many inspections are pending (#474)', async () => {
     const selected = path.join(temporaryRoot, 'pending.txt')
     fs.writeFileSync(selected, '第1章 开始\n正文', 'utf8')
