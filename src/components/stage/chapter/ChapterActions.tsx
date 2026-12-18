@@ -77,6 +77,80 @@ function recheckSummary(statuses: Array<ReviewFindingStatus | undefined>, text: 
   return text(`复验完成：${counts.join('，')}`, `Recheck: ${counts.join(', ')}`, `再検証：${counts.join('、')}`)
 }
 
+type ReviewedPrimary = 'restored' | 'confirm-waived' | 'finalize' | 'revise'
+
+interface ReviewedActionPlan {
+  primary: ReviewedPrimary
+  secondaryFinalize: boolean
+  finalizeInBar: boolean
+  hint: string
+  okTone: boolean
+}
+
+function planReviewedActions(input: {
+  restored: boolean
+  restoredHint: string
+  confirmWaived: boolean
+  followUp: boolean
+  nothingToRevise: boolean
+  included: number
+  waived: boolean
+  critical: number
+  toVerify: number
+  finalizeHint: string | null
+  followUpHint: string
+  nothingToReviseHint: string
+  text: LocalizedText
+}): ReviewedActionPlan {
+  const { restored, restoredHint, confirmWaived, followUp, nothingToRevise, included, waived, critical, toVerify, finalizeHint, followUpHint, nothingToReviseHint, text } = input
+  const okTone = followUp && critical === 0 && toVerify === 0
+  if (restored) return { primary: 'restored', secondaryFinalize: false, finalizeInBar: false, hint: restoredHint, okTone: false }
+  if (confirmWaived) {
+    return {
+      primary: 'confirm-waived',
+      secondaryFinalize: followUp,
+      finalizeInBar: followUp,
+      hint: text('这些意见都不修改，确认后记进审稿记录', 'None of these notes will be revised; confirm to record that in the review', 'これらの指摘はすべて修正せず、確定するとレビュー記録に残ります。'),
+      okTone,
+    }
+  }
+  if (followUp) {
+    return {
+      primary: included === 0 ? 'finalize' : 'revise',
+      secondaryFinalize: included > 0,
+      finalizeInBar: true,
+      hint: finalizeHint ?? followUpHint,
+      okTone,
+    }
+  }
+  if (nothingToRevise) return { primary: 'finalize', secondaryFinalize: false, finalizeInBar: true, hint: finalizeHint ?? nothingToReviseHint, okTone: false }
+  if (included > 0) {
+    return {
+      primary: 'revise',
+      secondaryFinalize: false,
+      finalizeInBar: false,
+      hint: text('修稿结果会以差异给你确认，不会直接覆盖', 'You confirm the revision as a diff; nothing is overwritten', '改稿の差分を確認できます。本文は自動で上書きされません。'),
+      okTone: false,
+    }
+  }
+  if (waived) {
+    return {
+      primary: 'revise',
+      secondaryFinalize: false,
+      finalizeInBar: false,
+      hint: finalizeHint ?? text('已确认不修改，可以在「更多」里定稿', 'Confirmed with no revision; finalize from More', '修正しないと確定しました。「その他の操作」から定稿できます。'),
+      okTone: false,
+    }
+  }
+  return {
+    primary: 'revise',
+    secondaryFinalize: false,
+    finalizeInBar: false,
+    hint: text('至少勾选一项意见', 'Check at least one note', '指摘を1件以上選んでください。'),
+    okTone: false,
+  }
+}
+
 export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, title, blueprintTitle, draft, facts, review, focus, annotation, onLocateQuote, switching, whileSwitching }: {
   sheetSlot: HTMLDivElement | null
   tab: EditorTab
@@ -227,8 +301,8 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const confirmWaived = included === 0 && waived && (checklist.editingChecklist || !checklist.confirmed)
   const followUp = checklist.followUp
   const nothingToRevise = checklist.reportRead && included === 0 && !waived && (followUp || !checklist.items.some(item => item.severity === 'error' || item.severity === 'warning'))
-  const toVerify = checklist.items.filter(item => item.severity === 'unknown').length
-  const critical = checklist.items.filter(item => item.severity === 'error').length
+  const toVerify = checklist.items.filter(item => item.severity === 'unknown' && item.decision !== 'waive').length
+  const critical = checklist.items.filter(item => item.severity === 'error' && item.decision !== 'waive').length
   const followUpHint = critical > 0
     ? text(`还有 ${critical} 条严重问题没解决`, `${critical} critical ${critical === 1 ? 'issue is' : 'issues are'} still open`, `未解決の重大な問題が${critical}件あります`)
     : toVerify > 0
@@ -237,6 +311,10 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const nothingToReviseHint = toVerify > 0
     ? text(`这次审稿没有需要修改的意见，有 ${toVerify} 项待你核实，看过再定稿`, `This review found nothing to revise. ${toVerify} ${toVerify === 1 ? 'item needs' : 'items need'} your check before you finalize.`, `今回のレビューに修正の指摘はありません。要確認の${toVerify}件を確認してから定稿してください。`)
     : text('这次审稿没有需要修改的意见，可以直接定稿', 'This review found nothing to revise. You can finalize now.', '今回のレビューに修正の指摘はありません。そのまま定稿できます。')
+  const reviewedPlan = planReviewedActions({
+    restored, restoredHint, confirmWaived, followUp, nothingToRevise, included, waived,
+    critical, toVerify, finalizeHint, followUpHint, nothingToReviseHint, text,
+  })
   const confirmWaiver = async () => {
     const session = captureProjectSession(useProjectStore.getState().currentProject)
     const confirmed = await checklist.confirmChecklist()
@@ -315,7 +393,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const moreGroups: MenuGroupSpec[] = [
     { id: 'chapter', items: [
       ...(editable ? [{ id: 'refine', label: text('直接修稿…', 'Revise directly…', '直接改稿…'), disabled: reviseLocked, onSelect: () => { setRefinePrompt(''); setAsk('refine') } }] : []),
-      ...(editable && stage !== 'revised' && !(stage === 'reviewed' && (nothingToRevise || followUp) && !restored) ? [{ id: 'finalize', label: text('定稿…', 'Finalize…', '定稿…'), disabled: finalizeLocked, onSelect: askFinalize }] : []),
+      ...(editable && stage !== 'revised' && !(stage === 'reviewed' && reviewedPlan.finalizeInBar) ? [{ id: 'finalize', label: text('定稿…', 'Finalize…', '定稿…'), disabled: finalizeLocked, onSelect: askFinalize }] : []),
       ...(canRetitle ? [{ id: 'retitle', label: text('改章名…', 'Rename chapter…', '章タイトルを変更…'), disabled: retitleLocked, onSelect: () => openRetitle(false) }] : []),
       ...(review && !sheetOpen && !focus ? [{ id: 'report', label: text('审稿报告', 'Review report', 'レビューレポート'), onSelect: () => setSheet(true) }] : []),
       ...(proseFind ? [{ id: 'find', label: proseFindLabel(proseFind, text), shortcut: commandLabel('f'), onSelect: proseFind.open }] : []),
@@ -355,20 +433,20 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
           </>
         )
       case 'reviewed':
-        if (restored) return (
+        if (reviewedPlan.primary === 'restored') return (
           <>
             <Button variant="primary" disabled={busy} onClick={startReview}><Search size={15} aria-hidden />{text('整章重审', 'Full review', '章全体をレビュー')}</Button>
             {more}
-            <span className="stage-ch-hint">{lockHint ?? restoredHint}</span>
+            <span className="stage-ch-hint">{lockHint ?? reviewedPlan.hint}</span>
           </>
         )
         return (
           <>
-            {confirmWaived ? (
+            {reviewedPlan.primary === 'confirm-waived' ? (
               <Button variant="primary" disabled={busy || checklist.confirming || checklist.processing} onClick={() => void confirmWaiver()}>
                 {text('确认不修改', 'Confirm no revision', '修正しないと確定')}
               </Button>
-            ) : nothingToRevise ? (
+            ) : reviewedPlan.primary === 'finalize' ? (
               <Button variant="primary" disabled={finalizeLocked} onClick={askFinalize}>
                 <BadgeCheck size={15} aria-hidden />{text('定稿', 'Finalize', '定稿')}
               </Button>
@@ -390,22 +468,12 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
               </label>
               <p className="stage-ch-options-foot">{text('只把勾选的意见和总体指导交给修稿，原始审稿不会成为模型指令。', 'Only checked notes and your guidance go to the revision; the raw review is not a model instruction.', '改稿には選んだ指摘と全体の改稿方針だけを使います。元のレビューはモデルへの指示に含めません。')}</p>
             </SplitAction>}
-            {followUp && !nothingToRevise && (
+            {reviewedPlan.secondaryFinalize && (
               <Button variant="secondary" disabled={finalizeLocked} onClick={askFinalize}>{text('定稿', 'Finalize', '定稿')}</Button>
             )}
             {reviewAgain}
             {more}
-            <span className="stage-ch-hint" data-tone={followUp && !lockHint && critical === 0 && toVerify === 0 ? 'ok' : undefined}>{lockHint ?? (confirmWaived
-              ? text('这些意见都不修改，确认后记进审稿记录', 'None of these notes will be revised; confirm to record that in the review', 'これらの指摘はすべて修正せず、確定するとレビュー記録に残ります。')
-              : followUp
-                ? finalizeHint ?? followUpHint
-              : nothingToRevise
-                ? finalizeHint ?? nothingToReviseHint
-              : included > 0
-                ? text('修稿结果会以差异给你确认，不会直接覆盖', 'You confirm the revision as a diff; nothing is overwritten', '改稿の差分を確認できます。本文は自動で上書きされません。')
-                : waived
-                  ? finalizeHint ?? text('已确认不修改，可以在「更多」里定稿', 'Confirmed with no revision; finalize from More', '修正しないと確定しました。「その他の操作」から定稿できます。')
-                  : text('至少勾选一项意见', 'Check at least one note', '指摘を1件以上選んでください。'))}</span>
+            <span className="stage-ch-hint" data-tone={!lockHint && reviewedPlan.okTone ? 'ok' : undefined}>{lockHint ?? reviewedPlan.hint}</span>
           </>
         )
       case 'merge':
