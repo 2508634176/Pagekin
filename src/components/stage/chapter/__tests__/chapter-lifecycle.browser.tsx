@@ -857,11 +857,22 @@ describe('合并后的复查结果（#1351）', () => {
     await expect.element(sheet.getByText('2 / 4')).toBeVisible()
   })
 
-  it('复查结果里把勾选的都选「不修改此项」：主按钮变确认不修改，定稿仍可点', async () => {
-    await openFollowUp(report([item({ quote: '他想起旧报纸上说过，这座车站在三十年前就该拆了。', follows: { item: 0, severity: 'error' }, verdict: 'open' })]))
+  it('复查结果里把勾选的都选「不修改此项」：主按钮变确认不修改，定稿仍可点；确认后主按钮变定稿且不再提示有未解决严重问题', async () => {
+    const { review } = await openFollowUp(report([item({ quote: '他想起旧报纸上说过，这座车站在三十年前就该拆了。', follows: { item: 0, severity: 'error' }, verdict: 'open' })]))
+    backend.state.cycles.set(review.id, {
+      ...backend.state.cycles.get(review.id)!,
+      findings: [{ findingId: 'finding-0', reviewItemIndex: 0, category: '前后矛盾', kind: 'literary', status: 'unresolved' }],
+    })
     await act(async () => page.getByRole('button', { name: '不修改此项' }).first().click())
     await expect.element(page.getByRole('button', { name: '确认不修改', exact: true })).toBeVisible()
     await expect.element(page.getByRole('button', { name: '定稿', exact: true })).toBeEnabled()
+    await click('确认不修改')
+    await vi.waitFor(() => expect(backend.writes('db:review-create')).toHaveLength(1))
+    await vi.waitFor(() => expect(document.querySelector('.stage-ch-actions .pi-btn--primary')?.textContent).toBe('定稿'))
+    expect(page.getByRole('button', { name: '定稿', exact: true }).elements()).toHaveLength(1)
+    await expect.element(page.getByRole('button', { name: '定稿', exact: true })).toBeEnabled()
+    expect(page.getByRole('button', { name: '按勾选修稿' }).elements()).toEqual([])
+    await vi.waitFor(() => expect(hint()).toBe('没有未解决的严重问题，可以定稿'))
   })
 
   it('待核实条目复查判没改好（verdict=open）：默认仍勾上', async () => {
