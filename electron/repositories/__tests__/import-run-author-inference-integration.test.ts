@@ -218,10 +218,10 @@ describe('勾选反推的作者原稿走完八个阶段', () => {
       await orchestrator.executeStage(RUN_ID, stage, 'renderer-before-cancel', { cancelled: false }, callbacks())
     }
     await expect(orchestrator.executeStage(
-      RUN_ID, 'global', 'renderer-before-cancel', { cancelled: true }, callbacks(),
+      RUN_ID, 'style', 'renderer-before-cancel', { cancelled: true }, callbacks(),
     )).rejects.toThrow('导入已取消')
-    expect(ImportRunRepository.get(RUN_ID)).toMatchObject({ stage: 'global', status: 'cancelled', authorInference: true })
-    expect(trace.globalCalls).toBe(0)
+    expect(ImportRunRepository.get(RUN_ID)).toMatchObject({ stage: 'style', status: 'cancelled', authorInference: true, blueprintsBeforeGlobal: true })
+    expect(trace.styleCalls).toBe(0)
 
     await runRemainingStages(trace, 'renderer-after-cancel')
 

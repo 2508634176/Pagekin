@@ -342,6 +342,38 @@ describe('InferBlueprintsPerChapterCommand', () => {
     expect(requests[0]).toContain('【第1章 匿名信】\n正文1\n\n【第2章】\n正文2\n\n【第3章 第3章 茶馆】\n正文3')
   })
 
+  it('导入蓝图阶段强制清空 newCharacterCandidates，避免在角色页刷出空壳目录提议', async () => {
+    stubIpcInvoke(() => { throw new Error('unexpected IPC') })
+    useLLMStore.setState({ defaultModelId: 'model-a' })
+    useFakeModelStream.setState({ generateStream: vi.fn<FakeGenerateStream>(async (_messages, streamCallbacks) => {
+      streamCallbacks.onDone?.(JSON.stringify({
+        blueprints: [{
+          chapterNumber: 1,
+          title: '启程',
+          role: '建置',
+          purpose: '出发',
+          keyEvents: '林岚与陈九碰面',
+          characters: ['林岚', '陈九'],
+          newCharacterCandidates: [{ name: '陈九', role: 'supporting' }],
+          relationships: [{ from: '林岚', to: '陈九', relation: '合作' }],
+          suspenseHook: '密信丢失',
+        }],
+      }), undefined, 'stop')
+      return 'import-blueprint-empty-candidates'
+    }) })
+    const commit = vi.fn<(request: BlueprintRangeCommitRequest) => Promise<BlueprintRangeCommitReceipt>>()
+      .mockRejectedValue(new Error('captured-commit'))
+
+    await expect(new RuntimeInferBlueprintsPerChapterCommand(workflowRuntimeDependencies, commit).execute({
+      step: {}, context: createContext(), callbacks,
+    })).rejects.toThrow('captured-commit')
+
+    expect(commit.mock.calls[0]![0].blueprints[0]).toMatchObject({
+      characters: ['林岚', '陈九'],
+      newCharacterCandidates: [],
+    })
+  })
+
   it.each([
     ['zh-CN', '第2章', '【第1章 匿名信】', '【第2章】', '第2章 第2章'],
     ['en-US', 'Chapter 2', '[Chapter 1: 匿名信]', '[Chapter 2]', 'Chapter 2: Chapter 2'],

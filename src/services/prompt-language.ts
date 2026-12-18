@@ -603,7 +603,7 @@ Output valid JSON only, with no Markdown, explanation, or reasoning. If no chara
 {{sample_content}}
 
 [Task]
-Return one JSON object containing novelConfig, architectureFiles, and characterCards. Infer only from the supplied manuscript, preserve names and facts exactly, and mark genuine uncertainty with concise text rather than inventing unsupported canon.
+Return one JSON object containing novelConfig, architectureFiles, characterCards, and otherCharacters. Consolidate the whole-book cast by merging the same person's real name, pen names, nicknames, and kinship titles into one entry (real name as name, others in aliases) and placing non-sentient system interfaces in novelConfig.goldenFinger rather than character cards. Infer only from the supplied manuscript, preserve names and facts exactly, and mark genuine uncertainty with concise text rather than inventing unsupported canon.
 
 The runtime appends the authoritative immutable JSON contract. Follow that contract over any remembered or alternative schema. Output JSON only, with no Markdown, explanation, or reasoning.`,
   },
@@ -633,7 +633,7 @@ The runtime appends the authoritative immutable JSON contract. Follow that contr
 {{sampled_style}}
 
 [Task]
-Return one JSON object containing novelConfig, architectureFiles, and characterCards. Use the opening and latest chapters to distinguish initial from current state. Preserve every source name and fact exactly; do not translate or normalize manuscript content.
+Return one JSON object containing novelConfig, architectureFiles, characterCards, and otherCharacters. Use the opening, latest chapters, and whole-book digest to distinguish initial from current state, merge same-person aliases/pen names/titles into aliases, and place non-sentient system interfaces in novelConfig.goldenFinger. Preserve every source name and fact exactly; do not translate or normalize manuscript content.
 
 The runtime appends the authoritative immutable JSON contract. Follow that contract over any remembered or alternative schema. Output JSON only, with no Markdown, explanation, or reasoning.`,
   },
@@ -653,7 +653,7 @@ The runtime appends the authoritative immutable JSON contract. Follow that contr
 
 [Requirements]
 1. Base every event, character, relationship, and hook on the supplied manuscript; do not invent facts.
-2. Preserve every character name exactly as written.
+2. List every named character who appears, acts, or speaks in this chapter (with no artificial 3-5 cap; exclude unnamed passersby, crowds, and non-sentient system UI panels). Preserve every character name exactly as written; when both a real name and a pen name, nickname, or kinship title appear, prefer the real name and note the alias in keyEvents.
 3. Describe this chapter's narrative function, immediate goal, causal events, and final hook concisely.
 4. The runtime appends the final immutable JSON contract; follow it over any alternative schema.
 

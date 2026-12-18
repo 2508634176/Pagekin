@@ -462,11 +462,17 @@ export function createImportWorkflow(params: ImportWorkflowParams): WorkflowDefi
       if (!result.success) throw authorError(context.interfaceLocale, resultFailure(result) ?? { note: note('无法保存导入取消请求', 'Could not persist the import cancellation request.', 'インポートのキャンセル要求を保存できませんでした。') })
     },
   }
-  const fillEmptyInferenceSteps = [
-    importStep(params.run, params.executionOwner, 'global'),
-    importStep(params.run, params.executionOwner, 'style'),
-    importStep(params.run, params.executionOwner, 'blueprints'),
-  ]
+  const fillEmptyInferenceSteps = params.run.blueprintsBeforeGlobal
+    ? [
+      importStep(params.run, params.executionOwner, 'style'),
+      importStep(params.run, params.executionOwner, 'blueprints'),
+      importStep(params.run, params.executionOwner, 'global'),
+    ]
+    : [
+      importStep(params.run, params.executionOwner, 'global'),
+      importStep(params.run, params.executionOwner, 'style'),
+      importStep(params.run, params.executionOwner, 'blueprints'),
+    ]
   if (params.run.purpose === 'author-manuscript') {
     const authorChapterNumbers = normalizeAuthorChapterNumbers(
       params.run,

@@ -32,7 +32,7 @@
 ### `src/shared/import-run.ts`
 
 - `ImportCoreWriteMode`：导入运行一律 fill-empty（2026-11-28，#855 后续）：非空字段不动，不同的反推值进 suggestions，已有蓝图的章不调模型、不改动。维护者原话：「继续导入」「重新开始」一律只补空白，不会再丢作者手改的设定。对话框新建的项目除 `projectDefault` 列出的四项外都是空白，又没有蓝图，所以首次导入的结果与原来的整体写入一致；导入运行不再冻结写入模式，也不再带导入目标。replace 只剩直接提交全局事实的通道使用。
-- `IMPORT_STAGE_PLANS`：阶段顺序由运行用途和冻结的反推选项决定；作者原稿的反推放在后处理之后，知识库里已经有定稿正文。
+- `IMPORT_STAGE_PLANS`：阶段顺序由运行用途、冻结的 `authorInference` 与 `blueprintsBeforeGlobal` 选项决定；新运行统一在 `import_effect_ledger` 冻结 `blueprints-before-global` 选项，按 `style → blueprints → global → refresh → completed` 执行，使全书花名册聚合与补卡建立在全书蓝图之上，升级前在途旧运行无此账本行仍沿用旧顺序。作者原稿的反推放在后处理之后，知识库里已经有定稿正文。
 - 蓝图分批、持久收据与仓库检查点共用的规范身份（原文：Canonical identity shared by blueprint batching, durable receipts, and repository checkpoints.）
 - 存储提交前与渲染端重放共用的绑定检查（原文：Common binding checks used before storage commit and renderer replay.）
 - `ImportSourceDisplayMetadata`：仅作显示的来源事实，路径、授权、凭据与服务商数据一律禁止（原文：Display-only source facts. Paths, grants, credentials, and provider data are forbidden.）
@@ -218,7 +218,7 @@
 
 - `ImportRecoveryTarget`：一位还没有角色卡的人。合同允许不同人物同名，所以按出现位置算，note 是原稿里的身份，用来区分同名的人。
 - `importEndpointRecoveryTargets`：名单里的人逐条算、按模型列的顺序（和卡上或彼此同名也是另一个人），再是关系指向、卡和名单里都没有的名字（按被指向的次数）。
-- `importRecoveryBatches`：按出现顺序连续切，每批最多三位；遇到和本批同名的人就另起一批，模型回的卡按名字就能对上是哪一位。中途停下时没卡的总是排在后面的人。
+- `importRecoveryBatches`：按出场频次排序后连续切批，每批最多五位（`IMPORT_CARD_BATCH_SIZE = 5`）；遇到和本批同名的人就另起一批，模型回的卡按名字就能对上是哪一位。中途停下时没卡的总是排在后面的人。
 - `accepted`：按顺序用上的补卡批数。遇到第一批不合格就停，后面的批不再算。
 
 ### `src/services/workflows/commands/import-novel.command.ts`

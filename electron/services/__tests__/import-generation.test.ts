@@ -58,6 +58,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch']) {
     db.prepare("INSERT INTO import_reference_documents(document_id,idempotency_key_hash,content_hash,chunk_set_hash,expected_chunk_count,corpus_kind,state) VALUES(?,?,?,?,1,'reference','committed')").run(documentId,hash(binding.stableKey),binding.contentFingerprint,hash('合成块'))
     ImportRunRepository.commitReferenceImportReceipt(runId,execution,number,documentId)
     ImportRunRepository.completeBatch(runId,'knowledge',createImportRunChapterBatchCheckpointId([{...chapter,number}]),execution)
+    db.prepare("DELETE FROM import_effect_ledger WHERE run_id=? AND stage='prepared' AND batch_id='blueprints-before-global'").run(runId)
     ImportRunRepository.advanceStage(runId,'knowledge','global',execution)
     const slot={runId,stage:'global' as const,batchId:'done'}
     const selection:BeginGenerationRequest={operation:'import-global-facts',uiActionNonce:`首次导入:${runId}`,modelId:model.id,promptKeys:['infer_novel_config_with_vectors','infer_novel_config'],skillStages:['planning'],selectedDraftIds:[],selectedFinalizedDraftIds:[],output:'structured-data',importSlot:slot,importExecution:{owner:execution.owner,epoch:execution.epoch}}
@@ -319,7 +320,7 @@ async function globalEffect(kind: 'unproven' | 'inference' | 'retried' | 'needle
  const others = ['船夫','阿婆','渔娘','货郎','更夫','茶博士','漕丁','稳婆','账房','镖头','船娘','药童','书吏','渡工','盐丁','灯匠']
  const later = others.map(name => ({ ...generated[1], name }))
  const queued = [{ ...delta, relationships:[{ target:'灯匠', relation:'旧债' }] }, ...later]
- const batches = Array.from({ length: Math.ceil(queued.length / 3) }, (_, index) => queued.slice(index * 3, index * 3 + 3))
+ const batches = Array.from({ length: Math.ceil(queued.length / 5) }, (_, index) => queued.slice(index * 5, index * 5 + 5))
  const original = JSON.stringify({ novelConfig:{ ...core, narrativePOV:core.narrativePov }, architectureFiles:{ premise:core.premise,worldbuilding:core.worldbuilding,synopsis:core.synopsis }, characterCards:generated,
    ...(kind === 'batched' || kind === 'failed-tail' ? { otherCharacters: ['掌柜', ...others].map(name => ({ name, role:'supporting', note:'港口人物' })) } : {}) })
  let output = kind === 'unproven' ? '{"facts":"合成"}' : original

@@ -4,7 +4,7 @@ import type { ApproveCharacterProposalRequest, CancelCharacterProposalRequest, C
 import { directoryProposalChapter } from '../../src/shared/character-proposal'
 import { resolveScopedCharacterIdentity, type CharacterStaticProvenance } from '../../src/shared/character-identity'
 import { CHARACTER_ROLES } from '../../src/shared/character-role'
-import { hasAdoptedCharacterProposalSelection } from '../../src/shared/character-proposal-state'
+import { extractProposalAliases, hasAdoptedCharacterProposalSelection } from '../../src/shared/character-proposal-state'
 import type { FinalizedCharacterContext } from '../../src/shared/finalized-continuity'
 import { applyFinalizedProposalCharacterStates, applyImportProposalCharacterStates } from '../repositories/character-proposal-state-repository'
 import { isFinalizedProposalOutdated, readFinalizedProposalNotesStatus } from '../repositories/finalized-character-state-helpers'
@@ -136,6 +136,21 @@ export class CharacterProposalService {
         { name: item.fields.name, projectId: this.projectId, sourceKey: item.sourceId, revision: snapshot.revision })
       if (resolution.status === 'unresolved') resolution = resolveScopedCharacterIdentity(aliases,
         { name: item.fields.name, projectId: this.projectId, revision: snapshot.revision })
+      if (resolution.status === 'unresolved' && resolution.candidateIds.length === 0) {
+        const candidateIds = new Set<string>()
+        for (const alias of extractProposalAliases(item.rawValue, item.fields.name)) {
+          const match = resolveScopedCharacterIdentity(aliases,
+            { name: alias, projectId: this.projectId, revision: snapshot.revision })
+          if (match.status === 'resolved') candidateIds.add(match.characterId)
+          else for (const id of match.candidateIds) candidateIds.add(id)
+        }
+        if (candidateIds.size > 0) {
+          const sorted = [...candidateIds].sort()
+          resolution = sorted.length > 1
+            ? { status: 'ambiguous', candidateIds: sorted }
+            : { status: 'unresolved', candidateIds: sorted }
+        }
+      }
       return { ...structuredClone(item), resolution }
     })
   }
@@ -318,17 +333,38 @@ export class CharacterProposalService {
         const item = byKey.get(selection.selectionKey)
         if (!item || !['create', 'map', 'keep-unresolved'].includes(selection.action)
           || Object.keys(selection).some(key => !['selectionKey', 'action', ...(selection.action === 'map' ? ['characterId'] : [])].includes(key))) throw new Error('CHARACTER_APPROVAL_SELECTION_INVALID')
-        if (selection.action === 'create') identityRequest.creations.push({ selectionKey: item.selectionKey, fields: item.fields })
+        if (selection.action === 'create') {
+          const itemAliases = batch.source.kind === 'import' ? extractProposalAliases(item.rawValue, item.fields.name) : []
+          identityRequest.creations.push({
+            selectionKey: item.selectionKey,
+            fields: item.fields,
+            ...(itemAliases.length ? { aliases: itemAliases } : {}),
+          })
+        }
         if (selection.action === 'map' && batch.source.kind !== 'finalized-generation') {
           const existing = existingCharacters.find(character => character.characterId === selection.characterId && !character.retired)
           if (!existing) throw new Error('CHARACTER_ID_UNKNOWN')
           const provenance = existing.provenance as { kind?: string; fields?: Record<string, { kind?: string }> }
           const adopted = Object.fromEntries(Object.entries(item.fields).filter(([key, value]) => {
+            if (batch.source.kind === 'import' && key === 'name' && existing.fields.name.trim()) return false
             const current = existing.fields[key as keyof CharacterStaticFields] ?? ''
             const origin = provenance.fields?.[key]?.kind ?? provenance.kind
             return current !== value && (!current.trim() || origin !== 'author' && origin !== 'legacy')
           }))
-          if (Object.keys(adopted).length) identityRequest.changes.push({ characterId: selection.characterId, fields: adopted })
+          const primaryName = String(adopted.name ?? existing.fields.name)
+          const itemAliases = batch.source.kind === 'import'
+            ? [...new Set([
+              ...(item.fields.name.trim() && item.fields.name.trim() !== primaryName ? [item.fields.name.trim()] : []),
+              ...extractProposalAliases(item.rawValue, primaryName),
+            ])]
+            : []
+          if (Object.keys(adopted).length || itemAliases.length) {
+            identityRequest.changes.push({
+              characterId: selection.characterId,
+              fields: adopted,
+              ...(itemAliases.length ? { aliases: itemAliases } : {}),
+            })
+          }
         }
         if (selection.action === 'map' && batch.source.kind === 'finalized-generation'
           && !this.identitySnapshot().characters.some(character => character.characterId === selection.characterId && !character.retired))

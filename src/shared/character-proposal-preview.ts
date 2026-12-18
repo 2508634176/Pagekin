@@ -1,4 +1,5 @@
 import type { ApproveCharacterProposalRequest, CharacterProposalBatch } from './character-proposal'
+import { extractProposalAliases } from './character-proposal-state'
 import { getCharacterRoleLabels } from './character-role'
 
 type Text = (zhCNText: string, enUSText: string, jaJPText: string) => string
@@ -73,6 +74,9 @@ export function formatCharacterProposalPreview(batch: CharacterProposalBatch, te
           : text('暂不采用：身份尚未明确，候选保持可读', 'Not adopted: identity is unresolved; the candidate remains readable', '保留：人物を特定できないため、候補として閲覧できます'),
       ...Object.entries(item.fields).flatMap(([key, value]) => key !== 'name' && typeof value === 'string' && value
         ? [`- ${labels[key] ?? key}：${key === 'role' ? text(getCharacterRoleLabels(value).zhCN, getCharacterRoleLabels(value).enUS, getCharacterRoleLabels(value).jaJP) : value}`] : []),
+      ...(extractProposalAliases(item.rawValue, item.fields.name).length > 0
+        ? [`- ${text('别名', 'Aliases', '別名')}：${extractProposalAliases(item.rawValue, item.fields.name).join(text('、', ', ', '、'))}`]
+        : []),
       ...(batch.source.kind === 'legacy-roster-generation' ? [text('原始当前状态仅保留为候选；本次批准不将其写入定稿状态。', 'Original current state is retained as a candidate only; approval does not adopt it as finalized state.', '元の状態は候補として残ります。承認しても確定済みの状態には反映されません。'), JSON.stringify(item.rawValue, null, 2)] : []),
       ...item.relationships.map(relation => `- ${text('关系提议', 'Proposed relationship', '関係の提案')}：${relation.targetName ?? batch.items.find(candidate => candidate.selectionKey === relation.targetSelectionKey)?.fields.name ?? text('待确认对象', 'Unresolved target', '未確定の相手')} · ${relation.relation}`),
     ].join('\n')),

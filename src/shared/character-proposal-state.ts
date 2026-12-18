@@ -1,6 +1,7 @@
 import type { CharacterProposalBatch, CharacterProposalDecision } from './character-proposal'
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from './character-roster'
 import type { FinalizedCharacterEvidence } from './finalized-continuity'
+import { normalizeCharacterAliases } from './import-cast-index'
 
 const IMPORT_STATE_PLACEHOLDERS = new Set([
   '（待确认）',
@@ -85,6 +86,11 @@ export function extractProposalStatePreview(
     return { fields, ...(evidenceText ? { evidenceText } : {}) }
   }
   return null
+}
+
+export function extractProposalAliases(rawValue: unknown, primaryName: string): string[] {
+  if (!isRecord(rawValue)) return []
+  return normalizeCharacterAliases(rawValue.aliases, primaryName) ?? []
 }
 
 export function hasAdoptedCharacterProposalSelection(selections: readonly CharacterProposalDecision[]): boolean {

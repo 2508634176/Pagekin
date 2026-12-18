@@ -215,3 +215,69 @@ it('定稿提议默认暂不采用并展示来源章号、状态摘要与过滤�
   expect(host.textContent).not.toContain('(unknown)')
   expect(host.textContent).not.toContain('第 999 章')
 })
+
+it('导入角色提议在三种界面语言下同时展示别名与当前状态，无别名时不渲染别名区', async () => {
+  const importBatch: CharacterProposalBatch = {
+    proposalBatchId: 'cpb:import-aliases',
+    revision: 8,
+    status: 'pending-approval',
+    source: { kind: 'import', operationId: 'import-op-aliases' },
+    items: [
+      {
+        selectionKey: 'import:0',
+        sourceId: 'import-op-aliases:0',
+        fields: { name: '陈九', role: 'supporting', background: '旧港当铺掌柜' },
+        relationships: [],
+        rawValue: {
+          name: '陈九',
+          aliases: ['陈九爷', '老陈', '陈九'],
+          currentState: {
+            location: '旧港当铺',
+            powerLevel: '（待确认）',
+            physicalState: '右肩带伤',
+            mentalState: '警觉',
+            keyItems: '青铜账簿',
+            recentEvents: '与林岚秘密接头',
+            updatedAtChapter: 0,
+          },
+        },
+        resolution: { status: 'unresolved', candidateIds: [] },
+      },
+      {
+        selectionKey: 'import:1',
+        sourceId: 'import-op-aliases:1',
+        fields: { name: '林岚', role: 'protagonist', background: '旧港调查员' },
+        relationships: [],
+        rawValue: { name: '林岚' },
+        resolution: { status: 'unresolved', candidateIds: [] },
+      },
+    ],
+  }
+
+  await act(async () => {
+    useLocaleStore.setState({ locale: 'zh-CN', interfaceLocale: 'zh-CN' })
+    root.render(<CharacterProposalSelectionPanel batch={importBatch}
+      choices={createCharacterProposalChoices(importBatch, identities)} onChange={() => {}} />)
+  })
+  expect(host.textContent).toContain('别名：')
+  expect(host.textContent).toContain('陈九爷')
+  expect(host.textContent).toContain('老陈')
+  expect(host.textContent).toContain('位置：旧港当铺')
+  expect(host.textContent).toContain('关键物品：青铜账簿')
+
+  await act(async () => {
+    useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'en-US' })
+    root.render(<CharacterProposalSelectionPanel batch={importBatch}
+      choices={createCharacterProposalChoices(importBatch, identities)} onChange={() => {}} />)
+  })
+  expect(host.textContent).toContain('Aliases: ')
+  expect(host.textContent).toContain('Location: 旧港当铺')
+
+  await act(async () => {
+    useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' })
+    root.render(<CharacterProposalSelectionPanel batch={importBatch}
+      choices={createCharacterProposalChoices(importBatch, identities)} onChange={() => {}} />)
+  })
+  expect(host.textContent).toContain('別名：')
+  expect(host.textContent).toContain('現在地：旧港当铺')
+})

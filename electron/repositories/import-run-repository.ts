@@ -200,9 +200,18 @@ const IMPORT_RUN_STAGE_VALUES = new Set<ImportRunStage>([
 ])
 const RUN_OPTION_STAGE = 'prepared'
 const AUTHOR_INFERENCE_LEDGER = { stage: RUN_OPTION_STAGE, batchId: 'author-inference', effectKey: 'option:author-inference' } as const
+const BLUEPRINTS_BEFORE_GLOBAL_LEDGER = {
+  stage: RUN_OPTION_STAGE,
+  batchId: 'blueprints-before-global',
+  effectKey: 'option:blueprints-before-global',
+} as const
 
 function nextStageForRun(row: ImportRunRow, stage: ImportRunStage): ImportRunStage | undefined {
-  const plan = importStagesFor({ purpose: row.purpose, authorInference: readAuthorInference(row.id) })
+  const plan = importStagesFor({
+    purpose: row.purpose,
+    authorInference: readAuthorInference(row.id),
+    blueprintsBeforeGlobal: readBlueprintsBeforeGlobal(row.id),
+  })
   const next = plan[plan.indexOf(stage) + 1]
   return plan.includes(stage) && next !== 'completed' ? next : undefined
 }
@@ -731,6 +740,7 @@ function rowToSnapshot(row: ImportRunRow): ImportRunSnapshot {
       ...(row.authority_fingerprint ? { authorityFingerprint: row.authority_fingerprint } : {}),
       authorInference: readAuthorInference(row.id),
     } : {}),
+    ...(readBlueprintsBeforeGlobal(row.id) ? { blueprintsBeforeGlobal: true } : {}),
     sourceDisplay: parseJson<ImportSourceDisplayMetadata[]>(row.source_display_json, []),
     unfinishedSourceDisplay: unfinishedSourceDisplay(row.id),
     locale: row.locale,
@@ -897,8 +907,8 @@ function completedBatches(row: ImportRunRow): Partial<Record<ImportRunStage, str
     const completed: Partial<Record<ImportRunStage, string[]>> = {}
     const rows = db().prepare(`
       SELECT stage,batch_id FROM import_effect_ledger
-      WHERE run_id=? AND state='complete' AND NOT (stage=? AND batch_id=?) ORDER BY rowid
-    `).all(row.id, RUN_OPTION_STAGE, AUTHOR_INFERENCE_LEDGER.batchId) as Array<{ stage: ImportRunStage; batch_id: string }>
+      WHERE run_id=? AND state='complete' AND NOT (stage=? AND batch_id IN (?,?)) ORDER BY rowid
+    `).all(row.id, RUN_OPTION_STAGE, AUTHOR_INFERENCE_LEDGER.batchId, BLUEPRINTS_BEFORE_GLOBAL_LEDGER.batchId) as Array<{ stage: ImportRunStage; batch_id: string }>
     for (const entry of rows) completed[entry.stage] = [...(completed[entry.stage] ?? []), entry.batch_id]
     return completed
   }
@@ -924,10 +934,30 @@ function readAuthorInference(runId: string): boolean {
 }
 
 function recordAuthorInference(runId: string, effectNamespace: string): void {
+  if (!hasEffectLedger()) return
   db().prepare(`INSERT INTO import_effect_ledger(
     run_id,stage,batch_id,effect_namespace,effect_key,state,evidence_kind,diagnostic_code
   ) VALUES(?,?,?,?,?,'complete','legacy-checkpoint','')`).run(
     runId, AUTHOR_INFERENCE_LEDGER.stage, AUTHOR_INFERENCE_LEDGER.batchId, effectNamespace, AUTHOR_INFERENCE_LEDGER.effectKey,
+  )
+}
+
+function readBlueprintsBeforeGlobal(runId: string): boolean {
+  if (!hasEffectLedger()) return false
+  return Boolean(db().prepare('SELECT 1 FROM import_effect_ledger WHERE run_id=? AND stage=? AND batch_id=?')
+    .get(runId, BLUEPRINTS_BEFORE_GLOBAL_LEDGER.stage, BLUEPRINTS_BEFORE_GLOBAL_LEDGER.batchId))
+}
+
+function recordBlueprintsBeforeGlobal(runId: string, effectNamespace: string): void {
+  if (!hasEffectLedger()) return
+  db().prepare(`INSERT INTO import_effect_ledger(
+    run_id,stage,batch_id,effect_namespace,effect_key,state,evidence_kind,diagnostic_code
+  ) VALUES(?,?,?,?,?,'complete','legacy-checkpoint','')`).run(
+    runId,
+    BLUEPRINTS_BEFORE_GLOBAL_LEDGER.stage,
+    BLUEPRINTS_BEFORE_GLOBAL_LEDGER.batchId,
+    effectNamespace,
+    BLUEPRINTS_BEFORE_GLOBAL_LEDGER.effectKey,
   )
 }
 
@@ -1010,26 +1040,40 @@ function forgetRefreshCheckpoint(runId: string): void {
 export function prepareImportsForBlueprintClearWithinTransaction(now = Date.now()): string[] {
   const freeze = readPortableRuntimeFreeze(getCurrentProjectPath())
   const runs = (db().prepare(`SELECT id, purpose, stage, status, execution_owner, lease_expires_at FROM import_runs
-    WHERE stage IN ('blueprints', 'refresh') AND status <> 'completed' AND resumable = 1`).all() as Array<Pick<ImportRunRow, 'id' | 'purpose' | 'stage' | 'status' | 'execution_owner' | 'lease_expires_at'>>)
+    WHERE stage IN ('blueprints', 'global', 'refresh') AND status <> 'completed' AND resumable = 1`).all() as Array<Pick<ImportRunRow, 'id' | 'purpose' | 'stage' | 'status' | 'execution_owner' | 'lease_expires_at'>>)
     .filter(run => !freeze.isFrozen('import_runs', run.id))
-    .filter(run => run.stage === 'blueprints' || importStagesFor({ purpose: run.purpose, authorInference: readAuthorInference(run.id) }).includes('blueprints'))
+    .filter(run => {
+      if (run.stage === 'blueprints') return true
+      const blueprintsBeforeGlobal = readBlueprintsBeforeGlobal(run.id)
+      if (run.stage === 'global') return blueprintsBeforeGlobal
+      return importStagesFor({ purpose: run.purpose, authorInference: readAuthorInference(run.id), blueprintsBeforeGlobal }).includes('blueprints')
+    })
   const running = (row: Pick<ImportRunRow, 'status' | 'execution_owner' | 'lease_expires_at'>) => row.status === 'running' && row.execution_owner !== '' && row.lease_expires_at > now
   if (runs.some(running)) throw new Error('BLUEPRINT_CLEAR_IMPORT_RUNNING')
   const discardPrepared = db().prepare("DELETE FROM import_run_receipts WHERE run_id = ? AND stage = 'blueprints' AND state = 'prepared'")
   const discardPartial = hasEffectLedger()
     ? db().prepare("DELETE FROM import_effect_ledger WHERE run_id = ? AND stage = 'blueprints' AND state = 'partial' AND evidence_kind = 'receipt'")
     : undefined
+  const discardPreparedGlobal = db().prepare("DELETE FROM import_run_receipts WHERE run_id = ? AND stage = 'global' AND state = 'prepared'")
+  const discardPartialGlobal = hasEffectLedger()
+    ? db().prepare("DELETE FROM import_effect_ledger WHERE run_id = ? AND stage = 'global' AND state = 'partial' AND evidence_kind = 'receipt'")
+    : undefined
   for (const id of db().prepare('SELECT id FROM import_runs').pluck().all() as string[]) {
     if (freeze.isFrozen('import_runs', id)) continue
     discardPrepared.run(id)
     discardPartial?.run(id)
   }
-  const rewind = db().prepare(`UPDATE import_runs SET stage = 'blueprints', updated_at = datetime('now') WHERE id = ? AND stage = 'refresh'`)
+  const rewindRefresh = db().prepare(`UPDATE import_runs SET stage = 'blueprints', updated_at = datetime('now') WHERE id = ? AND stage = 'refresh'`)
+  const rewindGlobal = db().prepare(`UPDATE import_runs SET stage = 'blueprints', updated_at = datetime('now') WHERE id = ? AND stage = 'global'`)
   const payloads = db().prepare(`SELECT payload_json FROM import_run_receipts
     WHERE run_id = ? AND stage = 'blueprints' AND state = 'committed'`).pluck()
   const kept: string[] = []
   for (const run of runs) {
-    if (run.stage === 'refresh' && rewind.run(run.id).changes === 1) forgetRefreshCheckpoint(run.id)
+    if (run.stage === 'refresh' && rewindRefresh.run(run.id).changes === 1) forgetRefreshCheckpoint(run.id)
+    if (run.stage === 'global' && rewindGlobal.run(run.id).changes === 1) {
+      discardPreparedGlobal.run(run.id)
+      discardPartialGlobal?.run(run.id)
+    }
     for (const payload of payloads.all(run.id) as string[]) {
       const operationId = parseJson<{ operationId?: unknown }>(payload, {}).operationId
       if (typeof operationId === 'string') kept.push(operationId)
@@ -1789,6 +1833,7 @@ export class ImportRunRepository {
         JSON.stringify(sourceDisplay),
         candidate.locale,
       )
+      recordBlueprintsBeforeGlobal(runId, `import:${candidate.purpose}:${runId}`)
       const insertSource = db().prepare(`
         INSERT INTO import_run_sources (
           run_id, source_index, source_id, source_fingerprint, legacy_source_fingerprint, display_json
@@ -2182,7 +2227,10 @@ export class ImportRunRepository {
           manifestContentSize,
           manifestWordCount,
         )
-        if (candidate.authorInference) recordAuthorInference(runId, `import:${candidate.purpose}:${runId}`)
+        if (candidate.authorInference) {
+          recordAuthorInference(runId, `import:${candidate.purpose}:${runId}`)
+          recordBlueprintsBeforeGlobal(runId, `import:${candidate.purpose}:${runId}`)
+        }
         const insertChapter = db().prepare(`
           INSERT INTO import_run_chapters (
             run_id, chapter_number, source_id, source_chapter_number,
@@ -2337,6 +2385,7 @@ export class ImportRunRepository {
         manifestContentSize,
         manifestWordCount,
       )
+      recordBlueprintsBeforeGlobal(runId, `import:${candidate.purpose}:${runId}`)
       const insertChapter = db().prepare(`
         INSERT INTO import_run_chapters (
           run_id, chapter_number, source_id, source_chapter_number,
@@ -2694,6 +2743,9 @@ export class ImportRunRepository {
         restartingParsing ? 0 : source.manifest_content_size,
         restartingParsing ? 0 : source.manifest_word_count,
       )
+      if (readBlueprintsBeforeGlobal(runId)) {
+        recordBlueprintsBeforeGlobal(normalizedNextId, `import:${source.purpose}:${normalizedNextId}`)
+      }
       if (restartingParsing) {
         db().prepare(`
           INSERT INTO import_run_sources (

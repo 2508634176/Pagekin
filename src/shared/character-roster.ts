@@ -59,6 +59,7 @@ export interface CharacterRosterCharacterState {
 export interface CharacterRosterEntry {
   characterId?: string
   name: string
+  aliases?: string[]
   role: CharacterRosterRole
   gender: string
   age: string

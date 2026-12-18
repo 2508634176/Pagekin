@@ -162,7 +162,7 @@
 - `clearLegacyCharacterArchitecture`：清空故事架构时丢弃升级遗留的角色架构原文，再按当前 ID 事实重建投影。
 - `refreshCharacterIdentityProjection`：兼容展示文本只由 ID 事实派生，不能反向写入身份。（原文：Compatibility prose is derived from ID facts and never acts as an identity write source.）
 - `identityEntries`：身份 schema 项目额外读取带稳定 ID 的事实，用于公开 DTO 与公开事实哈希。 持久化 meta.fact_hash 仍是姓名版本，ready 校验不受影响。
-- `commitCharacterIdentities`：只有主进程审批边界能提供 authorize，旧姓名提交不得进入身份写入入口。（原文：Only the main approval boundary supplies authorize. Legacy name-only commits never reach this API.）
+- `commitCharacterIdentities`：只有主进程审批边界能提供 authorize，旧姓名提交不得进入身份写入入口。（原文：Only the main approval boundary supplies authorize. Legacy name-only commits never reach this API.）支持为新建或映射角色写入次级别名行（`character_aliases.source_key = 'alias:' + operationId`）；改名时仅关闭旧主名行（`WHERE character_id=? AND name=? AND valid_through IS NULL`），保留次级别名行，退休时仍关闭该角色全部有效别名行。
 - `prior`：采用生成文字时须逐字段合并来源，未改动的作者字段保留原归属。（原文：Field provenance is merged so adopting generated text never relabels untouched author fields.）
 - 通用旧关系解析不能改写不可变定稿快照或版本化提议封装。（原文：Generic legacy resolution cannot mutate immutable finalization snapshots or versioned proposal envelopes.）
 

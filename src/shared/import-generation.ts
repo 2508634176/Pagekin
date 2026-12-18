@@ -2,6 +2,7 @@ import type { MainGenerationRunHandle, MainGenerationRunView, MainGenerationExec
 import type { GenerationTask } from '../services/generation/generation-harness'
 import type { ProjectCoreData } from '../../electron/repositories/project-core-repository'
 import type { PromptTemplate } from '../services/prompt-templates'
+import type { ManuscriptCastIndex } from './import-cast-index'
 import type { ImportRunExecutionAuthority } from './import-run'
 
 export const IMPORT_SLOT_MAX_REQUESTS = 32
@@ -19,6 +20,7 @@ export interface ImportGenerationContext {
   core: ProjectCoreData
   prompts: Record<string, PromptTemplate>
   chapters: { number: number; title: string; content: string; contentFingerprint: string; wordCount: number }[]
+  castIndex?: ManuscriptCastIndex
 }
 export interface ImportGenerationRecovery {
   view: MainGenerationRunView

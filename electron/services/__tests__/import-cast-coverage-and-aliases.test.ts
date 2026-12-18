@@ -1,0 +1,348 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { closeProjectDatabase, getProjectDb } from '../../database'
+import { openCanonicalProjectFixture as initProjectDatabase } from '../../../test/helpers/canonical-project-fixture'
+import { ImportRunRepository } from '../../repositories/import-run-repository'
+import { BlueprintRepository, type BlueprintData } from '../../repositories/blueprint-repository'
+import { ProjectCoreRepository } from '../../repositories/project-core-repository'
+import { FinalizedDraftImportRepository } from '../../repositories/finalized-draft-import-repository'
+import { CharacterRosterRepository, commitCharacterIdentities } from '../../repositories/character-roster-repository'
+import { ImportGlobalFactsRepository } from '../../repositories/import-global-facts-repository'
+import { CharacterProposalService } from '../character-proposal-service'
+import { proveCharacterProposal } from '../generation-character-proposal-proof'
+import { GenerationRunRepository } from '../../repositories/generation-run-repository'
+import { captureImportGenerationContext } from '../import-generation-source'
+import { verifyM02CharacterRows } from '../../migrations/m02-character-identity'
+import { verifyM04ImportEffectLedger } from '../../migrations/m04-import-effect-ledger'
+import { sanitizePortableDatabase } from '../project-archive-service'
+import { projectAccess } from '../project-access'
+import {
+  createImportRunChapterBatchCheckpointId,
+  importStagesFor,
+  type ImportRunChapterSnapshot,
+} from '../../../src/shared/import-run'
+import { countDraftUnits } from '../../../src/shared/draft-units'
+import type { CharacterRosterEntry } from '../../../src/shared/character-roster'
+
+let root = ''
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex')
+}
+
+function makeChapter(number: number, content: string): ImportRunChapterSnapshot {
+  return {
+    number,
+    title: `第${number}章`,
+    content,
+    contentFingerprint: sha256(content),
+    contentSize: Buffer.byteLength(content, 'utf8'),
+  }
+}
+
+function makeBlueprint(number: number, characters: string[], keyEvents: string): BlueprintData {
+  return {
+    chapterNumber: number,
+    title: `第${number}章蓝图`,
+    role: '发展',
+    purpose: `推进第${number}章`,
+    keyEvents,
+    characters,
+    suspenseHook: `悬念${number}`,
+    userGuidance: '',
+    notes: '',
+    notesUpdatedAt: '',
+  }
+}
+
+function makeEntry(name: string, extra: Partial<CharacterRosterEntry> = {}): CharacterRosterEntry {
+  return {
+    name,
+    role: 'supporting',
+    gender: '男',
+    age: '32',
+    appearance: '灰袍高瘦',
+    personality: '沉稳',
+    background: '旧港老掌柜',
+    abilities: '鉴宝与暗桩联络',
+    motivation: '守住账簿',
+    relationships: [],
+    arc: '从隐忍到决裂',
+    notes: '全书关键人物',
+    currentState: {
+      location: '旧港当铺',
+      powerLevel: '凡人',
+      physicalState: '右肩带伤',
+      mentalState: '警觉',
+      keyItems: '青铜账簿',
+      recentEvents: '与林岚秘密接头',
+      updatedAtChapter: 0,
+    },
+    ...extra,
+  }
+}
+
+function proposalService(projectId: string): CharacterProposalService {
+  const db = getProjectDb()!
+  return new CharacterProposalService(db, projectId, (source, forWrite) => (
+    proveCharacterProposal(db, new GenerationRunRepository(() => db), projectId, source, forWrite, () => {})
+  ))
+}
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-novel-fix1370-'))
+  initProjectDatabase(root)
+  if (!ProjectCoreRepository.get()) ProjectCoreRepository.init('书童测试作品')
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  closeProjectDatabase()
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+describe('#1370 Form 2A stage order, CastIndex, aliases persistence, and rename SQL fix', () => {
+  it('freezes Form 2A blueprints-before-global in import_effect_ledger, passes M04/archive checks, and keeps legacy runs resumable', () => {
+    const chapters = [
+      makeChapter(1, '林岚在雨夜踏入旧港，与陈九初次碰面。'),
+      makeChapter(2, '陈九爷在茶馆会见沈砚，揭露失踪货船的线索。'),
+      makeChapter(3, '老陈把青铜账簿交给林岚，约定三日后再会。'),
+    ]
+    const prepared = ImportRunRepository.prepare({
+      runId: 'form2a-ref-run',
+      purpose: 'reference',
+      sourceFingerprint: 'a'.repeat(64),
+      sourceDisplay: [{ displayName: 'novel.txt', mediaType: 'text/plain', size: 120 }],
+      locale: 'zh-CN',
+      chapters,
+    })
+
+    expect(prepared.run?.blueprintsBeforeGlobal).toBe(true)
+    expect(importStagesFor(prepared.run!)).toEqual(['knowledge', 'style', 'blueprints', 'global', 'refresh', 'completed'])
+    expect(prepared.run?.completedBatches).toEqual({})
+    expect(verifyM04ImportEffectLedger(getProjectDb()!)).toBe(true)
+    expect(getProjectDb()!.pragma('user_version', { simple: true })).toBe(13)
+
+    const execution = ImportRunRepository.startOrResume('form2a-ref-run', 'runner-1').execution
+    for (const item of chapters) {
+      const binding = ImportRunRepository.resolveReferenceImportAuthority('form2a-ref-run', execution, item.number)
+      const documentId = sha256(`reference-import:${binding.stableKey}`)
+      getProjectDb()!.prepare(`INSERT INTO import_reference_documents(
+        document_id,idempotency_key_hash,content_hash,chunk_set_hash,expected_chunk_count,corpus_kind,state
+      ) VALUES(?,?,?,?,1,'reference','committed')`).run(documentId, sha256(binding.stableKey), binding.contentFingerprint, sha256(`chunk:${item.number}`))
+      ImportRunRepository.commitReferenceImportReceipt('form2a-ref-run', execution, item.number, documentId)
+    }
+    ImportRunRepository.completeBatch('form2a-ref-run', 'knowledge', createImportRunChapterBatchCheckpointId(chapters), execution)
+    expect(() => ImportRunRepository.advanceStage('form2a-ref-run', 'knowledge', 'global', execution)).toThrow('IMPORT_RUN_STAGE_MISMATCH')
+    expect(ImportRunRepository.advanceStage('form2a-ref-run', 'knowledge', 'style', execution)).toMatchObject({ stage: 'style' })
+
+    ImportRunRepository.prepareEffectReceipt({
+      runId: 'form2a-ref-run', stage: 'style', batchId: 'done', effectKey: 'writing-style',
+      kind: 'project-writing-style', payload: { writingStyle: '冷峻白描' },
+    }, execution)
+    ImportRunRepository.commitEffectReceipt('form2a-ref-run', 'style', 'done', execution)
+    expect(ImportRunRepository.advanceStage('form2a-ref-run', 'style', 'blueprints', execution)).toMatchObject({ stage: 'blueprints' })
+
+    const bpBatchId = createImportRunChapterBatchCheckpointId(chapters)
+    ImportRunRepository.prepareEffectReceipt({
+      runId: 'form2a-ref-run', stage: 'blueprints', batchId: bpBatchId, effectKey: `blueprints:${bpBatchId}`,
+      kind: 'chapter-blueprint-range',
+      payload: {
+        mode: 'replace-range',
+        operationId: 'import-blueprints-form2a-ref-run-1-3',
+        startChapter: 1,
+        endChapter: 3,
+        blueprints: [
+          makeBlueprint(1, ['林岚', '陈九'], '林岚与陈九在旧港碰面'),
+          makeBlueprint(2, ['陈九爷', '沈砚'], '陈九爷与沈砚在茶馆密谈'),
+          makeBlueprint(3, ['老陈', '林岚'], '老陈把青铜账簿交给林岚'),
+        ],
+      },
+    }, execution)
+    ImportRunRepository.commitEffectReceipt('form2a-ref-run', 'blueprints', bpBatchId, execution)
+    expect(ImportRunRepository.advanceStage('form2a-ref-run', 'blueprints', 'global', execution)).toMatchObject({ stage: 'global' })
+
+    const context = captureImportGenerationContext(getProjectDb()!, { runId: 'form2a-ref-run', stage: 'global', batchId: 'done' })
+    expect(context.chapters.map(item => item.number)).toEqual([1, 3])
+    expect(context.castIndex?.candidates.map(item => item.rawName)).toEqual(['林岚', '陈九', '沈砚', '陈九爷', '老陈'])
+    expect(context.castIndex?.candidates.find(item => item.rawName === '沈砚')?.excerpts[0]?.chapterNumber).toBe(2)
+
+    ImportRunRepository.fail('form2a-ref-run', 'global', { code: 'IMPORT_RUN_FAILED' }, execution)
+    BlueprintRepository.clearAll()
+    expect(ImportRunRepository.get('form2a-ref-run')).toMatchObject({ stage: 'blueprints' })
+
+    const legacyChapters = [makeChapter(1, '旧运行正文')]
+    const preview = FinalizedDraftImportRepository.preview(legacyChapters.map(item => ({
+      chapterNumber: item.number, title: item.title, content: item.content, wordCount: countDraftUnits(item.content),
+    })))
+    ImportRunRepository.prepare({
+      runId: 'legacy-author-run',
+      purpose: 'author-manuscript',
+      sourceFingerprint: 'b'.repeat(64),
+      sourceDisplay: [{ displayName: 'legacy.txt', mediaType: 'text/plain', size: 64 }],
+      locale: 'zh-CN',
+      authorityFingerprint: preview.authorityFingerprint,
+      expectedManifestFingerprint: preview.manifestFingerprint,
+      chapters: legacyChapters,
+      authorInference: true,
+    })
+    getProjectDb()!.prepare("DELETE FROM import_effect_ledger WHERE run_id='legacy-author-run' AND stage='prepared' AND batch_id='blueprints-before-global'").run()
+    const legacySnapshot = ImportRunRepository.get('legacy-author-run')!
+    expect(legacySnapshot.blueprintsBeforeGlobal).toBeUndefined()
+    expect(importStagesFor(legacySnapshot)).toEqual([
+      'author-commit', 'author-publish', 'author-postprocess', 'global', 'style', 'blueprints', 'refresh', 'completed',
+    ])
+
+    const copyPath = path.join(root, 'portable-copy-sync.db')
+    closeProjectDatabase()
+    fs.copyFileSync(path.join(root, '.ai-novel', 'project.db'), copyPath)
+    const sanitized = sanitizePortableDatabase(copyPath)
+    expect(sanitized.tableCounts['table.import_effect_ledger']).toBeGreaterThanOrEqual(2)
+    initProjectDatabase(root)
+  })
+
+  it('persists secondary aliases on import approval, deduplicates via aliases, preserves legacy sourceHash, and fixes rename SQL', () => {
+    const db = getProjectDb()!
+    const project = projectAccess.probeExistingProject(root)
+    if (project.kind !== 'manifest') throw new Error('expected manifest')
+
+    const legacyReceipt = ImportGlobalFactsRepository.commit({
+      operationId: 'novel-import-global-legacy-no-aliases',
+      expectedRosterRevision: 0,
+      core: {
+        genre: '悬疑', subGenre: '民国', targetAudience: '成人', totalChapters: 3, wordsPerChapter: 2000,
+        plotStructure: 'three_act', narrativePov: 'third_limited', goldenFinger: '无', globalGuidance: '克制',
+        coreOutline: '旧案追查', worldSetting: '旧港', protagonistProfile: '林岚',
+        premise: '港口失踪案', worldbuilding: '旧港码头', synopsis: '三章破案',
+      },
+      characterEntries: [makeEntry('林岚', { role: 'protagonist' })],
+    })
+    const expectedLegacyHash = sha256(JSON.stringify([legacyReceipt.payloadHash, legacyReceipt.proposalSource!.characterEntries]))
+    expect(legacyReceipt.characterProposal?.sourceHash).toBe(expectedLegacyHash)
+    expect(legacyReceipt.proposalSource?.characterEntries[0]).not.toHaveProperty('aliases')
+
+    const withAliasesReceipt = ImportGlobalFactsRepository.commit({
+      operationId: 'novel-import-global-with-aliases',
+      expectedRosterRevision: 0,
+      core: {
+        genre: '悬疑', subGenre: '民国', targetAudience: '成人', totalChapters: 3, wordsPerChapter: 2000,
+        plotStructure: 'three_act', narrativePov: 'third_limited', goldenFinger: '无', globalGuidance: '克制',
+        coreOutline: '旧案追查', worldSetting: '旧港', protagonistProfile: '林岚',
+        premise: '港口失踪案', worldbuilding: '旧港码头', synopsis: '三章破案',
+      },
+      characterEntries: [
+        makeEntry('陈九', { role: 'protagonist', aliases: ['陈九爷', '老陈', '陈九'] }),
+      ],
+    })
+    expect(withAliasesReceipt.proposalSource?.characterEntries[0]?.aliases).toEqual(['陈九爷', '老陈'])
+
+    const service = new CharacterProposalService(db, project.projectId, (source, forWrite) => {
+      const proof = proveCharacterProposal(db, new GenerationRunRepository(() => db), project.projectId, source, forWrite, () => {})
+      return {
+        ...proof,
+        provenance: {
+          kind: 'generated',
+          modelRevision: '1'.repeat(64),
+          source: { projectId: project.projectId, epoch: 'epoch-1', sourceId: 'import-op', revision: 0, contentHash: proof.sourceHash },
+        },
+      }
+    })
+    const batch = service.stage({ kind: 'import', operationId: 'novel-import-global-with-aliases' })
+    expect(batch.items[0]?.fields).not.toHaveProperty('aliases')
+
+    const approved = service.approve({
+      proposalBatchId: batch.proposalBatchId,
+      expectedRevision: batch.revision,
+      operationId: 'approve-chen-jiu',
+      selections: [{ selectionKey: 'import:0', action: 'create' }],
+    })
+    const chenId = approved.created[0]!.characterId
+    const activeAliases = () => (db.prepare(`
+      SELECT name, source_key FROM character_aliases
+      WHERE character_id = ? AND valid_through IS NULL ORDER BY name
+    `).all(chenId) as Array<{ name: string; source_key: string }>)
+
+    expect(activeAliases()).toEqual([
+      { name: '老陈', source_key: 'alias:approve-chen-jiu' },
+      { name: '陈九', source_key: 'approve-chen-jiu' },
+      { name: '陈九爷', source_key: 'alias:approve-chen-jiu' },
+    ])
+    expect(verifyM02CharacterRows(db)).toBe(true)
+    expect(CharacterRosterRepository.read(db)).toMatchObject({ status: 'ready' })
+
+    const followUpReceipt = ImportGlobalFactsRepository.commit({
+      operationId: 'novel-import-global-alias-dedup',
+      expectedRosterRevision: CharacterRosterRepository.read(db).revision,
+      core: {
+        genre: '悬疑', subGenre: '民国', targetAudience: '成人', totalChapters: 3, wordsPerChapter: 2000,
+        plotStructure: 'three_act', narrativePov: 'third_limited', goldenFinger: '无', globalGuidance: '克制',
+        coreOutline: '旧案追查', worldSetting: '旧港', protagonistProfile: '林岚',
+        premise: '港口失踪案', worldbuilding: '旧港码头', synopsis: '三章破案',
+      },
+      characterEntries: [
+        makeEntry('老陈', { role: 'supporting', aliases: ['九掌柜'] }),
+      ],
+    })
+    expect(followUpReceipt.characterProposal).toBeDefined()
+    const followUpBatch = service.read(followUpReceipt.characterProposal!.proposalBatchId)
+    expect(followUpBatch.items[0]?.resolution).toEqual({ status: 'unresolved', candidateIds: [chenId] })
+
+    service.approve({
+      proposalBatchId: followUpBatch.proposalBatchId,
+      expectedRevision: followUpBatch.revision,
+      operationId: 'map-chen-jiu-extra-alias',
+      selections: [{ selectionKey: 'import:0', action: 'map', characterId: chenId }],
+    })
+    expect(activeAliases().map(row => row.name)).toContain('九掌柜')
+
+    const revBeforeRename = (db.prepare("SELECT revision FROM character_identity_meta WHERE id='main'").pluck().get() as number)
+    const renameReq = {
+      approval: {
+        operationId: 'author-rename-chen',
+        expectedRevision: revBeforeRename,
+        action: 'author-edit' as const,
+        source: {
+          kind: 'author' as const,
+          source: { projectId: project.projectId, epoch: 'epoch-1', sourceId: 'manual-rename', revision: revBeforeRename, contentHash: '2'.repeat(64) },
+        },
+      },
+      changes: [{ characterId: chenId, fields: { name: '陈九郎' } }],
+      creations: [],
+      retireIds: [],
+      relationships: [],
+      resolutions: [],
+    }
+    commitCharacterIdentities(db, renameReq, () => true)
+
+    expect(activeAliases().map(row => row.name).sort()).toEqual(['九掌柜', '老陈', '陈九爷', '陈九郎'].sort())
+    const closedPrimary = db.prepare('SELECT valid_through FROM character_aliases WHERE character_id=? AND name=?').get(chenId, '陈九') as { valid_through: number | null }
+    expect(closedPrimary.valid_through).toBe(revBeforeRename)
+    expect(verifyM02CharacterRows(db)).toBe(true)
+
+    const revBeforeRetire = (db.prepare("SELECT revision FROM character_identity_meta WHERE id='main'").pluck().get() as number)
+    commitCharacterIdentities(db, {
+      approval: {
+        operationId: 'author-retire-chen',
+        expectedRevision: revBeforeRetire,
+        action: 'author-edit',
+        source: {
+          kind: 'author',
+          source: { projectId: project.projectId, epoch: 'epoch-1', sourceId: 'manual-retire', revision: revBeforeRetire, contentHash: '3'.repeat(64) },
+        },
+      },
+      changes: [],
+      creations: [],
+      retireIds: [chenId],
+      relationships: [],
+      resolutions: [],
+    }, () => true)
+    expect(activeAliases()).toEqual([])
+    expect(verifyM02CharacterRows(db)).toBe(true)
+
+    expect(proposalService(project.projectId).identitySnapshot().characters.find(item => item.characterId === chenId)?.retired).toBe(true)
+  })
+})

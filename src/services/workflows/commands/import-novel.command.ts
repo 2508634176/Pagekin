@@ -6,6 +6,11 @@ import { IMPORT_SLOT_MAX_REQUESTS } from '../../../shared/import-generation'
 import { structuredContractDiagnostic } from '../../../shared/structured-contract-diagnostic'
 import type { NovelConfig } from '../../../shared/ipc-channels'
 import type { ImportGenerationContext, ImportGenerationSlot } from '../../../shared/import-generation'
+import {
+  buildGroundedBatchEvidence,
+  formatCastIndexForGlobalPrompt,
+  type ManuscriptCastIndex,
+} from '../../../shared/import-cast-index'
 import type { BeginGenerationRequest } from '../../../shared/generation-owner-contract'
 import type { WorkflowContext } from '../../../stores/workflow-store'
 
@@ -204,14 +209,16 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     rawResult: string,
     budget: LLMCompletion['receipt']['budget'],
     requests: number,
+    castIndex: ManuscriptCastIndex | undefined,
+    chapters: readonly ImportedChapter[],
     callbacks: CommandExecuteParams['callbacks'],
     context: CommandExecuteParams['context'],
   ): Promise<ImportInferenceResult> {
     const text = (zhCNText: string, enUSText: string) => workflowUiText(context, zhCNText, enUSText)
     let recoveryTargets: ImportRecoveryTarget[], names: string[]
     try {
-      names = decodeRecoveredImportInference(rawResult, [], text).result.characterCards.map(card => card.name)
-      recoveryTargets = importEndpointRecoveryTargets(rawResult, text)
+      names = decodeRecoveredImportInference(rawResult, [], text, castIndex).result.characterCards.map(card => card.name)
+      recoveryTargets = importEndpointRecoveryTargets(rawResult, text, castIndex)
     } catch (error) {
       await this.discardRejectedImportOutput(callbacks)
       const diagnostic = structuredContractDiagnostic(error)
@@ -227,12 +234,12 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     let used = budget
     for (const batch of importRecoveryBatches(recoveryTargets)) {
       if (used.attempt >= used.maxAttempts || requests >= IMPORT_SLOT_MAX_REQUESTS) break
-      const sofar = decodeRecoveredImportInference(rawResult, deltas, text)
+      const sofar = decodeRecoveredImportInference(rawResult, deltas, text, castIndex)
       if (sofar.accepted < deltas.length) break
       let correction: LLMCompletion
       requests += 1
       try {
-        correction = await this.requestImportEndpointCards(rawResult, sofar.result.characterCards, batch, callbacks, context)
+        correction = await this.requestImportEndpointCards(rawResult, sofar.result.characterCards, batch, castIndex, chapters, callbacks, context)
       } catch (error) {
         if (error instanceof GenerationAttemptError || error instanceof TerminalProviderFailureError) break
         throw error
@@ -241,7 +248,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
       used = correction.receipt.budget
       deltas.push(correction.content)
     }
-    const { result, droppedRelationships, missing } = decodeRecoveredImportInference(rawResult, deltas, text)
+    const { result, droppedRelationships, missing } = decodeRecoveredImportInference(rawResult, deltas, text, castIndex)
     if (missing.length > 0) {
       callbacks.log(text(
         `${missing.length} 位人物没有补出角色卡：${missing.map(target => label(target, '（', '）')).join('、')}。导入后可在「角色名单」用「新建角色」或「粘贴 / 导入角色卡」补上。`,
@@ -263,6 +270,8 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     rawResult: string,
     existingCards: ImportInferenceResult['characterCards'],
     unresolvedTargets: readonly ImportRecoveryTarget[],
+    castIndex: ManuscriptCastIndex | undefined,
+    chapters: readonly ImportedChapter[],
     callbacks: CommandExecuteParams['callbacks'],
     context: CommandExecuteParams['context'],
   ): Promise<LLMCompletion> {
@@ -270,6 +279,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     const writingLanguage = frozen?.core.writingLanguage ?? workflowWritingLanguage(context)
     const text = (zhCNText: string, enUSText: string) => workflowUiText(context, zhCNText, enUSText)
     const originalRoot = { ...parseImportInferenceJsonObject(rawResult), characterCards: existingCards }
+    const groundedEvidence = buildGroundedBatchEvidence(unresolvedTargets, castIndex, chapters, writingLanguage)
     callbacks.log(text(
       `正在补 ${unresolvedTargets.length} 张角色卡：${unresolvedTargets.map(target => target.name).join('、')}`,
       `Adding ${unresolvedTargets.length} character ${unresolvedTargets.length === 1 ? 'card' : 'cards'}: ${unresolvedTargets.map(target => target.name).join(', ')}`,
@@ -283,12 +293,14 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
           '只输出一个完整 JSON 对象，不要 Markdown、解释或思考过程。',
           '只允许输出严格 delta，顶层必须且只能包含 characterCards。',
           `characterCards 必须新增且只新增这些缺失角色，每人一张卡，name 照抄：${JSON.stringify(unresolvedTargets)}`,
-          'note 是这个人在原稿里的身份；和已有角色同名时也是另一个人，按 note 写他。',
+          'note 是这个人在原稿里的身份；和已有角色同名时也是另一个人，按 note 写他。若人物有 aliases，原样保留并补充原文中明确属于同一人的别名/称呼。',
+          'currentState 必须基于原文证据中该人物最后出场的章节状态填写，不要编造未出现的事实，确实无法确认的字段填"（待确认）"。',
           '不得回传 novelConfig、architectureFiles 或任何原有角色卡；不得删除、重排、改名或改写任何原角色。',
           '不得新增任意其他角色；delta 角色卡、currentState 与 relationships 内部不得包含合同外字段。',
           '应用端会把 delta 追加到上一轮本地原始 characterCards，再执行完整导入推演 JSON 合同校验和关系闭合校验。',
+          ...(groundedEvidence ? ['【本批人物原文与蓝图证据】', groundedEvidence] : []),
           '【delta JSON 合同】',
-          '{"characterCards":[{"name":"缺失关系端点精确 name","role":"protagonist | antagonist | supporting | minor","gender":"非空文本","age":"非空文本或有限数字","appearance":"非空文本","personality":"非空文本","background":"非空文本","abilities":"非空文本","motivation":"非空文本","relationships":[{"target":"最终 characterCards 中另一角色的精确 name","relation":"非空关系文本"}],"arc":"非空文本","notes":"非空文本","currentState":{"location":"非空文本","powerLevel":"非空文本","physicalState":"非空文本","mentalState":"非空文本","keyItems":"非空文本","recentEvents":"非空文本","updatedAtChapter":0}}]}',
+          '{"characterCards":[{"name":"缺失关系端点精确 name","aliases":["可选：同一人的别名/笔名/称呼"],"role":"protagonist | antagonist | supporting | minor","gender":"非空文本","age":"非空文本或有限数字","appearance":"非空文本","personality":"非空文本","background":"非空文本","abilities":"非空文本","motivation":"非空文本","relationships":[{"target":"最终 characterCards 中另一角色的精确 name","relation":"非空关系文本"}],"arc":"非空文本","notes":"非空文本","currentState":{"location":"非空文本","powerLevel":"非空文本","physicalState":"非空文本","mentalState":"非空文本","keyItems":"非空文本","recentEvents":"非空文本","updatedAtChapter":0}}]}',
           '【上一轮完整 JSON（只用于识别已存在角色，不得回传旧内容）】',
           JSON.stringify(originalRoot),
         ].join('\n'),
@@ -298,11 +310,13 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
           'Output one complete JSON object only, with no Markdown, explanation, or reasoning.',
           'Return a strict delta whose only top-level field is characterCards.',
           `Add one card for each of these missing people and no others, copying name exactly: ${JSON.stringify(unresolvedTargets)}`,
-          'note is who this person is in the manuscript. Someone who shares a name with an existing character is still another person; write them from note.',
+          'note is who this person is in the manuscript. Someone who shares a name with an existing character is still another person; write them from note. Preserve any aliases and include other confirmed alternate labels for the same person.',
+          'Base currentState on the latest chapter in the evidence where this character appears; mark genuinely unconfirmed fields as "(to be confirmed)".',
           'Do not return novelConfig, architectureFiles, or any existing card. Do not remove, reorder, rename, or rewrite existing characters.',
           'Every delta card, currentState, and relationship must contain only contract fields.',
+          ...(groundedEvidence ? ['[Manuscript and blueprint evidence for this batch]', groundedEvidence] : []),
           '[Delta JSON contract]',
-          '{"characterCards":[{"name":"exact missing endpoint name","role":"protagonist | antagonist | supporting | minor","gender":"non-empty text","age":"non-empty text or finite number","appearance":"non-empty text","personality":"non-empty text","background":"non-empty text","abilities":"non-empty text","motivation":"non-empty text","relationships":[{"target":"exact name of another final character","relation":"non-empty relationship text"}],"arc":"non-empty text","notes":"non-empty text","currentState":{"location":"non-empty text","powerLevel":"non-empty text","physicalState":"non-empty text","mentalState":"non-empty text","keyItems":"non-empty text","recentEvents":"non-empty text","updatedAtChapter":0}}]}',
+          '{"characterCards":[{"name":"exact missing endpoint name","aliases":["optional alternate names"],"role":"protagonist | antagonist | supporting | minor","gender":"non-empty text","age":"non-empty text or finite number","appearance":"non-empty text","personality":"non-empty text","background":"non-empty text","abilities":"non-empty text","motivation":"non-empty text","relationships":[{"target":"exact name of another final character","relation":"non-empty relationship text"}],"arc":"non-empty text","notes":"non-empty text","currentState":{"location":"non-empty text","powerLevel":"non-empty text","physicalState":"non-empty text","mentalState":"non-empty text","keyItems":"non-empty text","recentEvents":"non-empty text","updatedAtChapter":0}}]}',
           '[Previous complete JSON — identify existing characters only; do not echo it]',
           JSON.stringify(originalRoot),
         ].join('\n'),
@@ -418,6 +432,8 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
       || promptLanguageText(writingLanguage, '（第一章内容不可用）', '(opening chapter unavailable)')
     const latestChapter = chapters[chapters.length - 1]?.content?.slice(0, 3000)
       || promptLanguageText(writingLanguage, '（最新章节不可用）', '(latest chapter unavailable)')
+    const castIndex = frozen?.castIndex ?? (context.data.importCastIndex as ManuscriptCastIndex | undefined)
+    const castIndexSection = castIndex ? formatCastIndexForGlobalPrompt(castIndex, writingLanguage) : ''
     const inferenceContract = importInferenceJsonContract(writingLanguage)
 
     const prompt = new ImportPromptBuilder(template, writingLanguage)
@@ -434,6 +450,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
         `[Opening chapter sample]\n${firstChapter}\n\n[Latest chapter sample]\n${latestChapter}`,
       ))
       .build()
+      + (castIndexSection ? `\n\n${castIndexSection}` : '')
       + `\n\n${inferenceContract}`
 
     callbacks.log(text(
@@ -513,7 +530,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     ))
 
     context.data.importGlobalInferenceCandidate = rawResult
-    const inferResult = await this.decodeImportInferenceWithEndpointRecovery(rawResult, budget, requests, callbacks, context)
+    const inferResult = await this.decodeImportInferenceWithEndpointRecovery(rawResult, budget, requests, castIndex, chapters, callbacks, context)
 
     const roster = await ipc.invokeWithProjectSession(
       projectSession,
@@ -741,8 +758,8 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
           + `${blueprintSemanticGenerationContract(writingLanguage)}\n`
           + promptLanguageText(
             writingLanguage,
-            `本批必须且只能完整返回以下 chapterNumber：${activeChapterNumbers.join('、')}。`,
-            `Return complete items for exactly these chapterNumber values: ${activeChapterNumbers.join(', ')}.`,
+            `导入蓝图阶段统一由后续全书角色阶段生成完整角色卡，因此每项的 newCharacterCandidates 必须固定返回 []。\n本批必须且只能完整返回以下 chapterNumber：${activeChapterNumbers.join('、')}。`,
+            `During import, full character cards are extracted in the dedicated global cast stage, so newCharacterCandidates must always be [] for every item.\nReturn complete items for exactly these chapterNumber values: ${activeChapterNumbers.join(', ')}.`,
           )
         callbacks.log(text(
           `  正在推演第 ${activeChapterNumbers[0]}–${activeChapterNumbers.at(-1)} 章...`,
@@ -768,6 +785,7 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
       decode: content => parseBlueprintSemanticResponseText(content, activeChapterNumbers)
         .map(blueprint => ({
           ...withoutBlueprintBridge(blueprint),
+          newCharacterCandidates: [],
           userGuidance: '',
           notes: '',
           notesUpdatedAt: '',
