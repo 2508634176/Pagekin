@@ -71,3 +71,26 @@ it('没有明确角色时用日文说明名单未变', () => {
   expect(formatCharacterProposalPreview({ ...batch(), items: [] }, selectCopy.bind(null, 'ja-JP')))
     .toBe('明確に特定できる登場人物がいないため、登場人物一覧は元のままです。')
 })
+
+it('defaults profile-less finalized-generation items without a resolved match to keep-unresolved', () => {
+  const finalizedBatch: CharacterProposalBatch = {
+    proposalBatchId: 'cpb:finalized',
+    revision: 3,
+    status: 'pending-approval',
+    source: {
+      kind: 'finalized-generation',
+      handle: { projectId: 'project', epoch: 'epoch', rootActionId: 'root', runId: 'run' },
+      artifact: { artifactId: 'artifact', revision: 1, textHash: 'h'.repeat(64) },
+    },
+    items: [
+      { selectionKey: 'update:0', sourceId: 'f:a:update:0', fields: { name: '无资料新人' }, relationships: [], resolution: { status: 'unresolved', candidateIds: [] } },
+      { selectionKey: 'update:1', sourceId: 'f:a:update:1', fields: { name: '已明确' }, relationships: [], resolution: { status: 'resolved', characterId: 'id-1' } },
+      { selectionKey: 'update:2', sourceId: 'f:a:update:2', fields: { name: '同名候选' }, relationships: [], resolution: { status: 'unresolved', candidateIds: ['id-2'] } },
+    ],
+  }
+  expect(defaultCharacterProposalSelections(finalizedBatch)).toEqual([
+    { selectionKey: 'update:0', action: 'keep-unresolved' },
+    { selectionKey: 'update:1', action: 'map', characterId: 'id-1' },
+    { selectionKey: 'update:2', action: 'keep-unresolved' },
+  ])
+})
