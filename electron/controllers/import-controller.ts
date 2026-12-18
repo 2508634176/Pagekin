@@ -58,17 +58,11 @@ const CHAPTER_PATTERNS = [RE_CN_CHAPTER, RE_EN_CHAPTER, RE_MD_HEADING]
 
 const RE_CN_CHAPTER_PREFIX = /^第[一二三四五六七八九十百千零\d]+章/
 
-const RE_EN_CHAPTER_PREFIX = /^Chapter\s+\d+/i
+const RE_EN_CHAPTER_HEADING = /^Chapter\s+\d+(?!\d)(?!\s*[,;])/i
 
-const RE_SEPARATORS_ONLY = /^[\s.．。、_：:·—–-]*$/
+const RE_CN_HEADING_TAIL = /^(?:$|。+$|[\s：:·—–、.．_-])/
 
-const RE_CN_HEADING_SEPARATOR = /^[\s：:·—–\-、.．]/
-
-const RE_CN_LEADING_PROSE_PUNCT = /^[，；。]/
-
-const RE_EN_LEADING_PROSE_PUNCT = /^[,;]/
-
-const TRAILING_CLOSING_MARKS = new Set(['”', '’', '」', '』', '"', "'", '）', ')', '】', ']'])
+const RE_CN_PROSE_TAIL = /^[，；。]|。[\p{Pe}\p{Pf}"']*$/u
 
 const IMPORT_GRANT_TTL_MS = 5 * 60 * 1000
 
@@ -175,26 +169,13 @@ function extractChapterNumber(line: string): number {
   return 0
 }
 
-function endsWithChineseSentencePeriod(text: string): boolean {
-  let end = text.length
-  while (end > 0 && TRAILING_CLOSING_MARKS.has(text[end - 1]!)) end--
-  return text.slice(0, end).endsWith('。')
-}
-
 function isChapterHeading(line: string): boolean {
   const trimmed = line.trim()
-  if (RE_MD_HEADING.test(trimmed)) return true
+  if (RE_MD_HEADING.test(trimmed) || RE_EN_CHAPTER_HEADING.test(trimmed)) return true
   const cnMatch = RE_CN_CHAPTER_PREFIX.exec(trimmed)
-  if (cnMatch) {
-    const rest = trimmed.slice(cnMatch[0].length)
-    if (RE_SEPARATORS_ONLY.test(rest) || RE_CN_HEADING_SEPARATOR.test(rest)) return true
-    return !RE_CN_LEADING_PROSE_PUNCT.test(rest) && !endsWithChineseSentencePeriod(rest)
-  }
-  const enMatch = RE_EN_CHAPTER_PREFIX.exec(trimmed)
-  if (enMatch) {
-    return !RE_EN_LEADING_PROSE_PUNCT.test(trimmed.slice(enMatch[0].length))
-  }
-  return false
+  if (!cnMatch) return false
+  const rest = trimmed.slice(cnMatch[0].length)
+  return RE_CN_HEADING_TAIL.test(rest) || !RE_CN_PROSE_TAIL.test(rest)
 }
 
 function extractTitle(line: string): string {
