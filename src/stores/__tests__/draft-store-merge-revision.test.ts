@@ -349,6 +349,21 @@ describe('draft-store merged revision persistence', () => {
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 
+  it('原稿带末尾空行且合并结果全选原稿（仅差末尾空行）：按无实质改动不发起复查', async () => {
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+      if (channel === 'db:revision-merge') return { success: true, receipt: { revisionId: 1, targetDraftId: 11,
+        status: 'revised', wordCount: 6, idempotent: false, chapterNumber: 1, version: 1,
+        reviewCycle: { cycleId: 'cycle-2', mergedHash: 'a'.repeat(64), disposition: 'required' } } }
+      if (channel === 'db:draft-list') return []
+      return { success: true }
+    })
+    const result = await useDraftStore.getState().applyMergedRevision(1,
+      'ai-novel://draft/11', 'ai-novel://revision/1', '第一段。\n\n第二段。', '第一段。\n\n第二段。\n\n', projectPath, projectSession)
+    expect(result).toMatchObject({ success: true })
+    expect(result.postCommitError).toBeUndefined()
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
   it.each(['reject', 'failed-history'] as const)('合并后复查没启动（%s）：说合并已保存，不说合并失败 without claiming the durable merge failed', async failure => {
     editorTabs.push({ id: 'draft-11', filePath: 'ai-novel://draft/11', projectKey: projectPath,
       content: '原稿', contentRevision: 2, dirty: false })
