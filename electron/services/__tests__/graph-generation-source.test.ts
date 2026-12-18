@@ -27,7 +27,7 @@ function fixture() {
   db.prepare(`INSERT INTO finalization_outbox_all(finalization_id,draft_id,chapter_number,chapter_title,content_snapshot,content_hash,content_revision,target_file_name)
     VALUES('定稿甲',1,1,'雨夜',?,?,1,'第一章.txt')`).run(content,textHash(content))
   const plan = NarrativeThreadRepository.createPlan({title:'铜钥匙',type:'伏笔',targetStartChapter:1,targetEndChapter:2,authorIntent:'打开门'},db)
-  return { db, plan, capture: (input:GraphGenerationInput,previous?:GraphGenerationContext,ignored:readonly number[]=[]) => captureGraphGenerationContext(db,input,scope,'上下文甲',previous,ignored) }
+  return { db, plan, capture: (input:GraphGenerationInput,previous?:GraphGenerationContext,ignored:readonly number[]=[]) => captureGraphGenerationContext(db,input,scope,'上下文甲',{previous,ignoredOwnEventIds:ignored}) }
 }
 function run(context:GraphGenerationContext): DurableGenerationRun {
  const task=graphGenerationTask(context)
@@ -64,7 +64,7 @@ it('显式数据库读写不落全局错误库，plot旧快照只作为CAS哈希
 it('plan冻结实际蓝图与章数，previous只保留导航metadata',()=>{
  const f=fixture(),before=f.capture({kind:'plan',chapterNumber:1})
  f.db.exec("UPDATE blueprints SET title='作者新标题'; UPDATE project_core SET total_chapters=12")
- const after=captureGraphGenerationContext(f.db,before.input,{...scope,epoch:'epoch-2'},before.key,before)
+ const after=captureGraphGenerationContext(f.db,before.input,{...scope,epoch:'epoch-2'},before.key,{previous:before})
  expect(after).toMatchObject({originEpoch:'epoch-1',createdAt:before.createdAt,blueprint:{title:'作者新标题'},totalChapters:12})
  expect(after).not.toEqual(before)
  expect(()=>f.capture({kind:'plan',chapterNumber:2})).toThrow('GENERATION_GRAPH_BLUEPRINT_REQUIRED')

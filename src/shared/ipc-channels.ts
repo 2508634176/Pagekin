@@ -262,6 +262,7 @@ export interface GlobalConfig {
   stageModelIds?: StageModelIds
   autoOpenNextChapterAfterFinalize?: boolean
   backgroundStageNotifications?: boolean
+  blueprintStateCheckAfterFinalize?: boolean
   editorFontSize: number
   editorFontFamily: string
   autoSaveInterval: number

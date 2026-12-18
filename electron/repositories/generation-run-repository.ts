@@ -17,6 +17,7 @@ const byOrder = (a: RunIndexEntry, b: RunIndexEntry) => a.order < b.order ? -1 :
 import type { PortableRuntimeFreezeTable } from '../services/portable-runtime-freeze';
 import { assertReservation, assertAttemptTransition, rootActionIdempotencyKey, rootBudgetExhausted, type RootAction, type RootBudget, type PhysicalAttempt, type VisibleArtifact, type ProviderUsagePolicy } from '../../src/shared/generation-contract';
 import { isContentHash, sameProjectEpoch, type FrozenInputFingerprint, type SourceRef, type ProjectEpoch } from '../../src/shared/source-ref';
+import { isContinuityCheckChapter, type ContinuityCheckChapter } from '../../src/shared/blueprint-continuity-check';
 import { PLOT_OUTLINE_PROTOCOL, plotOutlinePolicy, plotOutlineExpected, plotOutlineConfirmedPrefix, plotOutlineSourceInvalid, derivePlotOutlineCursor, parsePlotOutlinePurpose, plotOutlinePurpose, validPlotOutlineEntry, joinPlotOutlineEntries, plotOutlineRequestContract, type PlotOutlineProgress, type PlotOutlineAuthorEditReceipt, type PlotOutlineRange } from '../../src/shared/plot-outline-contract';
 export interface RunBinding extends ProjectEpoch {
     fingerprint: FrozenInputFingerprint;
@@ -128,6 +129,10 @@ function splitStoredBinding(json: unknown): { frozen: RunBinding; records: Recor
     return { frozen: Object.fromEntries(entries.filter(([key]) => !key.startsWith('$'))) as unknown as RunBinding,
         records: Object.fromEntries(entries.filter(([key]) => key.startsWith('$'))) };
 }
+const stateCheckChapterCache = new WeakMap<Database.Database, {
+    chapters: Map<string, readonly ContinuityCheckChapter[]>;
+    stmt: Database.Statement<[string], unknown>;
+}>();
 export class GenerationRunRepository {
     private readonly database: Database.Database | null;
     constructor(getDb: () => Database.Database | null = getProjectDb, private readonly now: () => number = Date.now,
@@ -185,6 +190,29 @@ export class GenerationRunRepository {
         });
         return [...hits.filter(entry => !entry.sealed), ...recognized].sort(byOrder).map(entry => entry.runId);
     }
+    stateCheckChapters(runId: string): readonly ContinuityCheckChapter[] | null {
+        const database = this.db();
+        let entry = stateCheckChapterCache.get(database);
+        if (!entry) {
+            entry = {
+                chapters: new Map(),
+                stmt: database.prepare<[string], unknown>("SELECT json_extract(binding_json,'$.sourceManifest.graphGenerationContext.chapters') FROM generation_runs WHERE run_id=?").pluck(),
+            };
+            stateCheckChapterCache.set(database, entry);
+        }
+        const hit = entry.chapters.get(runId);
+        if (hit !== undefined) return hit;
+        try {
+            const raw = entry.stmt.get(runId);
+            if (typeof raw !== 'string') return null;
+            const parsed: unknown = JSON.parse(raw);
+            if (!Array.isArray(parsed) || !parsed.every(isContinuityCheckChapter)) return null;
+            if (!database.inTransaction) entry.chapters.set(runId, parsed);
+            return parsed;
+        } catch {
+            return null;
+        }
+    }
     private bindingAt(runId: string, path: string): { type: string | null; value: unknown } | undefined {
         const row = this.db().prepare(`SELECT ${readableLedgerJson('binding_json')} AS ok, json_type(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,?) AS type,
             json_extract(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,?) AS value FROM generation_runs WHERE run_id=?`).get(path, path, runId) as { ok: number; type: string | null; value: unknown } | undefined;
@@ -194,6 +222,7 @@ export class GenerationRunRepository {
     private replaceFrozenBinding(runId: string, frozen: RunBinding): void {
         const { records } = splitStoredBinding(this.db().prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(runId) as string);
         this.db().prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(encode({ ...frozen, ...records }), runId);
+        stateCheckChapterCache.get(this.db())?.chapters.delete(runId);
     }
     private authorEditedRoot(rootId: string): boolean {
         return this.anyInTree(rootId, authorEffectPath);
@@ -483,7 +512,13 @@ export class GenerationRunRepository {
         const run = this.get(row.run_id), usage: ReceiptUsage = JSON.parse(row.usage_receipt_json);
         return this.hydrateReceipt(row, run, usage, budget?.root.rootActionId === run.rootActionId ? budget : this.budget(run.rootActionId));
     }
-    private hydrateReceipt(row: ReceiptRow, run: DurableGenerationRun, usage: ReceiptUsage, budget: GenerationBudgetReceipt): GenerationExecutionReceipt {
+    provenAttempt(run: DurableGenerationRun, attemptId: string): Omit<GenerationExecutionReceipt, 'budget'> {
+        const row = this.db().prepare(`${receiptSelect} WHERE t.attempt_id=?`).get(attemptId) as ReceiptRow | undefined;
+        if (!row || row.run_id !== run.runId) fail('GENERATION_ATTEMPT_MISSING');
+        this.assertUnsealed(run.rootActionId);
+        return this.hydrateAttempt(row, run, JSON.parse(row.usage_receipt_json) as ReceiptUsage);
+    }
+    private hydrateAttempt(row: ReceiptRow, run: DurableGenerationRun, usage: ReceiptUsage): Omit<GenerationExecutionReceipt, 'budget'> {
         const visible: VisibleArtifact | null = row.artifact_json === null ? null : JSON.parse(row.artifact_json);
         const identity = usage.artifactIdentity;
         if (visible && (visible.attemptId !== row.attempt_id || visible.rootActionId !== run.rootActionId
@@ -493,10 +528,13 @@ export class GenerationRunRepository {
             || visible.projectId !== run.binding.projectId || visible.revision !== row.revision
             || textHash(visible.text) !== visible.textHash)) fail('ARTIFACT_INTEGRITY_FAILED');
         return { run, attempt: JSON.parse(row.attempt_json), artifact: visible,
-            budget, result: usage.result ?? null,
+            result: usage.result ?? null,
             ...(usage.result?.diagnostics ? { diagnostics: usage.result.diagnostics } : {}),
             ...(usage.result?.failureCode ? { failureCode: usage.result.failureCode } : {}),
             ...(usage.budgetDecision ? { budgetDecision: usage.budgetDecision } : {}) };
+    }
+    private hydrateReceipt(row: ReceiptRow, run: DurableGenerationRun, usage: ReceiptUsage, budget: GenerationBudgetReceipt): GenerationExecutionReceipt {
+        return { ...this.hydrateAttempt(row, run, usage), budget };
     }
     private readState(run: DurableGenerationRun): GenerationRead {
         const budget = this.budget(run.rootActionId);

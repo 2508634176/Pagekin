@@ -254,6 +254,7 @@ export function registerGenerationController(options: {
   register('graph-generation:read', 1, (owner, request) => owner.readGraphGeneration(request))
   register('graph-generation:latest-continuity', 0, owner => owner.readLatestContinuityCheck())
   register('graph-generation:suggestions', 1, (owner, request) => owner.listContinuitySuggestions(request))
+  register('graph-generation:state-findings', 0, owner => owner.listStateFindings())
   register('graph-generation:decide-suggestion', 1, (owner, request) => owner.decideContinuitySuggestion(request))
   register('graph-generation:execute', 1, (owner, request) => owner.executeGraphGeneration(request))
   register('graph-generation:confirm', 1, (owner, request) => owner.confirmGraphGeneration(request))

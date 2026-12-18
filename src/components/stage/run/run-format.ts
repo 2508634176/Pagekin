@@ -62,6 +62,7 @@ const PURPOSES: Record<string, [string, string, string]> = {
   'plot-tree-snapshot': ['剧情树', 'Plot tree', 'プロットツリー'],
   'blueprint-continuity-check': ['检查蓝图', 'Blueprint check', 'ブループリントをチェック'],
   'blueprint-continuity-suggest': ['检查后续蓝图', 'Later blueprint check', '後続のブループリントをチェック'],
+  'blueprint-state-check': ['定稿后检查蓝图', 'Post-finalize blueprint check', '確定後のブループリントチェック'],
 }
 
 export function callPurpose(purpose: string, text: LocalizedText): string {
