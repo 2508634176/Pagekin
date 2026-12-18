@@ -4,7 +4,6 @@ import type BetterSqlite3 from 'better-sqlite3'
 import { getProjectDb } from '../database'
 import type {
   FinalizedAuthorRelation,
-  FinalizedCharacterEvidence,
   FinalizedCharacterStateCandidate,
   FinalizedCharacterStateDecisionReceipt,
   FinalizedCharacterStateDecisionRequest,
@@ -39,7 +38,7 @@ import { derivedRelationRuns, latestNodesBefore, type CharacterRelationNode, typ
 import { parseFinalizedCharacterStateResponse } from '../../src/shared/finalized-continuity'
 import { hasCharacterIdentitySchema } from './character-repository'
 import { commitCharacterIdentities, refreshCharacterIdentityProjection, refreshCharacterStateProjection } from './character-roster-repository'
-import { appendDerivedRelationNode, CHARACTER_STATE_COLUMNS, deleteCharacterRelationship, derivedRelationSeries, readCharacterContinuityNodes, readCharacterStateNodes, readContinuityNodesWithCurrentNames, writeCharacterStateField } from './character-continuity-repository'
+import { appendDerivedRelationNode, CHARACTER_STATE_COLUMNS, deleteCharacterRelationship, derivedRelationSeries, readCharacterContinuityNodes, readCharacterStateNodes, readContinuityNodesWithCurrentNames, updateCharacterStateMeta, writeCharacterStateField } from './character-continuity-repository'
 import type { ProjectEpoch } from '../../src/shared/source-ref'
 import { RECEIPTED_DRAFT_STATUS_SQL } from '../../src/shared/draft-status'
 
@@ -65,7 +64,7 @@ export function freezeFinalizedCharacterSnapshot(db: BetterSqlite3.Database, sou
   db.prepare('INSERT INTO character_identity_proposals(proposal_id,source_key,source_hash,raw_value,candidate_ids_json) VALUES(?,?,?,?,?)')
     .run(`fcs:${source.finalizationId}`, FINALIZED_CHARACTER_SNAPSHOT_KIND, sha256(raw), raw, '[]')
 }
-function readFrozenCharacterSnapshot(db: BetterSqlite3.Database, source: FinalizedSourceIdentity): FinalizedCharacterSnapshot | null {
+export function readFrozenCharacterSnapshot(db: BetterSqlite3.Database, source: FinalizedSourceIdentity): FinalizedCharacterSnapshot | null {
   if (!hasCharacterIdentitySchema(db)) return null
   const row = db.prepare('SELECT source_key,source_hash,raw_value FROM character_identity_proposals WHERE proposal_id=?').get(`fcs:${source.finalizationId}`) as {
     source_key: string; source_hash: string; raw_value: string
@@ -80,7 +79,7 @@ function readFrozenCharacterSnapshot(db: BetterSqlite3.Database, source: Finaliz
       || item.aliases.some(alias => typeof alias !== 'string'))) throw new Error('FINALIZED_CHARACTER_SNAPSHOT_INVALID')
   return snapshot
 }
-function stateSnapshot(row: Record<string, unknown>, field: CharacterStateTextField, scope: ProjectEpoch): CharacterFieldSnapshot {
+export function stateSnapshot(row: Record<string, unknown>, field: CharacterStateTextField, scope: ProjectEpoch): CharacterFieldSnapshot {
   const provenance = JSON.parse(String(row.cs_provenance || '{}')) as Record<string, CharacterStateFieldProvenance & { revision?: number; sourceOrder?: DerivedSourceOrder }>
   const stored = provenance[field]
   const fieldProvenance: CharacterStateFieldProvenance = stored?.kind === 'derived' ? { kind: 'derived', source: structuredClone(stored.source) }
@@ -291,7 +290,7 @@ function sameSource(left: FinalizedSourceIdentity, right: FinalizedSourceIdentit
     && left.contentHash === right.contentHash
 }
 
-function characterStateCandidateKey(source: FinalizedSourceIdentity, characterId: string, field: CharacterStateTextField, value: string): string {
+export function characterStateCandidateKey(source: FinalizedSourceIdentity, characterId: string, field: CharacterStateTextField, value: string): string {
   return `fcs-state:${sha256(JSON.stringify([source.draftId, source.finalizationId, source.contentHash, characterId, field, sha256(value)]))}`
 }
 
@@ -370,22 +369,41 @@ function requireNotesRow(db: BetterSqlite3.Database, draftId: number): Character
   return row
 }
 
-function currentCharacterStateCandidateRow(db: BetterSqlite3.Database, draftId: number): CharacterStateCandidateRow | undefined {
+export type FinalizedNotesStatus =
+  | { kind: 'current'; row: CharacterStateCandidateRow }
+  | { kind: 'stale' }
+  | { kind: 'absent' }
+
+export function readFinalizedNotesStatus(
+  db: BetterSqlite3.Database,
+  draftId: number,
+  proposalGeneration?: number,
+): FinalizedNotesStatus {
   const row = db.prepare(`SELECT id,draft_id AS draftId,chapter_number AS chapterNumber,
     character_state_candidates AS candidates,source_finalization_id AS finalizationId,
     source_content_hash AS contentHash,projection_generation AS projectionGeneration
     FROM summary_snapshots WHERE draft_id=?`).get(draftId) as CharacterStateCandidateRow | undefined
   const snapshot = readFinalizedSourceFromDb(db, draftId)
-  const source = row && { draftId: row.draftId, finalizationId: row.finalizationId,
-    chapterNumber: row.chapterNumber, contentHash: row.contentHash }
   const latest = snapshot && db.prepare("SELECT id FROM drafts WHERE chapter_number=? AND status='finalized' ORDER BY version DESC,id DESC LIMIT 1")
     .pluck().get(snapshot.source.chapterNumber) as number | undefined
+  if (!snapshot || latest !== draftId) return { kind: 'stale' }
   const staleFromChapter = db.prepare("SELECT stale_from_chapter FROM continuity_projection_meta WHERE id='main'").pluck().get() as number | null
-  if (!row || !snapshot || !source || !sameSource(source, snapshot.source)
-    || row.projectionGeneration > snapshot.projectionGeneration
-    || row.projectionGeneration < snapshot.projectionGeneration && staleFromChapter !== null && row.chapterNumber >= staleFromChapter
-    || latest !== draftId) return undefined
-  return row
+  if (row) {
+    const source = { draftId: row.draftId, finalizationId: row.finalizationId, chapterNumber: row.chapterNumber, contentHash: row.contentHash }
+    const invalidGeneration = row.projectionGeneration > snapshot.projectionGeneration
+      || (row.projectionGeneration < snapshot.projectionGeneration && staleFromChapter !== null && row.chapterNumber >= staleFromChapter)
+    return sameSource(source, snapshot.source) && !invalidGeneration ? { kind: 'current', row } : { kind: 'stale' }
+  }
+  if (staleFromChapter !== null && snapshot.source.chapterNumber >= staleFromChapter
+    && (proposalGeneration === undefined || proposalGeneration < snapshot.projectionGeneration)) {
+    return { kind: 'stale' }
+  }
+  return { kind: 'absent' }
+}
+
+function currentCharacterStateCandidateRow(db: BetterSqlite3.Database, draftId: number): CharacterStateCandidateRow | undefined {
+  const status = readFinalizedNotesStatus(db, draftId)
+  return status.kind === 'current' ? status.row : undefined
 }
 
 function pendingCharacterStateCandidate(db: BetterSqlite3.Database, row: CharacterStateCandidateRow,
@@ -411,7 +429,7 @@ function pendingCharacterStateCandidate(db: BetterSqlite3.Database, row: Charact
     expectedFieldValueHash: current.valueHash } as PendingFinalizedCharacterStateCandidate
 }
 
-const activeCharacterRow = (db: BetterSqlite3.Database, characterId: string) =>
+export const activeCharacterRow = (db: BetterSqlite3.Database, characterId: string) =>
   db.prepare('SELECT * FROM characters WHERE character_id=? AND retired=0').get(characterId) as Record<string, unknown> | undefined
 
 function fitsCurrentField(character: Record<string, unknown>, candidate: PendingFinalizedCharacterStateCandidate): boolean {
@@ -607,19 +625,15 @@ function stateDecisionPayloadHash(request: FinalizedCharacterStateDecisionReques
     request.expectedFieldRevision, request.expectedFieldValueHash, request.operationId, request.decision]))
 }
 
-type FieldPatchOutcome =
+export type FieldPatchOutcome =
   | { kind: 'apply' }
   | { kind: 'unchanged' }
   | { kind: 'candidate'; reason: 'author-protected' | 'legacy-protected' }
   | { kind: 'source-conflict' }
   | { kind: 'field-conflict' }
 
-interface FieldPatchEvaluationInput {
-  projectId: string
-  epoch: string
-  characterId: string
+export interface FieldPatchEvaluationInput {
   displayName: string
-  field: CharacterStateTextField
   value: string
   actual: CharacterFieldSnapshot
   base: CharacterFieldSnapshot
@@ -630,14 +644,14 @@ interface FieldPatchEvaluationInput {
   chapterStart: readonly CharacterStateNode[]
 }
 
-function evaluateFinalizedFieldPatch(db: BetterSqlite3.Database, input: FieldPatchEvaluationInput): FieldPatchOutcome {
-  const { projectId, epoch, characterId, displayName, field, value, actual, base, source, sourceOrder, originProjectId, nodes, chapterStart } = input
-  const authorChapters = nodes.filter(node => node.aspect === field && (node.provenance.kind === 'author' || node.provenance.kind === 'adopted')).map(node => node.effectiveChapter)
+export function evaluateFinalizedFieldPatch(db: BetterSqlite3.Database, input: FieldPatchEvaluationInput): FieldPatchOutcome {
+  const { displayName, value, actual, base, source, sourceOrder, originProjectId, nodes, chapterStart } = input
+  const authorChapters = nodes.filter(node => node.aspect === actual.field && (node.provenance.kind === 'author' || node.provenance.kind === 'adopted')).map(node => node.effectiveChapter)
   const decision = decideDerivedPatch(actual, {
-    projectId,
-    epoch,
-    characterId,
-    field,
+    projectId: actual.projectId,
+    epoch: actual.epoch,
+    characterId: actual.characterId,
+    field: actual.field,
     value,
     valueHash: sha256(value),
     baseFieldRevision: base.revision,
@@ -656,11 +670,14 @@ function evaluateFinalizedFieldPatch(db: BetterSqlite3.Database, input: FieldPat
   if (decision === 'field-conflict') return { kind: 'field-conflict' }
   if (decision === 'already-applied' || decision === 'later-source-owns') return { kind: 'unchanged' }
   const authorFilled = decision === 'proposal-required' || actual.provenance.kind === 'author'
-  const before = chapterStart.find(node => node.aspect === field)
+  const before = chapterStart.find(node => node.aspect === actual.field)
   const authorBefore = before !== undefined && before.provenance.kind !== 'derived'
-  const guardedDeath = field === 'physicalState' && before !== undefined && (authorBefore || authorChapters.length > 0)
+  const guardedDeath = actual.field === 'physicalState' && before !== undefined && (authorBefore || authorChapters.length > 0)
     && (isDeathState(before.value, before.subjectName) || (authorBefore && writesCausedDeath(before.value, before.subjectName)))
-  const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && value === actual.value
+  const isChapterZeroBaseline = actual.provenance.kind === 'author'
+    && actual.provenance.chapterNumber === 0
+    && (authorChapters.length === 0 || Math.max(...authorChapters) === 0)
+  const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && !isChapterZeroBaseline && value === actual.value
   const blanksAuthor = (authorFilled || authorBefore || guardedDeath) && !value.trim()
   if (repeatsAuthor || blanksAuthor) return { kind: 'unchanged' }
   const hidesDeath = guardedDeath && !isDeathState(value, displayName)
@@ -668,26 +685,6 @@ function evaluateFinalizedFieldPatch(db: BetterSqlite3.Database, input: FieldPat
     return { kind: 'candidate', reason: actual.provenance.kind === 'legacy' ? 'legacy-protected' : 'author-protected' }
   }
   return { kind: 'apply' }
-}
-
-export interface FinalizedProposalCharacterPatch {
-  characterId: string
-  fields: Partial<Record<CharacterStateTextField, {
-    value: string
-    evidence: FinalizedCharacterEvidence
-    rawValue: unknown
-  }>>
-}
-
-export interface ApplyFinalizedProposalStatesInput {
-  projectId: string
-  epoch: string
-  operationId: string
-  source: FinalizedSourceIdentity
-  sourceOrder: DerivedSourceOrder
-  projectionGeneration: number
-  originProjectId?: string
-  patches: readonly FinalizedProposalCharacterPatch[]
 }
 
 export function invalidateContinuityProjectionFrom(
@@ -767,11 +764,7 @@ export class SummaryRepository {
           if (!base || base.valueHash !== sha256(base.value)) throw new Error('FINALIZED_CHARACTER_CONTEXT_CHANGED')
           const value = update.currentState[field]!
           const outcome = evaluateFinalizedFieldPatch(db, {
-            projectId: context.projectId,
-            epoch: context.epoch,
-            characterId: update.characterId,
             displayName: captured.displayNameSnapshot,
-            field,
             value,
             actual,
             base,
@@ -797,8 +790,7 @@ export class SummaryRepository {
           provenance[field] = { kind: 'derived', source: structuredClone(context.source), revision: actual.revision + 1, sourceOrder: structuredClone(context.sourceOrder) }
           receipt.applied++; changed = true
         }
-        if (changed) db.prepare("UPDATE characters SET cs_provenance=?,cs_updated_at_chapter=MAX(COALESCE(cs_updated_at_chapter,0),?),updated_at=datetime('now') WHERE character_id=?")
-          .run(JSON.stringify(provenance), context.source.chapterNumber, update.characterId)
+        if (changed) updateCharacterStateMeta(db, update.characterId, provenance, context.source.chapterNumber)
       }
       if (receipt.candidates.length) SummaryRepository.saveFinalizedCharacterStateCandidates({ draftId: context.source.draftId, chapterNumber: context.source.chapterNumber,
         projectionGeneration: context.projectionGeneration, source: context.source, candidates: receipt.candidates }, db)
@@ -806,119 +798,6 @@ export class SummaryRepository {
       if (receipt.applied) refreshCharacterStateProjection(db)
       return receipt
     }).immediate()
-  }
-
-  static applyFinalizedProposalCharacterStates(db: BetterSqlite3.Database, input: ApplyFinalizedProposalStatesInput): { applied: number; skipped: number } {
-    if (!db.inTransaction) throw new Error('FINALIZED_CHARACTER_TRANSACTION_REQUIRED')
-    const { projectId, epoch, operationId, source, sourceOrder, projectionGeneration, originProjectId, patches } = input
-    if (!patches.length) return { applied: 0, skipped: 0 }
-    const notesRow = currentCharacterStateCandidateRow(db, source.draftId)
-    const effectiveSourceOrder: DerivedSourceOrder = notesRow
-      ? { ...sourceOrder, continuityEpoch: `${projectId}:${notesRow.projectionGeneration}` }
-      : sourceOrder
-    const frozen = notesRow ? readFrozenCharacterSnapshot(db, source) : null
-    const candidates: FinalizedCharacterStateCandidate[] = []
-    let applied = 0
-    let skipped = 0
-    for (const patch of patches) {
-      const characterRow = activeCharacterRow(db, patch.characterId)
-      if (!characterRow) continue
-      const characterName = String(characterRow.name)
-      const provenance = JSON.parse(String(characterRow.cs_provenance || '{}')) as Record<string, unknown>
-      const nodes = readCharacterStateNodes(db, [patch.characterId])
-      const chapterStart = latestNodesBefore(nodes, source.chapterNumber).states
-      const frozenCharacter = frozen?.characters.find(item => item.characterId === patch.characterId)
-      const canStageCandidate = Boolean(notesRow && frozen && frozenCharacter
-        && frozen.characters.filter(item => item.displayNameSnapshot === frozenCharacter.displayNameSnapshot).length === 1)
-      let changed = false
-      for (const field of CHARACTER_STATE_TEXT_FIELDS) {
-        if (!Object.hasOwn(patch.fields, field)) continue
-        const entry = patch.fields[field]!
-        const actual = stateSnapshot(characterRow, field, { projectId, epoch })
-        const outcome = evaluateFinalizedFieldPatch(db, {
-          projectId,
-          epoch,
-          characterId: patch.characterId,
-          displayName: characterName,
-          field,
-          value: entry.value,
-          actual,
-          base: actual,
-          source,
-          sourceOrder: effectiveSourceOrder,
-          originProjectId,
-          nodes,
-          chapterStart,
-        })
-        if (outcome.kind === 'field-conflict') throw new Error('FINALIZED_CHARACTER_FIELD_CONFLICT')
-        if (outcome.kind === 'unchanged' || outcome.kind === 'source-conflict') { skipped++; continue }
-        if (outcome.kind === 'candidate') {
-          if (canStageCandidate && frozenCharacter) {
-            candidates.push({
-              candidateKey: characterStateCandidateKey(source, patch.characterId, field, entry.value),
-              source: structuredClone(source),
-              expectedFieldRevision: actual.revision,
-              expectedFieldValueHash: actual.valueHash,
-              characterId: patch.characterId,
-              characterName: frozenCharacter.displayNameSnapshot,
-              displayName: frozenCharacter.displayNameSnapshot,
-              selectionKey: `state:${patch.characterId}:${field}`,
-              field,
-              value: entry.value,
-              evidence: entry.evidence,
-              rawValue: structuredClone(entry.rawValue),
-              reason: outcome.reason,
-            })
-          }
-          skipped++
-          continue
-        }
-        if (notesRow) {
-          writeCharacterStateField(db, {
-            characterId: patch.characterId,
-            characterName,
-            field,
-            value: entry.value,
-            origin: { kind: 'derived', source, quote: entry.evidence, fieldRevision: actual.revision + 1 },
-          })
-          provenance[field] = {
-            kind: 'derived',
-            source: structuredClone(source),
-            revision: actual.revision + 1,
-            sourceOrder: structuredClone(effectiveSourceOrder),
-          }
-        } else {
-          writeCharacterStateField(db, {
-            characterId: patch.characterId,
-            characterName,
-            field,
-            value: entry.value,
-            origin: { kind: 'adopted', operationId, source, quote: entry.evidence },
-          })
-          provenance[field] = {
-            kind: 'author',
-            chapterNumber: source.chapterNumber,
-            revision: actual.revision + 1,
-          }
-        }
-        applied++
-        changed = true
-      }
-      if (changed) {
-        db.prepare("UPDATE characters SET cs_provenance=?,cs_updated_at_chapter=MAX(COALESCE(cs_updated_at_chapter,0),?),updated_at=datetime('now') WHERE character_id=?")
-          .run(JSON.stringify(provenance), source.chapterNumber, patch.characterId)
-      }
-    }
-    if (candidates.length) {
-      SummaryRepository.saveFinalizedCharacterStateCandidates({
-        draftId: source.draftId,
-        chapterNumber: source.chapterNumber,
-        projectionGeneration,
-        source,
-        candidates,
-      }, db)
-    }
-    return { applied, skipped }
   }
 
   static listPendingFinalizedCharacterStateCandidates(database = getProjectDb()): PendingFinalizedCharacterStateCandidateSummary[] {
@@ -1036,8 +915,7 @@ export class SummaryRepository {
         provenance[candidate.field] = { kind: 'author', chapterNumber: candidate.source.chapterNumber, revision: candidate.expectedFieldRevision + 1 }
         if (!writeCharacterStateField(db, { characterId: candidate.characterId, characterName: String(character.name), field: candidate.field, value: candidate.value,
           origin: { kind: 'adopted', operationId: request.operationId, source: candidate.source, quote: candidate.evidence } })) throw new Error('FINALIZED_CHARACTER_STATE_FIELD_CONFLICT')
-        db.prepare(`UPDATE characters SET cs_provenance=?,cs_updated_at_chapter=MAX(COALESCE(cs_updated_at_chapter,0),?),updated_at=datetime('now')
-          WHERE character_id=?`).run(JSON.stringify(provenance), candidate.source.chapterNumber, candidate.characterId)
+        updateCharacterStateMeta(db, candidate.characterId, provenance, candidate.source.chapterNumber)
         refreshCharacterStateProjection(db)
       }
       const receipt: StoredCharacterStateDecision = { candidateKey: candidate.candidateKey,

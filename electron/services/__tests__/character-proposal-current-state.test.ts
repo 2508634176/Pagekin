@@ -10,8 +10,9 @@ import { SqliteSchemaAdapter } from '../../migrations/sqlite-schema-adapter'
 import { getProjectDb } from '../../database'
 import { FinalizationRepository } from '../../repositories/finalization-repository'
 import { CharacterRosterRepository, commitCharacterIdentities, refreshCharacterIdentityProjection } from '../../repositories/character-roster-repository'
-import { SummaryRepository } from '../../repositories/summary-repository'
-import { writeCharacterStateField } from '../../repositories/character-continuity-repository'
+import { SummaryRepository, invalidateContinuityProjectionFrom } from '../../repositories/summary-repository'
+import { readCharacterContinuityTimeline, writeCharacterStateField } from '../../repositories/character-continuity-repository'
+import { sanitizePortableDatabase } from '../project-archive-service'
 import { GenerationRunRepository, textHash } from '../../repositories/generation-run-repository'
 import { createMainGenerationOwner } from '../main-generation-owner'
 import { ModelExecutionLeaseRegistry } from '../model-execution-lease'
@@ -317,19 +318,25 @@ describe('character proposal approval currentState preservation (#1371)', () => 
     expect(shenRow.cs_location).toBe('旧港码头')
     expect(shenRow.cs_mental_state).toBe('警觉')
     expect(shenRow.cs_recent_events).toBe('收到密信')
-    expect(shenRow.cs_updated_at_chapter).toBe(1)
+    expect(shenRow.cs_updated_at_chapter).toBe(0)
     expect(JSON.parse(String(shenRow.cs_provenance))).toEqual({
-      location: { kind: 'author', chapterNumber: 1, revision: 1 },
-      mentalState: { kind: 'author', chapterNumber: 1, revision: 1 },
-      recentEvents: { kind: 'author', chapterNumber: 1, revision: 1 },
+      location: { kind: 'author', chapterNumber: 0, revision: 1 },
+      mentalState: { kind: 'author', chapterNumber: 0, revision: 1 },
+      recentEvents: { kind: 'author', chapterNumber: 0, revision: 1 },
     })
 
-    const events = f.db.prepare('SELECT subject_id,aspect,value,effective_chapter,draft_id,provenance_json FROM character_continuity_events ORDER BY subject_id,aspect')
-      .all() as { subject_id: string; aspect: string; value: string; effective_chapter: number; draft_id: number | null; provenance_json: string }[]
-    expect(events).toHaveLength(6)
-    expect(events.every(event => event.draft_id === null && JSON.parse(event.provenance_json).kind === 'adopted')).toBe(true)
+    const linTimeline = readCharacterContinuityTimeline(f.db, linId)
+    expect(linTimeline.nodes).toHaveLength(3)
+    expect(linTimeline.nodes.every(node => node.effectiveChapter === 0 && node.provenance.kind === 'adopted' && node.draftId === null)).toBe(true)
 
-    expect(CharacterRosterRepository.read(f.db).status).toBe('ready')
+    const roster = CharacterRosterRepository.read(f.db)
+    expect(roster.status).toBe('ready')
+    expect(roster.entries.find(entry => entry.characterId === linId)?.currentState).toMatchObject({
+      location: '北塔阁楼',
+      physicalState: '左肩微伤',
+      keyItems: '青铜罗盘',
+      updatedAtChapter: 0,
+    })
 
     const projection = currentCharacterProjection(f.db, 'project')
     const linProjected = projection.find(row => row.character_id === linId)!
@@ -338,7 +345,7 @@ describe('character proposal approval currentState preservation (#1371)', () => 
     expect(linProjected.cs_key_items).toBe('青铜罗盘')
   })
 
-  it('fills only empty cs_* fields when mapping an import proposal onto an existing character', () => {
+  it('fills only genuinely empty or stale-derived fields on import map while keeping author-set and author-cleared fields', () => {
     const f = createFixture({
       chapters: [{ chapterNumber: 1, title: '北塔', prose: '林岚登上北塔。' }],
       initialCharacters: [{ name: '林岚', role: 'protagonist' }],
@@ -352,8 +359,32 @@ describe('character proposal approval currentState preservation (#1371)', () => 
         value: '作者手写地点',
         origin: { kind: 'author', operationId: 'author-loc', effectiveChapter: 1 },
       })
+      writeCharacterStateField(f.db, {
+        characterId: linId,
+        characterName: '林岚',
+        field: 'mentalState',
+        value: '',
+        origin: { kind: 'author', operationId: 'author-clear-mental', effectiveChapter: 1 },
+      })
+      writeCharacterStateField(f.db, {
+        characterId: linId,
+        characterName: '林岚',
+        field: 'physicalState',
+        value: '过期的派生旧伤',
+        origin: { kind: 'author', operationId: 'seed-stale-derived', effectiveChapter: 0 },
+      })
+      f.db.prepare("DELETE FROM character_continuity_events WHERE subject_id=? AND aspect='physicalState'").run(linId)
       f.db.prepare('UPDATE characters SET cs_provenance=?,cs_updated_at_chapter=1 WHERE character_id=?')
-        .run(JSON.stringify({ location: { kind: 'author', chapterNumber: 1, revision: 1 } }), linId)
+        .run(JSON.stringify({
+          location: { kind: 'author', chapterNumber: 1, revision: 1 },
+          mentalState: { kind: 'author', chapterNumber: 1, revision: 1 },
+          physicalState: {
+            kind: 'derived',
+            revision: 1,
+            source: { draftId: 999, finalizationId: 'deleted-final', chapterNumber: 1, contentHash: textHash('gone') },
+            sourceOrder: { continuityEpoch: 'project:0', chapterNumber: 1, authoritativeFinalizationRevision: 1 },
+          },
+        }), linId)
       refreshCharacterIdentityProjection(f.db)
     })()
 
@@ -362,7 +393,7 @@ describe('character proposal approval currentState preservation (#1371)', () => 
         location: '导入地点不应覆盖',
         powerLevel: '',
         physicalState: '疲惫',
-        mentalState: '',
+        mentalState: '不应覆盖作者清空',
         keyItems: '旧钥匙',
         recentEvents: '',
         updatedAtChapter: 0,
@@ -376,14 +407,15 @@ describe('character proposal approval currentState preservation (#1371)', () => 
       selections: [{ selectionKey: batch.items[0]!.selectionKey, action: 'map', characterId: linId }],
     })
 
-    const row = f.db.prepare('SELECT cs_location,cs_physical_state,cs_key_items,cs_provenance FROM characters WHERE character_id=?')
-      .get(linId) as Record<string, unknown>
-    expect(row.cs_location).toBe('作者手写地点')
-    expect(row.cs_physical_state).toBe('疲惫')
-    expect(row.cs_key_items).toBe('旧钥匙')
-    expect(JSON.parse(String(row.cs_provenance))).toEqual({
+    const projected = currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)!
+    expect(projected.cs_location).toBe('作者手写地点')
+    expect(projected.cs_mental_state).toBe('')
+    expect(projected.cs_physical_state).toBe('疲惫')
+    expect(projected.cs_key_items).toBe('旧钥匙')
+    expect(JSON.parse(String(projected.cs_provenance))).toEqual({
       location: { kind: 'author', chapterNumber: 1, revision: 1 },
-      physicalState: { kind: 'author', chapterNumber: 0, revision: 1 },
+      mentalState: { kind: 'author', chapterNumber: 1, revision: 1 },
+      physicalState: { kind: 'author', chapterNumber: 0, revision: 2 },
       keyItems: { kind: 'author', chapterNumber: 0, revision: 1 },
     })
   })
@@ -597,7 +629,7 @@ describe('character proposal approval currentState preservation (#1371)', () => 
     expect(JSON.parse(String(projected.cs_provenance)).location.kind).toBe('derived')
   })
 
-  it('preserves legacy-protected fields and saves a state candidate when fcs snapshot contains the mapped character', async () => {
+  it('preserves genuine legacy-protected fields and stages a portable-safe candidate when fcs snapshot contains the mapped character', async () => {
     const f = createFixture({
       chapters: [{ chapterNumber: 1, title: '第一章', prose: '林岚在北塔守夜。', withSummarySnapshot: true }],
       initialCharacters: [{ name: '林岚', role: 'protagonist' }],
@@ -608,11 +640,12 @@ describe('character proposal approval currentState preservation (#1371)', () => 
         characterId: linId,
         characterName: '林岚',
         field: 'location',
-        value: '作者已定地点',
-        origin: { kind: 'author', operationId: 'author-ch1', effectiveChapter: 1 },
+        value: '旧版手写地点',
+        origin: { kind: 'author', operationId: 'seed-legacy', effectiveChapter: 0 },
       })
-      f.db.prepare('UPDATE characters SET cs_provenance=?,cs_updated_at_chapter=1 WHERE character_id=?')
-        .run(JSON.stringify({ location: { kind: 'author', chapterNumber: 1, revision: 1 } }), linId)
+      f.db.prepare('DELETE FROM character_continuity_events WHERE subject_id=?').run(linId)
+      f.db.prepare('UPDATE characters SET cs_provenance=?,cs_updated_at_chapter=0 WHERE character_id=?')
+        .run(JSON.stringify({ location: { kind: 'legacy' } }), linId)
       refreshCharacterIdentityProjection(f.db)
     })()
 
@@ -627,23 +660,32 @@ describe('character proposal approval currentState preservation (#1371)', () => 
       selections: [{ selectionKey: batch.items[0]!.selectionKey, action: 'map', characterId: linId }],
     })
 
-    const row = f.db.prepare('SELECT cs_location,cs_recent_events FROM characters WHERE character_id=?')
-      .get(linId) as Record<string, unknown>
-    expect(row.cs_location).toBe('作者已定地点')
-    expect(row.cs_recent_events).toBe('在北塔守夜')
+    const projected = currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)!
+    expect(projected.cs_location).toBe('旧版手写地点')
+    expect(projected.cs_recent_events).toBe('在北塔守夜')
 
     const pendingCandidates = SummaryRepository.listPendingFinalizedCharacterStateCandidates(f.db)
-    expect(pendingCandidates).toEqual([
-      expect.objectContaining({
-        draftId: f.chapters[0]!.draftId,
-        characterId: linId,
-        characterName: '林岚',
-        field: 'location',
-      }),
-    ])
+    expect(pendingCandidates).toHaveLength(1)
+    const detail = SummaryRepository.readPendingFinalizedCharacterStateCandidate(
+      pendingCandidates[0]!.draftId,
+      pendingCandidates[0]!.candidateKey,
+      f.db,
+    )
+    expect(detail.reason).toBe('legacy-protected')
+    expect(detail.rawValue).toEqual({
+      characterId: linId,
+      currentState: { location: '北塔' },
+      evidence: { start: 0, end: '林岚在北塔守夜。'.length, text: '林岚在北塔守夜。' },
+    })
+
+    const portableDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-novel-portable-1371-'))
+    cleanup.push(() => fs.rmSync(portableDir, { recursive: true, force: true }))
+    const portableDbPath = path.join(portableDir, 'project.db')
+    await f.db.backup(portableDbPath)
+    expect(() => sanitizePortableDatabase(portableDbPath)).not.toThrow()
   })
 
-  it('keeps legacy-protected fields untouched on import map and preserves pre-existing pending sourceHash', () => {
+  it('keeps legacy-protected fields untouched on import map and preserves exact pre-change sourceHash', () => {
     const f = createFixture({
       chapters: [{ chapterNumber: 1, title: '北塔', prose: '林岚在北塔。' }],
       initialCharacters: [{ name: '林岚', role: 'protagonist' }],
@@ -657,11 +699,12 @@ describe('character proposal approval currentState preservation (#1371)', () => 
         value: '旧版手记',
         origin: { kind: 'author', operationId: 'seed-legacy-like', effectiveChapter: 0 },
       })
+      f.db.prepare('DELETE FROM character_continuity_events WHERE subject_id=?').run(linId)
       f.db.prepare("UPDATE characters SET cs_provenance='{}',cs_updated_at_chapter=0 WHERE character_id=?").run(linId)
       refreshCharacterIdentityProjection(f.db)
     })()
 
-    const { service, batch } = f.stageImportProposal('import-legacy-preserve', [
+    const entries = [
       importEntry('林岚', {
         location: '新地点',
         powerLevel: '',
@@ -671,12 +714,12 @@ describe('character proposal approval currentState preservation (#1371)', () => 
         recentEvents: '',
         updatedAtChapter: 0,
       }),
-    ])
-    const expectedHash = service.evidence(batch.proposalBatchId).sourceHash
-    const storedBefore = f.db.prepare('SELECT source_hash FROM character_identity_proposals WHERE proposal_id=?')
-      .pluck().get(batch.proposalBatchId) as string
-    expect(expectedHash).toMatch(/^[a-f0-9]{64}$/u)
-    expect(storedBefore).toMatch(/^[a-f0-9]{64}$/u)
+    ]
+    const { service, batch } = f.stageImportProposal('import-legacy-preserve', entries)
+    const payloadHash = (f.db.prepare('SELECT payload_hash FROM import_global_fact_operations WHERE operation_id=?')
+      .pluck().get('import-legacy-preserve') as string)
+    const exactPreChangeHash = textHash(JSON.stringify([payloadHash, entries]))
+    expect(service.evidence(batch.proposalBatchId).sourceHash).toBe(exactPreChangeHash)
 
     service.approve({
       proposalBatchId: batch.proposalBatchId,
@@ -685,10 +728,95 @@ describe('character proposal approval currentState preservation (#1371)', () => 
       selections: [{ selectionKey: batch.items[0]!.selectionKey, action: 'map', characterId: linId }],
     })
 
-    const row = f.db.prepare('SELECT cs_location,cs_key_items FROM characters WHERE character_id=?')
-      .get(linId) as Record<string, unknown>
-    expect(row.cs_location).toBe('新地点')
-    expect(row.cs_key_items).toBe('旧版手记')
+    const roster = CharacterRosterRepository.read(f.db)
+    const linCard = roster.entries.find(entry => entry.characterId === linId)!
+    expect(linCard.currentState?.location).toBe('新地点')
+    expect(linCard.currentState?.keyItems).toBe('旧版手记')
+  })
+
+  it('rejects stale finalized-generation approval past an invalidated continuity watermark instead of falling back to author provenance', async () => {
+    for (const withSummarySnapshot of [true, false]) {
+      const f = createFixture({
+        chapters: [
+          { chapterNumber: 1, title: '第一章', prose: '林岚抵达旧港。', withSummarySnapshot },
+          { chapterNumber: 2, title: '第二章', prose: '林岚登上北塔。', withSummarySnapshot },
+        ],
+        initialCharacters: [{ name: '林岚', role: 'protagonist' }],
+      })
+      const linId = f.seededIds.get('林岚')!
+      const r2 = await f.runFinalizedExtraction(f.chapters[1]!, {
+        updates: [{ name: '林岚', currentState: { location: '北塔' }, evidence: { text: '林岚登上北塔。' } }],
+      })
+      const batch = f.owner.characterProposals.read(r2.proposalBatchId!)
+      invalidateContinuityProjectionFrom(f.db, 1)
+
+      expect(() => f.owner.characterProposals.approve({
+        proposalBatchId: batch.proposalBatchId,
+        expectedRevision: batch.revision,
+        operationId: `approve-stale-${String(withSummarySnapshot)}`,
+        selections: [{ selectionKey: batch.items[0]!.selectionKey, action: 'map', characterId: linId }],
+      })).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+
+      const projected = currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)!
+      expect(projected.cs_location).toBeUndefined()
+      expect(readCharacterContinuityTimeline(f.db, linId).nodes).toEqual([])
+    }
+  })
+
+  it('records derived chapter ownership when a chapter repeats ch0 import baseline so reverse approval converges to the latest chapter', async () => {
+    const f = createFixture({
+      chapters: [
+        { chapterNumber: 1, title: '第一章', prose: '林岚抵达旧港。', withSummarySnapshot: true },
+        { chapterNumber: 2, title: '第二章', prose: '林岚退回南门。', withSummarySnapshot: true },
+        { chapterNumber: 3, title: '第三章', prose: '林岚最终守在北塔。', withSummarySnapshot: true },
+      ],
+    })
+    const { service, batch: importBatch } = f.stageImportProposal('import-repeat-ch0', [
+      importEntry('林岚', {
+        location: '北塔',
+        powerLevel: '',
+        physicalState: '',
+        mentalState: '',
+        keyItems: '',
+        recentEvents: '',
+        updatedAtChapter: 3,
+      }),
+    ])
+    const created = service.approve({
+      proposalBatchId: importBatch.proposalBatchId,
+      expectedRevision: importBatch.revision,
+      operationId: 'approve-import-repeat-ch0',
+      selections: [{ selectionKey: importBatch.items[0]!.selectionKey, action: 'create' }],
+    })
+    const linId = created.created[0]!.characterId
+
+    const r2 = await f.runFinalizedExtraction(f.chapters[1]!, {
+      updates: [{ name: '林岚', currentState: { location: '南门' }, evidence: { text: '林岚退回南门。' } }],
+    })
+    const r3 = await f.runFinalizedExtraction(f.chapters[2]!, {
+      updates: [{ name: '林岚', currentState: { location: '北塔' }, evidence: { text: '林岚最终守在北塔。' } }],
+    })
+
+    const b3 = f.owner.characterProposals.read(r3.proposalBatchId!)
+    f.owner.characterProposals.approve({
+      proposalBatchId: b3.proposalBatchId,
+      expectedRevision: b3.revision,
+      operationId: 'approve-ch3-repeat',
+      selections: [{ selectionKey: b3.items[0]!.selectionKey, action: 'map', characterId: linId }],
+    })
+    expect(currentDerivedCharacterFields(f.db, 'project')[linId]).toEqual(['location'])
+
+    const b2 = f.owner.characterProposals.read(r2.proposalBatchId!)
+    f.owner.characterProposals.approve({
+      proposalBatchId: b2.proposalBatchId,
+      expectedRevision: b2.revision,
+      operationId: 'approve-ch2-after-ch3-repeat',
+      selections: [{ selectionKey: b2.items[0]!.selectionKey, action: 'map', characterId: linId }],
+    })
+
+    const projected = currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)!
+    expect(projected.cs_location).toBe('北塔')
+    expect(JSON.parse(String(projected.cs_provenance)).location.source.chapterNumber).toBe(3)
   })
 
   it('ignores blank fields in finalized-generation proposals so existing derived state is not silently cleared', async () => {
