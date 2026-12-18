@@ -643,12 +643,15 @@ function assertReviewContext(value: unknown): Record<string, unknown> {
     if (snapshot.sourceDraft !== undefined) reviewSource(snapshot.sourceDraft)
     for (const value of reviewArray(snapshot.items)) {
       const item = object(value, ['category', 'severity', 'description', 'quote', 'stableFactKey',
-        'sourceChapter', 'goalId', 'findingId', 'decision', 'origin', 'follows', 'verdict', 'change'])
+        'sourceChapter', 'goalId', 'findingId', 'decision', 'origin', 'follows', 'verdict', 'authorReopened', 'change'])
       reviewTextFields(item, ['category', 'severity', 'description', 'quote', 'stableFactKey',
         'goalId', 'findingId', 'decision', 'origin'])
       reviewIntegerFields(item, ['sourceChapter'])
       if (item.follows !== undefined && !parseFollows(object(item.follows, ['item', 'severity']))) fail('PORTABLE_UNSAFE_PROJECTION')
       if (item.verdict !== undefined && !isFollowUpVerdict(item.verdict)) fail('PORTABLE_UNSAFE_PROJECTION')
+      if (item.authorReopened !== undefined && (item.authorReopened !== true || item.verdict !== 'open' || item.follows === undefined)) {
+        fail('PORTABLE_UNSAFE_PROJECTION')
+      }
       if (item.change !== undefined) safeInteger(item.change, 1)
     }
     if (snapshot.goalReview !== undefined) {
