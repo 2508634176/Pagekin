@@ -292,6 +292,21 @@ describe('draft-store merged revision persistence', () => {
     expect(startWorkflow).toHaveBeenCalledTimes(1)
   })
 
+  it('重启后内存记录已清空、重放已提交的幂等合并：不重复自动发起复查', async () => {
+    useFollowUpRuns.setState({ byCycle: {} })
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+      if (channel === 'db:revision-merge') return { success: true, receipt: { revisionId: 1, targetDraftId: 11,
+        status: 'revised', wordCount: 4, idempotent: true, chapterNumber: 1, version: 1,
+        reviewCycle: { cycleId: 'cycle-1', mergedHash: 'a'.repeat(64), disposition: 'required' } } }
+      if (channel === 'db:draft-list') return []
+      return { success: true }
+    })
+    const result = await useDraftStore.getState().applyMergedRevision(1,
+      'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession)
+    expect(result.postCommitError).toBeUndefined()
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
   it('复查已经开跑、后来才失败：不往外抛，也不留未处理的拒绝', async () => {
     let finish: (id: string) => void = () => {}
     startWorkflow.mockImplementation(async definition => {

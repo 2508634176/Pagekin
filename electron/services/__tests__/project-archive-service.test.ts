@@ -449,15 +449,17 @@ describe('portable project export service', () => {
     await expect(exportPortableProject(input(unknownOutcome))).rejects.toThrow('PORTABLE_UNSAFE_PROJECTION')
   })
 
-  it('导出、恢复按复查结果确认的修稿：确认快照条目带上一轮下标、判定和改动号（#1351）', async () => {
-    const marks = { follows: { item: 2, severity: 'error' }, verdict: 'open', change: 1 }
+  it('导出、恢复按复查结果确认的修稿：确认快照条目带上一轮下标、判定、作者标没改好和改动号（#1351）', async () => {
+    const marks = { follows: { item: 2, severity: 'error' }, verdict: 'open', authorReopened: true, change: 1 }
     const seedMarked = (f: Fixture, extra: Record<string, unknown>) => {
       seedMergedCycle(f)
       const db = new Database(f.databasePath)
       try {
         const binding = JSON.parse(db.prepare("SELECT binding_json FROM generation_runs WHERE run_id='run-revision'").pluck().get() as string)
         const context = binding.sourceManifest.reviewRevisionContext
-        context.confirmation.snapshot.items = [{ category: '连续性', severity: 'error', description: '封关日期不对。', decision: 'apply', origin: 'ai', ...marks, ...extra }]
+        const item: Record<string, unknown> = { category: '连续性', severity: 'error', description: '封关日期不对。', decision: 'apply', origin: 'ai', ...marks, ...extra }
+        for (const [key, value] of Object.entries(extra)) if (value === undefined) delete item[key]
+        context.confirmation.snapshot.items = [item]
         binding.sourceManifest.reviewRevisionContextHash = hash(JSON.stringify(context))
         binding.sourceManifest.authorInputs = [{ id: 'review-revision-context', text: JSON.stringify(context) }]
         db.prepare('INSERT INTO generation_runs VALUES(?,?,?,?,?,?)').run('run-next-revision', 'root-merge', JSON.stringify(binding), 'open', 2, 'open-next-revision')
@@ -473,9 +475,18 @@ describe('portable project export service', () => {
       const binding = JSON.parse(restored.prepare("SELECT binding_json FROM generation_runs WHERE run_id='run-next-revision'").pluck().get() as string)
       const items = binding.sourceManifest.reviewRevisionContext.confirmation.snapshot.items as Record<string, unknown>[]
       expect(items.length).toBeGreaterThan(0)
-      expect(items.map(item => ({ follows: item.follows, verdict: item.verdict, change: item.change }))).toEqual(items.map(() => marks))
+      expect(items.map(item => ({ follows: item.follows, verdict: item.verdict, authorReopened: item.authorReopened, change: item.change }))).toEqual(items.map(() => marks))
     } finally { restored.close() }
-    for (const [name, extra] of [['verdict', { verdict: 'done' }], ['follows', { follows: { item: -1, severity: 'error' } }], ['severity', { follows: { item: 0, severity: '' } }], ['change', { change: 0 }], ['extra key', { follows: { item: 0, severity: 'error', path: 'C:/secret' } }]] as const) {
+    for (const [name, extra] of [
+      ['verdict', { verdict: 'done' }],
+      ['follows', { follows: { item: -1, severity: 'error' } }],
+      ['severity', { follows: { item: 0, severity: '' } }],
+      ['authorReopened false', { authorReopened: false }],
+      ['authorReopened non-open', { verdict: 'fixed', severity: 'pass', authorReopened: true }],
+      ['authorReopened without follows', { follows: undefined, authorReopened: true }],
+      ['change', { change: 0 }],
+      ['extra key', { follows: { item: 0, severity: 'error', path: 'C:/secret' } }],
+    ] as const) {
       const invalid = fixture()
       seedMarked(invalid, extra)
       await expect(exportPortableProject(input(invalid)), name).rejects.toThrow('PORTABLE_UNSAFE_PROJECTION')
