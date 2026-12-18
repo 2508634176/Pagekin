@@ -356,6 +356,10 @@ describe('novel import external-file capability', () => {
       '第十七段',
       '第18章_',
       '第十八段',
+      '第19章【再见。】',
+      '第十九段',
+      '第20章「回家。」',
+      '第二十段',
     ].join('\n')
     fs.writeFileSync(headingsFile, headingsContent, 'utf8')
 
@@ -384,9 +388,9 @@ describe('novel import external-file capability', () => {
       success: boolean
       inspection?: { inspectionId: string; chapterCount: number }
     }
-    expect(headingsResult).toMatchObject({ success: true, inspection: { chapterCount: 18 } })
+    expect(headingsResult).toMatchObject({ success: true, inspection: { chapterCount: 20 } })
     const consumedHeadings = inspections.consume(headingsResult.inspection!.inspectionId, 29)
-    expect(consumedHeadings.chapters.map(chapter => chapter.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
+    expect(consumedHeadings.chapters.map(chapter => chapter.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
   })
 
   it('tells the author to finish open imports when too many inspections are pending (#474)', async () => {
