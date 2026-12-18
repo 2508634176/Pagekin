@@ -70,12 +70,22 @@ export function useBlueprintContinuityNotice(projectKey: string) {
       setStateStore({ session, rawFindings: [], exemptions: [], nodes: [] })
       return
     }
-    const [exemptions, nodes] = await Promise.all([
-      ipc.invokeWithProjectSession(session, 'db:consistency-exemption-list', session.projectPath).catch((): ConsistencyExemption[] => []),
+    const [exemptionsResult, nodes] = await Promise.all([
+      ipc.invokeWithProjectSession(session, 'db:consistency-exemption-list', session.projectPath)
+        .then(list => ({ ok: true as const, list }))
+        .catch(() => ({ ok: false as const })),
       ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath).catch((): ContinuityNode[] => []),
     ])
     if (!stateReads.current.isLatest(request) || !isProjectSessionCurrent(session)) return
-    setStateStore({ session, rawFindings, exemptions, nodes })
+    setStateStore(current => {
+      if (!exemptionsResult.ok) {
+        if (current && sameProjectSessionContext(current.session, session)) {
+          return { ...current, rawFindings, nodes }
+        }
+        return { session, rawFindings: [], exemptions: [], nodes: [] }
+      }
+      return { session, rawFindings, exemptions: exemptionsResult.list, nodes }
+    })
   }, [])
 
   useEffect(() => {

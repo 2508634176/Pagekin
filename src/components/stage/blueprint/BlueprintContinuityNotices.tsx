@@ -13,10 +13,20 @@ function openCharacter(characterId: string, name: string) {
   openBuiltinEditor('character-editor', name, 'character')
 }
 
-export default function BlueprintContinuityNotices({ chapterNumber, notice, ai }: { chapterNumber: number; notice: BlueprintContinuityNotice; ai: BlueprintAiCheck }) {
+export default function BlueprintContinuityNotices({
+  chapterNumber,
+  notice,
+  ai,
+  unsavedChapterNumbers,
+}: {
+  chapterNumber: number
+  notice: BlueprintContinuityNotice
+  ai: BlueprintAiCheck
+  unsavedChapterNumbers?: ReadonlySet<number>
+}) {
   const text = useLocaleStore(s => s.text)
   const exempted = notice.exempted(chapterNumber)
-  const stateFindings = notice.stateFindings(chapterNumber)
+  const stateFindings = unsavedChapterNumbers?.has(chapterNumber) ? [] : notice.stateFindings(chapterNumber)
   return (
     <>
       {notice.findings(chapterNumber).map(finding => (

@@ -8,16 +8,18 @@ import { PreflightExemptButtons, PreflightFindingSource, StateCheckFindingDetail
 interface WritePreflightProps {
   preflight: ConsistencyPreflightResult
   busy: boolean
+  showChapter?: boolean
   onIgnoreOnce: () => void
   onRerun: () => void
   onExempt: (finding: PreflightFinding, scope: ExemptionScope) => void
   onRevoke: (exemption: ConsistencyExemption) => void
 }
 
-export default function WritePreflight({ preflight, busy, onIgnoreOnce, onRerun, onExempt, onRevoke }: WritePreflightProps) {
+export default function WritePreflight({ preflight, busy, showChapter = false, onIgnoreOnce, onRerun, onExempt, onRevoke }: WritePreflightProps) {
   const text = useLocaleStore(s => s.text)
   const { findings } = preflight
   const saved = preflight.exemptions.filter(exemption => !exemption.revoked)
+  const showStateChapter = showChapter || new Set(findings.map(finding => finding.chapterNumber)).size > 1
 
   return (
     <section className="stage-preflight" aria-label={text('一致性预检', 'Consistency preflight', '一貫性の事前チェック')}>
@@ -35,9 +37,13 @@ export default function WritePreflight({ preflight, busy, onIgnoreOnce, onRerun,
       )}
       {findings.map(finding => {
         const stateCheck = finding.stateCheck
+        const issueTitle = text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)
+        const title = stateCheck && showStateChapter
+          ? `${text(`第 ${finding.chapterNumber} 章`, `Chapter ${finding.chapterNumber}`, `第${finding.chapterNumber}章`)} · ${issueTitle}`
+          : issueTitle
         return (
           <div key={`${finding.stableFactKey}:${finding.chapterNumber}`} className="stage-preflight-item">
-            <p className={stateCheck ? 'stage-preflight-state-title' : undefined}>{text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)}</p>
+            <p className={stateCheck ? 'stage-preflight-state-title' : undefined}>{title}</p>
             {stateCheck ? (
               <StateCheckFindingDetail detail={stateCheck} />
             ) : (

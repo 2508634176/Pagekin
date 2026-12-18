@@ -9,6 +9,7 @@ import type { ContinuityNode } from '../../../../shared/character-continuity'
 import type { ConsistencyExemption } from '../../../../shared/consistency-preflight'
 import type { ProjectData } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
+import { globalEventBus } from '../../../../shared/event-bus'
 import type { ChapterBlueprint } from '../../../../services/workflows/directory-workflow'
 import { useEditorStore } from '../../../../stores/editor-store'
 import { useLLMStore } from '../../../../stores/llm-store'
@@ -33,6 +34,7 @@ let exemptions: ConsistencyExemption[]
 let stateFindings: StateFinding[]
 let continuityNodes: ContinuityNode[]
 let latestContinuity: Record<string, unknown> | null
+let failExemptionRead = false
 let invoke: ReturnType<typeof vi.fn>
 
 function blueprint(chapterNumber: number, title: string, keyEvents: string): ChapterBlueprint {
@@ -142,7 +144,10 @@ function installIpc() {
       return { run: (latestContinuity as { view: unknown }).view }
     }
     if (channel === 'graph-generation:state-findings') return stateFindings
-    if (channel === 'db:consistency-exemption-list') return exemptions
+    if (channel === 'db:consistency-exemption-list') {
+      if (failExemptionRead) throw new Error('DB_BUSY')
+      return exemptions
+    }
     if (channel === 'db:consistency-exemption-save') {
       exemptions = [...exemptions, { stableFactKey: String(args[0]), reason: String(args[1]), revoked: false, chapterNumber: args[2] as number | null }]
       return { success: true }
@@ -189,6 +194,7 @@ beforeEach(async () => {
   stateFindings = [ITEM_FINDING_CH2, ITEM_FINDING_CH3]
   continuityNodes = [ITEM_NODE, OTHER_NODE]
   latestContinuity = null
+  failExemptionRead = false
   useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
   useEditorStore.setState({ tabs: [], activeTabId: null, draftLedgers: {} })
   useStageStore.setState({ writeRequest: null })
@@ -275,12 +281,28 @@ describe('定稿后自动状态检查的蓝图与写章前界面', () => {
     await expect.element(page.getByText(ITEM_FINDING_CH3.issue)).toBeVisible()
   })
 
-  it('改蓝图并保存后，该章的状态提醒自动消失', async () => {
+  it('改蓝图未保存即刻隐藏旧状态提醒，保存后也保持消失', async () => {
     await renderBlueprint(2)
     await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).toBeVisible()
 
     await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill('改写后的渡口'))
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+
     await act(async () => page.getByRole('button', { name: '保存此章', exact: true }).click())
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+  })
+
+  it('重载时若豁免列表读取失败，保留已有豁免不让已忽略的状态提醒重新冒出', async () => {
+    await renderBlueprint(2)
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).toBeVisible()
+    await act(async () => page.getByRole('button', { name: '这是有意安排' }).click())
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+
+    failExemptionRead = true
+    await act(async () => {
+      globalEventBus.emit('STATE_CHECK_UPDATED', { projectSession: SESSION })
+      await Promise.resolve()
+    })
     await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
   })
 

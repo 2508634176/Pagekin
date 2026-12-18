@@ -210,7 +210,7 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
 
       <BlueprintAiSummary ai={ai} onSelectChapter={chapter => plan.setSelectedIdx(plan.blueprints.findIndex(blueprint => blueprint.chapterNumber === chapter))} />
 
-      {selected && <BlueprintContinuityNotices chapterNumber={selected.chapterNumber} notice={continuity} ai={ai} />}
+      {selected && <BlueprintContinuityNotices chapterNumber={selected.chapterNumber} notice={continuity} ai={ai} unsavedChapterNumbers={plan.unsavedChapterNumbers} />}
 
       {count === 0 ? (
         <div className="stage-bp-empty">
