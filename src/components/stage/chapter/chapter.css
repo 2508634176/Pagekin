@@ -673,6 +673,7 @@
 .stage-ch-issue-text {
   color: var(--ink-2);
   line-height: 1.65;
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 

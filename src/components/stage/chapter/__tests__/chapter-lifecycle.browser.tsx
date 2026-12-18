@@ -903,6 +903,14 @@ describe('合并后的复查结果（#1351）', () => {
     expect(page.getByRole('button', { name: '按勾选修稿' }).elements()).toEqual([])
   })
 
+  it('目标类意见：目标原文一行，复查说明另起一行，不拼成一句', async () => {
+    await openFollowUp(report([
+      item({ category: '本章目标', goalId: 'ch3:keyEvents:1', description: '林岚找到钟绳上的纸条\n改后还是没交代纸条从哪来。', quote: NOW, follows: { item: 0, severity: 'error' }, verdict: 'open' }),
+    ]))
+    await expect.element(page.getByRole('complementary', { name: '复查结果' }).getByText('没改好', { exact: true })).toBeVisible()
+    expect(document.querySelector<HTMLElement>('.stage-ch-issue-text')?.innerText).toBe('林岚找到钟绳上的纸条\n改后还是没交代纸条从哪来。')
+  })
+
   it('只剩说不准：主按钮是定稿，提示看过再定稿', async () => {
     await openFollowUp(report([
       item({ severity: 'unknown', follows: { item: 0, severity: 'error' }, verdict: 'unsure' }),
