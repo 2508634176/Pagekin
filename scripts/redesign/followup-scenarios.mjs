@@ -75,11 +75,7 @@ async function readResult(page) {
   await sheet.waitFor({ state: 'visible', timeout: 90_000 })
   await idle(page)
   return {
-    summary: await sheet.locator('.stage-ch-sheet-summary').innerText(),
-    stats: (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u),
-    verdicts: await sheet.locator('.stage-ch-verdict').allTextContents(),
-    sections: (await sheet.locator('.stage-ch-followup-head, details > summary').allInnerTexts()).filter(head => /^(上次|这次|另有)/u.test(head)),
-    hint: await chapterView.hint(page).innerText(),
+    ...await chapterView.followUpResult(page),
     primary: await chapterView.primary(page).innerText(),
     finalizeEnabled: await chapterView.view(page).getByRole('button', { name: '定稿', exact: true }).isEnabled(),
     reviewAgain: await page.getByText('整章重审', { exact: true }).count(),
@@ -87,7 +83,7 @@ async function readResult(page) {
 }
 
 const followUpReports = context => readDb(context, db => db.prepare(`SELECT COUNT(*) FROM reviews r JOIN contents c ON c.id=r.content_id
-  WHERE json_valid(c.body) AND json_extract(c.body,'$.followUp.cycleId') IS NOT NULL`).pluck().get())
+  WHERE CASE WHEN json_valid(c.body) THEN json_extract(c.body,'$.followUp.cycleId') END IS NOT NULL`).pluck().get())
 
 const MIXED_EXPECTED = {
   summary: '上次勾选 3 条：已改好 1，没改好 1，说不准 1',

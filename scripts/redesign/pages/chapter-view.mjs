@@ -73,3 +73,14 @@ export async function postProcessSteps(page) {
 }
 
 export const lineIndents = editorContent => editorContent.locator('.cm-line').evaluateAll(lines => lines.map(line => [line.textContent, getComputedStyle(line).textIndent]))
+
+export async function followUpResult(page) {
+  const sheet = followUpSheet(page)
+  return {
+    summary: await sheet.locator('.stage-ch-sheet-summary').innerText(),
+    stats: (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u),
+    verdicts: await sheet.locator('.stage-ch-verdict').allTextContents(),
+    sections: (await sheet.locator('.stage-ch-followup-head, details > summary').allInnerTexts()).filter(head => /^(上次|这次|另有)/u.test(head)),
+    hint: await hint(page).innerText(),
+  }
+}

@@ -371,7 +371,7 @@ function followUpDigest(text: string, context: ReviewRevisionRecovery['context']
     const report = buildFrozenReviewReport({ ...context, uiLocale: locale }, text, { reportVersion: CURRENT_REVIEW_REPORT_VERSION })
     const label: Record<string, string> = { error: t('问题', 'Issue'), warning: t('建议', 'Suggestion'), unknown: t('待核实', 'Needs verification') }
     const points = (report.items as RecheckItems).filter(item => item.severity !== 'pass' && item.verdict !== 'skipped' && (item.verdict ?? item.change ?? item.goalId) !== undefined)
-      .sort((a, b) => FOLLOW_UP_ORDER[String(a.severity)]! - FOLLOW_UP_ORDER[String(b.severity)]!).slice(0, 2)
+      .sort((a, b) => (FOLLOW_UP_ORDER[String(a.severity)] ?? 3) - (FOLLOW_UP_ORDER[String(b.severity)] ?? 3)).slice(0, 2)
       .map(item => t(`${label[String(item.severity)]} · ${item.category}：${item.description}`, `${label[String(item.severity)]} · ${item.category}: ${item.description}`))
     return [report.summary, ...points].join('\n')
   } catch {

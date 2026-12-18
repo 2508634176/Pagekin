@@ -242,19 +242,12 @@ async function followUpSettled(page, chapterNumber, before, confirmations) {
   if (await page.evaluate(b => window.__realRunsStarted.count > b, before)) await untilRunEnds(page, before, `第 ${chapterNumber} 章合并后复查`, confirmations)
   const ms = Date.now() - started
   if (!await chapterView.followUpSheet(page).isVisible()) return { ms, hint: await chapterView.hint(page).innerText() }
-  const sheet = chapterView.followUpSheet(page)
-  return {
-    ms,
-    summary: await sheet.locator('.stage-ch-sheet-summary').innerText(),
-    stats: (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u),
-    verdicts: await sheet.locator('.stage-ch-verdict').allTextContents(),
-    sections: (await sheet.locator('.stage-ch-followup-head, details > summary').allInnerTexts()).filter(head => /^(上次|这次|另有)/u.test(head)),
-    hint: await chapterView.hint(page).innerText(),
-  }
+  return { ms, ...await chapterView.followUpResult(page) }
 }
 
 async function reviseFollowUp(page, chapterNumber, round, confirmations) {
   const sheet = chapterView.followUpSheet(page)
+  await sheet.locator('.stage-ch-sheet-summary').waitFor({ state: 'visible', timeout: 30_000 })
   for (const note of await sheet.getByRole('checkbox').all()) await note.setChecked(true)
   const revise = chapterView.reviseChecked(page)
   if (await revise.count() === 0 || !await revise.isEnabled()) return null
@@ -389,7 +382,11 @@ export const REAL_SCENARIOS = {
     await shoot('real-followup-round1')
     for (const round of [2, 3]) {
       const next = await reviseFollowUp(page, 1, round, confirmations)
-      if (!next) break
+      if (!next) {
+        const last = rounds.at(-1).followUp
+        assert.ok(!last.verdicts?.includes('没改好') && !last.sections?.some(head => head.startsWith('这次')), `第 ${round} 轮没有可勾的意见，但上一轮还有没改好或新问题：${JSON.stringify(last)}`)
+        break
+      }
       rounds.push(next)
       await shoot(`real-followup-round${round}`)
     }

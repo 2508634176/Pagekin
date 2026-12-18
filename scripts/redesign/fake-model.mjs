@@ -102,7 +102,7 @@ export function followUpAsked(prompt) {
   return notes ? { notes: JSON.parse(notes), now } : null
 }
 
-export const lastSentence = paragraph => paragraph.match(/[^。！？!?]+[。！？!?]?$/u)?.[0] ?? paragraph
+export const lastSentence = paragraph => paragraph.match(/[^。！？!?]+[。！？!?]?[”’」』）)"]*$/u)?.[0] ?? paragraph
 
 function followUpReply(prompt, followUp) {
   const asked = followUpAsked(prompt)
