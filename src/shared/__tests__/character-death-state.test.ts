@@ -52,9 +52,9 @@ describe('写入保护认作者写的死因加死', () => {
     expect(afterDeath.flatMap(item => item.revived && item.after ? [item.after] : []).filter(value => writesCausedDeath(value))).toEqual([])
   })
 
-  it.each(['左肋中刀，失血身亡', '左肋中刀，透背，伤重身亡', '心口中箭，当场身亡', '肺中积水，病重不治，已离世。', '高烧五日未退，夜里离世。'])('认：%s', value =>
+  it.each(['左肋中刀，失血身亡', '左肋中刀，已经失血身亡', '左肋中刀，透背，伤重身亡', '心口中箭，当场身亡', '肺中积水，病重不治，已离世。', '高烧五日未退，夜里离世。'])('认：%s', value =>
     expect(writesCausedDeath(value)).toBe(true))
 
-  it.each(['险些失血身亡', '几乎伤重身亡', '坠崖身亡（传闻）', '伤重身亡？', '左肋中刀，失血身亡后被救活', '十二年前被认定溺水身亡（真相待确认）', '已复活，左肩有伤', '左肩有伤'])('不认：%s', value =>
+  it.each(['险些失血身亡', '几乎伤重身亡', '坠崖身亡（传闻）', '伤重身亡？', '左肋中刀，失血身亡后被救活', '十二年前被认定溺水身亡（真相待确认）', '左肋中刀，或许已经失血身亡', '已复活，左肩有伤', '左肩有伤'])('不认：%s', value =>
     expect(writesCausedDeath(value)).toBe(false))
 })
