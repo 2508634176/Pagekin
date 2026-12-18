@@ -1621,6 +1621,23 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       expect(sheet.getByRole('button', { name: '去设置' }).elements()).toHaveLength('failure' in run && run.failure.code === 'GENERATION_PROVIDER_AUTH_FAILED' ? 1 : 0)
     })
 
+    it('已完成旧复验（recheckCount > 0）的草稿手改后：不误显「还没复查」，不摆重新复查', async () => {
+      const draft = backend.addDraft({ status: 'revised' })
+      const review = backend.addReview(draft)
+      backend.state.cycles.set(review.id, {
+        ...backend.state.cycles.get(review.id)!,
+        revisionStatus: 'merge-committed',
+        recheckCount: 1,
+        recheckDisposition: undefined,
+        followUp: 'none',
+      })
+      await mount()
+      await openDraft(draft.id)
+      await vi.waitFor(() => expect(chapterHint()).toBe('修稿已合并，可以定稿'))
+      await openReport()
+      expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
+    })
+
     it('合并没有改动正文：说没有复查，不摆按钮', async () => {
       const draft = backend.addDraft({ status: 'revised' })
       const review = backend.addReview(draft)

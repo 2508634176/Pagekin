@@ -1594,4 +1594,25 @@ describe('合并后人工改稿与无改动合并的复查投影（#1374）', ()
       expect(projection?.followUp).toBe('unchanged')
     } finally { db.close() }
   })
+
+  it('升级前已完成旧复验（recheckCount > 0）的草稿手改后：不回落为 followUp=none', () => {
+    const db = fixture()
+    try {
+      const merged = mergedFindingCycle(db, 'legacy-recheck-edited', '开场时门闩已修好，主角继续前进。')
+      const plan = ReviewCycleRepository.planRecheck(merged.cycle.cycleId, db)
+      const finding = plan.context!.findings[0]!
+      const attempt = seedRecheckAttempt(db, merged, plan.context!, {
+        key: 'legacy-recheck-edited',
+        mappings: [{ findingId: finding.findingId, targetId: finding.targetId, reviewItemIndex: 0, resolved: false }],
+      })
+      db.transaction(() => ReviewCycleRepository.commitRecheck(merged.cycle.cycleId, attempt.attemptId, db))()
+      const contentId = Number(db.prepare('SELECT content_id FROM drafts WHERE id=?').pluck().get(merged.seeded.draftId))
+      db.prepare('UPDATE contents SET body=? WHERE id=?').run('开场时门闩已修好，主角又推开木门。', contentId)
+
+      const projection = ReviewCycleRepository.getByReviewId(merged.seeded.reviewId, db)
+      expect(projection?.recheckCount).toBe(1)
+      expect(projection?.recheckDisposition).toBeUndefined()
+      expect(projection?.followUp).toBeUndefined()
+    } finally { db.close() }
+  })
 })
