@@ -10,7 +10,7 @@ export type FollowUpState = 'running' | 'failed' | 'auth' | 'changed' | 'cancell
 const FAILURE_STATES: Record<string, FollowUpState> = {
   GENERATION_PROVIDER_AUTH_FAILED: 'auth',
   SOURCE_DRAFT_CHANGED: 'changed',
-  GENERATION_REVIEW_FOLLOW_UP_UNCHANGED: 'unchanged',
+  GENERATION_REVIEW_FOLLOW_UP_UNCHANGED: 'missing',
   GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE: 'unavailable',
 }
 
