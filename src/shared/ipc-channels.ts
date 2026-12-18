@@ -1091,8 +1091,16 @@ export interface DatabaseChannels {
     args: [stableFactKey: string, reason: string, chapterNumber: number | null, expectedProjectPath: string]
     return: { success: boolean; failure?: Failure }
   }
+  'db:consistency-exemption-save-many': {
+    args: [entries: Array<{ stableFactKey: string; reason: string; chapterNumber: number | null }>, expectedProjectPath: string]
+    return: { success: boolean; failure?: Failure }
+  }
   'db:consistency-exemption-revoke': {
     args: [stableFactKey: string, chapterNumber: number | null, expectedProjectPath: string]
+    return: { success: boolean; failure?: Failure }
+  }
+  'db:consistency-exemption-revoke-many': {
+    args: [entries: Array<{ stableFactKey: string; chapterNumber: number | null }>, expectedProjectPath: string]
     return: { success: boolean; failure?: Failure }
   }
   'db:narrative-thread-list': {

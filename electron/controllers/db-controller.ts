@@ -115,7 +115,9 @@ const MUTATING_DATABASE_CHANNELS = new Set([
   'db:revision-mark-discarded',
   'db:review-create',
   'db:consistency-exemption-save',
+  'db:consistency-exemption-save-many',
   'db:consistency-exemption-revoke',
+  'db:consistency-exemption-revoke-many',
   'db:continuity-save-finalized',
   'db:post-process-create-run',
   'db:post-process-mark-step-ok',
@@ -819,9 +821,21 @@ export function registerDatabaseController() {
     return { success: true }
   })
 
+  continuity.handle('db:consistency-exemption-save-many', async (_event, entries: Array<{ stableFactKey: string; reason: string; chapterNumber: number | null }>, expectedProjectPath: string) => {
+    assertRequiredExpectedProjectPath(getCurrentProjectPath(), expectedProjectPath)
+    ConsistencyExemptionRepository.saveMany(entries)
+    return { success: true }
+  })
+
   continuity.handle('db:consistency-exemption-revoke', async (_event, stableFactKey: string, chapterNumber: number | null, expectedProjectPath: string) => {
     assertRequiredExpectedProjectPath(getCurrentProjectPath(), expectedProjectPath)
     ConsistencyExemptionRepository.revoke(stableFactKey, chapterNumber)
+    return { success: true }
+  })
+
+  continuity.handle('db:consistency-exemption-revoke-many', async (_event, entries: Array<{ stableFactKey: string; chapterNumber: number | null }>, expectedProjectPath: string) => {
+    assertRequiredExpectedProjectPath(getCurrentProjectPath(), expectedProjectPath)
+    ConsistencyExemptionRepository.revokeMany(entries)
     return { success: true }
   })
 

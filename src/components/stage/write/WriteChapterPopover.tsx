@@ -175,7 +175,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
 
   const saveArrangement = async (finding: PreflightFinding, scope: ExemptionScope) => {
     const saved = await changeArrangement(note('保存一致性安排失败', 'Could not save the consistency arrangement.', '一貫性の扱いを保存できませんでした。'),
-      session => saveFindingExemption(session, finding, scope, text))
+      session => saveFindingExemption(session, finding, scope, text, preflight?.exemptions))
     if (saved) await start(false, saved)
   }
 

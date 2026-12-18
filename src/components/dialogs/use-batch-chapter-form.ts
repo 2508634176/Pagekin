@@ -288,7 +288,7 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
 
   const saveArrangement = async (finding: PreflightFinding, scope: ExemptionScope) => {
     const saved = await changeArrangement(['保存一致性安排', 'save the consistency arrangement', '一貫性の調整の保存'],
-      session => saveFindingExemption(session, finding, scope, text))
+      session => saveFindingExemption(session, finding, scope, text, consistencyPreflight?.exemptions))
     if (saved) await handleStart(false)
   }
 

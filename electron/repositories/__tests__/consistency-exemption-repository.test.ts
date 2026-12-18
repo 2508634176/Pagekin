@@ -67,4 +67,33 @@ describe('ConsistencyExemptionRepository', () => {
   it.each([0, -1, 1.5])('拒绝不合法的章号 %s', (chapter) => {
     expect(() => ConsistencyExemptionRepository.save('death:老周', '原因', chapter)).toThrow(/^CONSISTENCY_EXEMPTION_KEY_INVALID$/u)
   })
+
+  it('saveMany 与 revokeMany 在同一事务里原子提交，任一项非法时整体回滚', () => {
+    expect(() => ConsistencyExemptionRepository.saveMany([
+      { stableFactKey: 'state:a:physicalState', reason: '温若 · 身体状态', chapterNumber: 2 },
+      { stableFactKey: 'state:a:keyItems', reason: '   ', chapterNumber: 2 },
+    ])).toThrow(/^CONSISTENCY_EXEMPTION_REASON_INVALID$/u)
+    expect(ConsistencyExemptionRepository.list()).toEqual([])
+
+    ConsistencyExemptionRepository.saveMany([
+      { stableFactKey: 'state:a:physicalState', reason: '温若 · 身体状态', chapterNumber: 2 },
+      { stableFactKey: 'state:a:keyItems', reason: '温若 · 关键物品', chapterNumber: 2 },
+    ])
+    expect(ConsistencyExemptionRepository.list()).toEqual([
+      { stableFactKey: 'state:a:keyItems', reason: '温若 · 关键物品', revoked: false, chapterNumber: 2 },
+      { stableFactKey: 'state:a:physicalState', reason: '温若 · 身体状态', revoked: false, chapterNumber: 2 },
+    ])
+
+    expect(() => ConsistencyExemptionRepository.revokeMany([
+      { stableFactKey: 'state:a:physicalState', chapterNumber: 2 },
+      { stableFactKey: '   ', chapterNumber: 2 },
+    ])).toThrow(/^CONSISTENCY_EXEMPTION_KEY_INVALID$/u)
+    expect(ConsistencyExemptionRepository.list().every(item => !item.revoked)).toBe(true)
+
+    ConsistencyExemptionRepository.revokeMany([
+      { stableFactKey: 'state:a:physicalState', chapterNumber: 2 },
+      { stableFactKey: 'state:a:keyItems', chapterNumber: 2 },
+    ])
+    expect(ConsistencyExemptionRepository.list().every(item => item.revoked)).toBe(true)
+  })
 })

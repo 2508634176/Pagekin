@@ -568,4 +568,84 @@ describe('状态提醒去重、豁免与重定稿保留', () => {
     expect(result.findings).toEqual([])
     expect(result.statesUnread).toBe(false)
   })
+
+  it('写作表单已改动、与库中蓝图不再一致时，不把旧状态提醒带进写章预检', async () => {
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+      if (channel === 'db:consistency-exemption-list') return []
+      if (channel === 'db:blueprint-relationship-hints') return {}
+      if (channel === 'db:character-continuity-preflight-nodes') return [ITEM_NODE]
+      if (channel === 'finalized-character:list-relation-candidates') return []
+      if (channel === 'db:continuity-list-before') return []
+      if (channel === 'graph-generation:state-findings') return [itemStateFinding]
+      if (channel === 'db:blueprint-get') return BLUEPRINT_CH2
+      throw new Error(`unexpected ${channel}`)
+    })
+    const edited = { ...BLUEPRINT_CH2, keyEvents: '温若徒手查看船头水线，没有拿残纸。' }
+    const result = await readConsistencyPreflight(SESSION, [edited])
+    expect(result.findings).toEqual([])
+  })
+
+  it('多依据提醒在已有部分豁免时只保存缺失键，撤销时也只撤销本次新增的键；多缺失键走原子批量通道', async () => {
+    const multi: StateFinding = {
+      chapterNumber: 2,
+      eventIds: ['ev-dead-1', 'ev-item-1'],
+      subjects: [
+        { subjectId: 'wenruo', aspect: 'physicalState' },
+        { subjectId: 'wenruo', aspect: 'keyItems' },
+      ],
+      sourceChapter: 1,
+      issue: '已死且无残纸。',
+      stableFactKeys: ['state:wenruo:keyItems', 'state:wenruo:physicalState'],
+    }
+    const preflightFinding = toPreflightStateFinding(multi, [DEAD_NODE, ITEM_NODE])
+    const existing = [{ stableFactKey: 'state:wenruo:physicalState', reason: '温若 · 身体状态', revoked: false, chapterNumber: 2 }]
+    invokeWithProjectSession.mockResolvedValue({ success: true })
+
+    const partial = await saveFindingExemption(SESSION, preflightFinding, 'chapter', (zh, en, ja) => localize('zh-CN', zh, en, ja), existing)
+    expect(partial).toEqual({ success: true, savedKeys: ['state:wenruo:keyItems'] })
+    expect(invokeWithProjectSession).toHaveBeenCalledWith(
+      SESSION,
+      'db:consistency-exemption-save',
+      'state:wenruo:keyItems',
+      '温若 · 关键物品',
+      2,
+      SESSION.projectPath,
+    )
+
+    invokeWithProjectSession.mockClear()
+    await revokeFindingExemption(SESSION, preflightFinding, 'chapter', partial.savedKeys)
+    expect(invokeWithProjectSession).toHaveBeenCalledTimes(1)
+    expect(invokeWithProjectSession).toHaveBeenCalledWith(
+      SESSION,
+      'db:consistency-exemption-revoke',
+      'state:wenruo:keyItems',
+      2,
+      SESSION.projectPath,
+    )
+
+    invokeWithProjectSession.mockClear()
+    const batchSave = await saveFindingExemption(SESSION, preflightFinding, 'chapter', (zh, en, ja) => localize('zh-CN', zh, en, ja), [])
+    expect(batchSave).toEqual({ success: true, savedKeys: ['state:wenruo:physicalState', 'state:wenruo:keyItems'] })
+    expect(invokeWithProjectSession).toHaveBeenCalledWith(
+      SESSION,
+      'db:consistency-exemption-save-many',
+      [
+        { stableFactKey: 'state:wenruo:physicalState', reason: '温若 · 身体状态', chapterNumber: 2 },
+        { stableFactKey: 'state:wenruo:keyItems', reason: '温若 · 关键物品', chapterNumber: 2 },
+      ],
+      SESSION.projectPath,
+    )
+
+    invokeWithProjectSession.mockClear()
+    await revokeFindingExemption(SESSION, preflightFinding, 'chapter', batchSave.savedKeys)
+    expect(invokeWithProjectSession).toHaveBeenCalledWith(
+      SESSION,
+      'db:consistency-exemption-revoke-many',
+      [
+        { stableFactKey: 'state:wenruo:physicalState', chapterNumber: 2 },
+        { stableFactKey: 'state:wenruo:keyItems', chapterNumber: 2 },
+      ],
+      SESSION.projectPath,
+    )
+  })
 })

@@ -23,7 +23,7 @@ import { useProjectStore } from '../../../stores/project-store'
 import { captureProjectSession, isProjectSessionCurrent, isProjectSessionPath } from '../../project-session-gate'
 import { toast } from '../../ui/Toast'
 
-interface Exempted { session: ProjectSessionContext; chapterNumber: number; finding: PreflightFinding; scope: ExemptionScope }
+interface Exempted { session: ProjectSessionContext; chapterNumber: number; finding: PreflightFinding; scope: ExemptionScope; savedKeys: string[] }
 interface LatestCheck { session: ProjectSessionContext; blueprint: BlueprintForPreflight }
 interface Notices { session: ProjectSessionContext; byChapter: ReadonlyMap<number, { findings: PreflightFinding[]; statesUnread?: boolean }> }
 interface StateStore {
@@ -159,20 +159,23 @@ export function useBlueprintContinuityNotice(projectKey: string) {
     const { text } = useLocaleStore.getState()
     setBusy(true)
     try {
-      const saved = await saveFindingExemption(session, finding, scope, text).catch(() => null)
+      const saved = await saveFindingExemption(session, finding, scope, text, finding.stateCheck ? stateStore?.exemptions : undefined).catch(() => null)
       if (!saved?.success) {
         toast.error(text('没记下，提示还在。再点一次试试。', 'Not saved. The reminder stays. Try again.', '記録できず、引き続き表示されます。もう一度お試しください。'))
         return
       }
       if (finding.stateCheck) {
         const chapter = exemptionChapter(finding, scope)
-        const added: ConsistencyExemption[] = finding.stateCheck.targets.map(target => ({
-          stableFactKey: target.stableFactKey,
-          reason: stateExemptionReason(target, text),
-          revoked: false,
-          chapterNumber: chapter,
-        }))
-        setExempted({ session, chapterNumber, finding, scope })
+        const savedSet = new Set(saved.savedKeys)
+        const added: ConsistencyExemption[] = finding.stateCheck.targets
+          .filter(target => savedSet.has(target.stableFactKey))
+          .map(target => ({
+            stableFactKey: target.stableFactKey,
+            reason: stateExemptionReason(target, text),
+            revoked: false,
+            chapterNumber: chapter,
+          }))
+        setExempted({ session, chapterNumber, finding, scope, savedKeys: saved.savedKeys })
         setStateStore(current => current && sameProjectSessionContext(current.session, session)
           ? { ...current, exemptions: [...current.exemptions, ...added] }
           : current)
@@ -180,7 +183,7 @@ export function useBlueprintContinuityNotice(projectKey: string) {
         for (const [number, entry] of latestChecks.current) {
           if (scope === 'book' || number === chapterNumber) latestChecks.current.set(number, { ...entry })
         }
-        setExempted({ session, chapterNumber, finding, scope })
+        setExempted({ session, chapterNumber, finding, scope, savedKeys: saved.savedKeys })
         setNotices(current => current && { ...current, byChapter: new Map([...current.byChapter].map(([number, entry]) => [number,
           scope === 'book' || number === chapterNumber
             ? { ...entry, findings: entry.findings.filter(item => item.stableFactKey !== finding.stableFactKey) }
@@ -195,8 +198,8 @@ export function useBlueprintContinuityNotice(projectKey: string) {
     if (!exempted || busy) return
     setBusy(true)
     try {
-      const { session, chapterNumber, finding, scope } = exempted
-      const revoked = await revokeFindingExemption(session, finding, scope).catch(() => null)
+      const { session, chapterNumber, finding, scope, savedKeys } = exempted
+      const revoked = await revokeFindingExemption(session, finding, scope, savedKeys).catch(() => null)
       if (!revoked?.success) {
         const { text } = useLocaleStore.getState()
         toast.error(text('没撤销，这条还是不提示。再点一次试试。', 'Not undone. This stays dismissed. Try again.', '取り消せなかったため、引き続き表示されません。もう一度お試しください。'))
@@ -205,7 +208,7 @@ export function useBlueprintContinuityNotice(projectKey: string) {
       setExempted(null)
       if (finding.stateCheck) {
         const chapter = exemptionChapter(finding, scope)
-        const revokedKeys = new Set(finding.stateCheck.stableFactKeys)
+        const revokedKeys = new Set(savedKeys)
         setStateStore(current => current && sameProjectSessionContext(current.session, session)
           ? {
             ...current,
