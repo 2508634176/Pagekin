@@ -295,6 +295,8 @@ describe('novel import external-file capability', () => {
       '第一章结束。',
       '第1章结束了。',
       '第一章结束。”',
+      '第一章结束。】',
+      '第一章结束。]',
       '第一章，他没有回头',
       '第一章。她合上了书',
       'Chapter 1, he paused.',

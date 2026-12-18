@@ -68,7 +68,7 @@ const RE_CN_LEADING_PROSE_PUNCT = /^[，；。]/
 
 const RE_EN_LEADING_PROSE_PUNCT = /^[,;]/
 
-const TRAILING_CLOSING_MARKS = new Set(['”', '’', '」', '』', '"', "'", '）', ')'])
+const TRAILING_CLOSING_MARKS = new Set(['”', '’', '」', '』', '"', "'", '）', ')', '】', ']'])
 
 const IMPORT_GRANT_TTL_MS = 5 * 60 * 1000
 
