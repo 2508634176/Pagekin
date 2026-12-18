@@ -29,18 +29,20 @@ export type ChapterPhase = 'todo' | 'draft' | 'reviewed' | 'merge' | 'revised' |
 export interface ChapterFacts {
   mergeable: readonly number[]
   stale: readonly { id: number; reason: 'edited' | 'unsourced' }[]
-  latestReview: { createdAt: string; cycleStatus: ReviewCycleProjection['revisionStatus'] | null; followUp?: true } | null
+  latestReview: { createdAt: string; cycleStatus: ReviewCycleProjection['revisionStatus'] | null; followUpCycleId?: string } | null
   lastMergedAt: string | null
+  lastMergedCycleId?: string | null
 }
 
 export function chapterPhase(status: Exclude<DraftMeta['status'], 'archived' | 'superseded'>, facts: ChapterFacts | undefined): ChapterPhase {
   if (status === 'finalized') return 'final'
   if (!facts) return status === 'revised' ? 'revised' : 'draft'
-  const { mergeable, latestReview: review, lastMergedAt } = facts
+  const { mergeable, latestReview: review, lastMergedAt, lastMergedCycleId } = facts
   if (mergeable.length > 0) return 'merge'
   if (status !== 'revised') return review ? 'reviewed' : 'draft'
   if (!review?.cycleStatus || review.cycleStatus === 'merge-committed') return 'revised'
-  return lastMergedAt === null || review.createdAt > lastMergedAt || (review.followUp && review.createdAt === lastMergedAt) ? 'reviewed' : 'revised'
+  const sameSecondFollowUp = Boolean(review.followUpCycleId) && review.followUpCycleId === lastMergedCycleId && review.createdAt === lastMergedAt
+  return lastMergedAt === null || review.createdAt > lastMergedAt || sameSecondFollowUp ? 'reviewed' : 'revised'
 }
 
 export interface ChapterRow {
