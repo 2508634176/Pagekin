@@ -1554,8 +1554,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     it('合并没有改动正文：说没有复查，不摆按钮', async () => {
       const draft = backend.addDraft({ status: 'revised' })
       const review = backend.addReview(draft)
-      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
-      useFollowUpRuns.getState().record(`cycle-${review.id}`, { unchanged: true })
+      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending, followUp: 'unchanged' })
       await mount()
       await openDraft(draft.id)
       await vi.waitFor(() => expect(chapterHint()).toBe('合并没有改动正文，没有复查。'))
@@ -1563,19 +1562,43 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
     })
 
-    it('合并没有改动正文且重启后内存记录清空：仍说没有复查，不摆按钮', async () => {
+    it('合并没有改动正文且内存留着 unchanged 标记，保存改过的正文后：改用仓库投影并摆出重新复查', async () => {
       const draft = backend.addDraft({ status: 'revised' })
       const review = backend.addReview(draft)
-      backend.state.cycles.set(review.id, {
-        ...backend.state.cycles.get(review.id)!,
-        ...followUpPending,
-        followUp: 'unchanged',
-      })
+      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending, followUp: 'unchanged' })
+      useFollowUpRuns.getState().record(`cycle-${review.id}`, { unchanged: true })
       await mount()
       await openDraft(draft.id)
       await vi.waitFor(() => expect(chapterHint()).toBe('合并没有改动正文，没有复查。'))
+
+      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending, followUp: 'none' })
+      await act(async () => useEditorStore.getState().updateTabContent(activeTab()!.id, `${ORIGINAL}\n\n他回头了。`))
+      await userEvent.click(document.querySelector('.cm-line')!)
+      await userEvent.keyboard(IS_MAC ? '{Meta>}s{/Meta}' : '{Control>}s{/Control}')
+
+      await vi.waitFor(() => expect(chapterHint()).toBe('还没复查。'))
       await openReport()
-      expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
+      await expect.element(page.getByRole('button', { name: '重新复查' })).toBeVisible()
+    })
+
+    it('点「重新复查」时正文有未保存修改：先保存再按最新正文发起复查', async () => {
+      const { draft, review } = await openFollowUpPending(false)
+      await openReport()
+      const edited = `${ORIGINAL}\n\n他回头了。`
+      await act(async () => useEditorStore.getState().updateTabContent(activeTab()!.id, edited))
+      expect(activeTab()?.dirty).toBe(true)
+
+      startWorkflow.mockImplementation(async (definition: { runId: string }) => {
+        followUpRunning(definition.runId)
+        return new Promise(() => {})
+      })
+      await click('重新复查')
+      await vi.waitFor(() => expect(workflows.createReviewOnlyWorkflow).toHaveBeenCalledOnce())
+      expect(backend.writes('db:draft-update-content').some(([id, content]) => id === draft.id && content === edited)).toBe(true)
+      expect(workflows.createReviewOnlyWorkflow.mock.calls[0][0]).toMatchObject({
+        followUpCycleId: `cycle-${review.id}`,
+        draftContent: edited,
+      })
     })
   })
 
