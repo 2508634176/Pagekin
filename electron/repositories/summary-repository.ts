@@ -388,14 +388,16 @@ export function readFinalizedNotesStatus(
     .pluck().get(snapshot.source.chapterNumber) as number | undefined
   if (!snapshot || latest !== draftId) return { kind: 'stale' }
   const staleFromChapter = db.prepare("SELECT stale_from_chapter FROM continuity_projection_meta WHERE id='main'").pluck().get() as number | null
+  const proposalOutdated = proposalGeneration !== undefined && (proposalGeneration > snapshot.projectionGeneration
+    || (staleFromChapter !== null && snapshot.source.chapterNumber >= staleFromChapter && proposalGeneration < snapshot.projectionGeneration))
+  if (proposalOutdated) return { kind: 'stale' }
   if (row) {
     const source = { draftId: row.draftId, finalizationId: row.finalizationId, chapterNumber: row.chapterNumber, contentHash: row.contentHash }
     const invalidGeneration = row.projectionGeneration > snapshot.projectionGeneration
       || (row.projectionGeneration < snapshot.projectionGeneration && staleFromChapter !== null && row.chapterNumber >= staleFromChapter)
     return sameSource(source, snapshot.source) && !invalidGeneration ? { kind: 'current', row } : { kind: 'stale' }
   }
-  if (staleFromChapter !== null && snapshot.source.chapterNumber >= staleFromChapter
-    && (proposalGeneration === undefined || proposalGeneration < snapshot.projectionGeneration)) {
+  if (staleFromChapter !== null && snapshot.source.chapterNumber >= staleFromChapter && proposalGeneration === undefined) {
     return { kind: 'stale' }
   }
   return { kind: 'absent' }

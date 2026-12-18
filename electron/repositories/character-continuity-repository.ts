@@ -69,7 +69,9 @@ function appendNode(db: BetterSqlite3.Database, node: NodeWrite): void {
   const existing = rows.map(row => ({ node: parseNode(row), valid: row.valid === 1 }))
   const chapter = Math.max(0, ...existing.filter(item => item.valid).map(item => item.node.effectiveChapter))
   const seq = Math.max(0, ...existing.map(item => item.node.seq))
-  const effectiveChapter = node.provenance.kind === 'derived' && node.target ? node.effectiveChapter : Math.max(node.effectiveChapter, chapter)
+  const preserveChapter = (node.provenance.kind === 'derived' && node.target)
+    || (node.provenance.kind === 'adopted' && !node.provenance.source && node.effectiveChapter === 0)
+  const effectiveChapter = preserveChapter ? node.effectiveChapter : Math.max(node.effectiveChapter, chapter)
   db.prepare(`INSERT INTO character_continuity_events(event_id,subject_id,subject_name,target_id,target_name,aspect,value,effective_chapter,provenance_json,draft_id,evidence_json)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(node.eventId, node.subjectId, node.subjectName, node.target?.id ?? null, node.target?.name ?? null,
     node.aspect, node.value, effectiveChapter, JSON.stringify(node.provenance), node.draftId, JSON.stringify({ ...node.evidence, seq: seq + 1 }))

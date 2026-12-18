@@ -15,7 +15,15 @@ const characterStateColumns: Record<CharacterStateTextField, string> = {
     location: 'cs_location', powerLevel: 'cs_power_level', physicalState: 'cs_physical_state',
     mentalState: 'cs_mental_state', keyItems: 'cs_key_items', recentEvents: 'cs_recent_events',
 };
-function trustedCharacterProjection(db: Database.Database, projectId: string, originProjectId?: string): Record<string, unknown>[] {
+interface ProjectionTrustContext {
+    watermark: { generation: number; staleFromChapter: number | null };
+    currentSources: Map<string, { draftVersion: number; projectionGeneration: number }>;
+}
+
+const sourceKey = (source: FinalizedSourceIdentity) =>
+    stable([source.draftId, source.finalizationId, source.chapterNumber, source.contentHash]);
+
+function readProjectionTrustContext(db: Database.Database): ProjectionTrustContext {
     const watermark = db.prepare("SELECT generation,stale_from_chapter AS staleFromChapter FROM continuity_projection_meta WHERE id='main'").get() as {
         generation: number; staleFromChapter: number | null;
     };
@@ -38,11 +46,30 @@ function trustedCharacterProjection(db: Database.Database, projectId: string, or
         && Number.isSafeInteger(row.draftVersion) && row.draftVersion > 0
         && Number.isSafeInteger(row.projectionGeneration) && row.projectionGeneration >= 0
         && row.projectionGeneration <= watermark.generation).map(row => [
-        stable([row.draftId, row.finalizationId, row.chapterNumber, row.contentHash]),
+        sourceKey(row),
         { draftVersion: row.draftVersion, projectionGeneration: row.projectionGeneration },
     ] as const));
+    return { watermark, currentSources };
+}
+
+function isCurrentDerivedSource(source: FinalizedSourceIdentity, context: ProjectionTrustContext): boolean {
+    const proof = context.currentSources.get(sourceKey(source));
+    if (!proof) return false;
+    return !(context.watermark.staleFromChapter !== null
+        && source.chapterNumber >= context.watermark.staleFromChapter
+        && proof.projectionGeneration < context.watermark.generation);
+}
+
+function trustedCharacterProjection(
+    db: Database.Database,
+    projectId: string,
+    originProjectId?: string,
+    context: ProjectionTrustContext = readProjectionTrustContext(db),
+): { rows: Record<string, unknown>[]; rejectedDerivedSources: Set<string> } {
+    const { watermark, currentSources } = context;
     const currentProjects = [projectId, originProjectId].filter((value): value is string => Boolean(value));
-    return (db.prepare('SELECT * FROM characters ORDER BY character_id').all() as Record<string, unknown>[]).map(raw => {
+    const rejectedDerivedSources = new Set<string>();
+    const rows = (db.prepare('SELECT * FROM characters ORDER BY character_id').all() as Record<string, unknown>[]).map(raw => {
         const row = without(raw, ['created_at', 'updated_at']);
         const parsed = parseJsonOrUndefined(String(row.cs_provenance || '{}'), `Failed to read provenance for character ${row.character_id}`);
         const provenance = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
@@ -64,10 +91,7 @@ function trustedCharacterProjection(db: Database.Database, projectId: string, or
                     const validSource = Boolean(source && typeof source === 'object' && !Array.isArray(source)
                         && typeof (source as { finalizationId?: unknown }).finalizationId === 'string'
                         && isFinalizedSourceIdentity(source as FinalizedSourceIdentity));
-                    const proof = validSource ? currentSources.get(stable([
-                        (source as FinalizedSourceIdentity).draftId, (source as FinalizedSourceIdentity).finalizationId,
-                        (source as FinalizedSourceIdentity).chapterNumber, (source as FinalizedSourceIdentity).contentHash,
-                    ])) : undefined;
+                    const proof = validSource ? currentSources.get(sourceKey(source as FinalizedSourceIdentity)) : undefined;
                     trusted = keys.join() === 'kind,revision,source,sourceOrder' && Number.isSafeInteger(value.revision) && Number(value.revision) > 0
                         && Boolean(proof && order && typeof order === 'object' && !Array.isArray(order)
                             && Object.keys(order).sort().join() === 'authoritativeFinalizationRevision,chapterNumber,continuityEpoch'
@@ -77,6 +101,9 @@ function trustedCharacterProjection(db: Database.Database, projectId: string, or
                             && !(watermark.staleFromChapter !== null
                                 && (source as FinalizedSourceIdentity).chapterNumber >= watermark.staleFromChapter
                                 && proof!.projectionGeneration < watermark.generation));
+                    if (!trusted && validSource) {
+                        rejectedDerivedSources.add(`${String(row.character_id)}:${field}:${sourceKey(source as FinalizedSourceIdentity)}`);
+                    }
                 }
             }
             trusted = trusted && typeof row[characterStateColumns[field]] === 'string';
@@ -90,11 +117,19 @@ function trustedCharacterProjection(db: Database.Database, projectId: string, or
         }
         return row;
     });
+    return { rows, rejectedDerivedSources };
 }
 
 export function currentCharacterProjection(db: Database.Database, projectId: string, originProjectId?: string): Record<string, unknown>[] {
-    const rows = trustedCharacterProjection(db, projectId, originProjectId);
-    const surviving = survivingAuthoredStates(readCharacterContinuityNodes(db));
+    const context = readProjectionTrustContext(db);
+    const { rows, rejectedDerivedSources } = trustedCharacterProjection(db, projectId, originProjectId, context);
+    const nodes = readCharacterContinuityNodes(db).filter(node => {
+        if (node.provenance.kind !== 'derived') return true;
+        if (!isCurrentDerivedSource(node.provenance.source, context)) return false;
+        if (node.aspect === 'relation') return true;
+        return !rejectedDerivedSources.has(`${node.subjectId}:${node.aspect}:${sourceKey(node.provenance.source)}`);
+    });
+    const surviving = survivingAuthoredStates(nodes);
     return rows.map(row => {
         const missing = surviving.filter(node => node.subjectId === row.character_id && !Object.hasOwn(row, characterStateColumns[node.aspect]));
         if (!missing.length) return row;
@@ -105,7 +140,7 @@ export function currentCharacterProjection(db: Database.Database, projectId: str
 }
 
 export function currentDerivedCharacterFields(db: Database.Database, projectId: string, originProjectId?: string): Record<string, CharacterStateTextField[]> {
-    return Object.fromEntries(trustedCharacterProjection(db, projectId, originProjectId).map(row => {
+    return Object.fromEntries(trustedCharacterProjection(db, projectId, originProjectId).rows.map(row => {
         const provenance = JSON.parse(String(row.cs_provenance || '{}')) as Record<string, { kind?: string }>;
         return [String(row.character_id), CHARACTER_STATE_TEXT_FIELDS.filter(field => provenance[field]?.kind === 'derived')];
     }));
