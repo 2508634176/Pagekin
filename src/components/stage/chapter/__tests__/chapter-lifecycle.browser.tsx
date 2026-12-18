@@ -20,6 +20,7 @@ import { useWorkflowStore } from '../../../../stores/workflow-store'
 import { draftAIResourceClaims, finalizeResourceClaims } from '../../../../services/workflows/chapter-workflow'
 import { openDraftTab } from '../../../../stores/open-draft-tab'
 import { toast } from '../../../ui/Toast'
+import { actionToast } from '../../../ui/ActionToast'
 import { catalogNote } from '../../../../i18n/app-errors'
 import { note } from '../../../../shared/failure'
 import { commandLabel, IS_MAC } from '../../shortcut-keys'
@@ -563,21 +564,28 @@ describe('单章视图的主按钮随五种状态变化', () => {
     const otherFinalize = { id: 'other-finalize', type: 'chapter_creation', status: 'running', title: '第 4 章 · 定稿', projectPath: SESSION.projectPath,
       ...finalizeResourceClaims(4), steps: [], logs: [], startedAt: 0, currentStepIndex: 0 }
     const cancelWorkflow = vi.fn()
+    const occupied = vi.spyOn(actionToast, 'show').mockImplementation(() => () => {})
     useWorkflowStore.setState({ activeRuns: [followUp, otherFinalize] as never, cancelWorkflow: cancelWorkflow as never, getResourceConflict: original.workflow.getResourceConflict })
-    await mount()
-    await openDraft(draft.id)
-    await click('定稿')
-    expect(page.getByRole('dialog', { name: '定稿第 3 章？' }).elements()).toEqual([])
-    expect(cancelWorkflow).not.toHaveBeenCalled()
+    try {
+      await mount()
+      await openDraft(draft.id)
+      await click('定稿')
+      expect(page.getByRole('dialog', { name: '定稿第 3 章？' }).elements()).toEqual([])
+      expect(occupied).toHaveBeenCalledTimes(1)
+      expect(occupied.mock.calls[0]?.[0].message).toContain('第 4 章 · 定稿')
+      expect(cancelWorkflow).not.toHaveBeenCalled()
 
-    await act(async () => useWorkflowStore.setState({ activeRuns: [followUp] as never }))
-    await click('定稿')
-    await expect.element(page.getByRole('dialog', { name: '定稿第 3 章？' })).toBeVisible()
-    await act(async () => useWorkflowStore.setState({ activeRuns: [followUp, otherFinalize] as never }))
-    await click('确认定稿')
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 80)) })
-    expect(cancelWorkflow).not.toHaveBeenCalled()
-    expect(startWorkflow).not.toHaveBeenCalled()
+      await act(async () => useWorkflowStore.setState({ activeRuns: [followUp] as never }))
+      await click('定稿')
+      await expect.element(page.getByRole('dialog', { name: '定稿第 3 章？' })).toBeVisible()
+      await act(async () => useWorkflowStore.setState({ activeRuns: [followUp, otherFinalize] as never }))
+      await click('确认定稿')
+      await vi.waitFor(() => expect(occupied).toHaveBeenCalledTimes(2))
+      expect(cancelWorkflow).not.toHaveBeenCalled()
+      expect(startWorkflow).not.toHaveBeenCalled()
+    } finally {
+      occupied.mockRestore()
+    }
   })
 
   it('被替换的旧定稿：标「已被替换的定稿」、正文只读，没有编辑与删除入口，可回到当前稿', async () => {
