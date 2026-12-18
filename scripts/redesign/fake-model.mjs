@@ -112,7 +112,7 @@ function followUpReply(prompt, followUp) {
   if (custom) return { kind: 'follow-up', content: custom }
   const quote = lastSentence(asked.now.find(text => text && text !== '（已删除）' && text !== '(deleted)') ?? '')
   return { kind: 'follow-up', content: JSON.stringify({
-    previous: asked.notes.map(note => ({ id: note.id, status: 'fixed', quote, removed: false, description: '改后的句子交代清楚了。' })),
+    previous: asked.notes.map(note => ({ id: note.id, status: 'fixed', quote, removed: !quote, description: '改后的句子交代清楚了。' })),
     checks: asked.now.map((_, index) => ({ change: index + 1, facts: '改了措辞', against: '前后文', ok: true })),
     items: [], summary: '已核对。' }) }
 }

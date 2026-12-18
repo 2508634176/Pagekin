@@ -860,6 +860,13 @@ describe('合并后的复查结果（#1351）', () => {
     await expect.element(sheet.getByText('2 / 4')).toBeVisible()
   })
 
+  it('复查结果里把勾选的都选「不修改此项」：主按钮变确认不修改，定稿仍可点', async () => {
+    await openFollowUp(report([item({ quote: '他想起旧报纸上说过，这座车站在三十年前就该拆了。', follows: { item: 0, severity: 'error' }, verdict: 'open' })]))
+    await act(async () => page.getByRole('button', { name: '不修改此项' }).first().click())
+    await expect.element(page.getByRole('button', { name: '确认不修改', exact: true })).toBeVisible()
+    await expect.element(page.getByRole('button', { name: '定稿', exact: true })).toBeEnabled()
+  })
+
   it('有勾选：主按钮按勾选修稿，定稿是次按钮可点，提示还有几条严重；整章重审只在动作条上一处', async () => {
     await openFollowUp(MIXED)
     await expect.element(page.getByRole('button', { name: '按勾选修稿' })).toBeVisible()

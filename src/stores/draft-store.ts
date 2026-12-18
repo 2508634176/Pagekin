@@ -318,7 +318,7 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
       const cycle = receipt?.reviewCycle
       if (cycle && mergedText === expectedDraftContent) {
         useFollowUpRuns.getState().record(cycle.cycleId, { unchanged: true })
-      } else if (receipt && cycle) {
+      } else if (receipt && cycle && !(receipt.idempotent && useFollowUpRuns.getState().byCycle[cycle.cycleId])) {
         const mergedTab = useEditorStore.getState().tabs.find(tab => tab.projectKey === expectedProjectPath && tab.filePath === filePath)
         await startFollowUp({
           projectPath: expectedProjectPath,

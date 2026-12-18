@@ -270,6 +270,28 @@ describe('draft-store merged revision persistence', () => {
     expect(useFollowUpRuns.getState().byCycle['cycle-1']).toEqual({ runId: startWorkflow.mock.calls[0]?.[0].runId })
   })
 
+  it('同一次合并重复提交（库里认作幂等）：已经发起过复查就不再发第二次', async () => {
+    startWorkflow.mockImplementation(async definition => {
+      definition.onStarted()
+      return new Promise<string>(() => {})
+    })
+    const receipt = (idempotent: boolean) => ({ success: true, receipt: { revisionId: 1, targetDraftId: 11,
+      status: 'revised', wordCount: 4, idempotent, chapterNumber: 1, version: 1,
+      reviewCycle: { cycleId: 'cycle-1', mergedHash: 'a'.repeat(64), disposition: 'required' } } })
+    let again = false
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+      if (channel === 'db:revision-merge') return receipt(again)
+      if (channel === 'db:draft-list') return []
+      return { success: true }
+    })
+    const merge = () => useDraftStore.getState().applyMergedRevision(1,
+      'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession)
+    expect((await merge()).postCommitError).toBeUndefined()
+    again = true
+    expect((await merge()).postCommitError).toBeUndefined()
+    expect(startWorkflow).toHaveBeenCalledTimes(1)
+  })
+
   it('复查已经开跑、后来才失败：不往外抛，也不留未处理的拒绝', async () => {
     let finish: (id: string) => void = () => {}
     startWorkflow.mockImplementation(async definition => {

@@ -389,7 +389,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
               </label>
               <p className="stage-ch-options-foot">{text('只把勾选的意见和总体指导交给修稿，原始审稿不会成为模型指令。', 'Only checked notes and your guidance go to the revision; the raw review is not a model instruction.', '改稿には選んだ指摘と全体の改稿方針だけを使います。元のレビューはモデルへの指示に含めません。')}</p>
             </SplitAction>}
-            {followUp && !nothingToRevise && !confirmWaived && (
+            {followUp && !nothingToRevise && (
               <Button variant="secondary" disabled={finalizeLocked} onClick={askFinalize}>{text('定稿', 'Finalize', '定稿')}</Button>
             )}
             {reviewAgain}
