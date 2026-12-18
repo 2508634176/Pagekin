@@ -29,10 +29,14 @@ export function isAliveState(value: string, ownName = ''): boolean {
 }
 
 const CAUSED_DEATH_END = /(?:身亡|毙命|气绝|丧命|殒命|离世|去世|病逝|溺亡|死亡)$/u
-const DOUBTED_DEATH = /险些|差点|差一点|几乎|濒|传闻|据说|据传|谣传|认定|可能|或许|(?:^|[，。；、,;.!！\s])(?:若|倘)|若无|若是|若非|如若|倘若|如果|假如|万一|一旦|除非|(?:[一二三四五六七八九十百千万两\d]+|数)[日天月年][后内]|即将|快要|将要|将会|面临|恐/u
-const CAUSE_WORDS = /不治(?=[，。；、,;.!！\s]|$)|未退|不退|不止/gu
+const DOUBTED_DEATH = /险些|差点|差一点|几乎|濒|传闻|据说|据传|谣传|认定|可能|或许|恐怕|似乎|大概|估计|(?:^|[，。；、,;.!！\s])(?:若|倘)|若无|若是|若非|如若|倘若|如果|假如|假设|万一|一旦|除非|否则|不然|(?:[一二三四五六七八九十百千万两\d]+|数)[日天月年]内|即将|快要|将要|将会|就会|便会|随时|迟早|早晚|面临|避免|幸免|免于|免遭|逃过|躲过|避开/u
+const NON_FACTUAL_CLAUSE = /(?<![宴大集商帮教协约机误体领理学开赴])会|即将|快要|将要|将会|行将|势将|将(?:死|亡|逝|绝|毙|丧|殒|离世|去世|身亡|死亡)|(?:就|快|将|正|势|险些|差点|几乎)要|恐(?:怕|会|将|要|致|遭|死|亡|身亡|死亡|毙命)|害怕|畏惧|恐惧|担心|担忧|忧虑|避免|幸免|免于|免遭|免受|免死|免得|逃过|躲过|避开|躲避|逃避|逃脱|摆脱|防止|阻止|制止|随时|面临|临近|逼近|接近|等待|走向|步向|迈向|滑向|坠向/u
+const CAUSE_WORDS = /(?:[病伤]重|久病)不治(?=[，。；、,;.!！\s]|$)|(?:流血|血流)不止(?=[，。；、,;.!！\s]|$)|(?:高烧|高热)[^，。；、,;.!！\s]{0,4}[未不]退(?=[，。；、,;.!！\s]|$)/gu
 
 export function writesCausedDeath(value: string, ownName = ''): boolean {
   const text = withoutOwnName(value, ownName).replace(CAUSE_WORDS, '')
-  return !UNCERTAIN.test(text) && !DOUBTED_DEATH.test(text) && text.split(CLAUSE_BREAK).some(clause => CAUSED_DEATH_END.test(clause.trim()))
+  return !UNCERTAIN.test(text) && !DOUBTED_DEATH.test(text) && text.split(CLAUSE_BREAK).some(clause => {
+    const trimmed = clause.trim()
+    return CAUSED_DEATH_END.test(trimmed) && !NON_FACTUAL_CLAUSE.test(trimmed)
+  })
 }
