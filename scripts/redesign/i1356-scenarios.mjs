@@ -21,6 +21,7 @@ export const PASSAGES = [
 ]
 const REFUSALS = {
   400: [400, { error: { message: 'Input data may contain inappropriate content.', type: 'data_inspection_failed', code: 'data_inspection_failed' } }],
+  401: [401, { error: { message: 'Incorrect API key provided.', type: 'invalid_request_error', code: 'invalid_api_key' } }],
   503: [503, { error: { message: 'Service temporarily unavailable.' } }],
 }
 
@@ -40,13 +41,15 @@ function serve(fake, block) {
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString('utf8'))
       const kind = kindOf(JSON.stringify(body.messages)), text = body.messages.map(message => message.content).join('\n')
       const refused = body.model === JIA.modelName && kind === block.kind && text.includes(block.passage ?? '')
+        && (block.shape !== '401' || request.headers.authorization === `Bearer ${JIA.apiKey}`)
       texts.push({ kind, text })
       sent.push(`${kind}→${NAME[body.model]}`)
+      if (refused && block.shape === 'offline') return request.socket.destroy()
       if (refused && REFUSALS[block.shape]) {
         const [status, error] = REFUSALS[block.shape]
         return response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(error))
       }
-      const content = refused ? '' : kind === '角色' ? block.cast?.(text) ?? '{"updates":[],"relations":[]}' : kind === '要点' ? '## 剧情节点\n- [触发] 林岚拿到一把钥匙。'
+      const content = refused ? block.partial ?? '' : kind === '角色' ? block.cast?.(text) ?? '{"updates":[],"relations":[]}' : kind === '要点' ? '## 剧情节点\n- [触发] 林岚拿到一把钥匙。'
         : kind === '细纲' ? '林岚得到钥匙，前往档案室，发现沉船舱单。' : PASSAGES[drafts++ % PASSAGES.length]
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
       response.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: refused ? 'content_filter' : 'stop' }] })}\n\n`)
@@ -58,7 +61,7 @@ function serve(fake, block) {
     })
     return true
   })
-  return { take: () => sent.splice(0), takeTexts: () => texts.splice(0) }
+  return { block, take: () => sent.splice(0), takeTexts: () => texts.splice(0) }
 }
 
 async function setup(context) {
@@ -87,7 +90,7 @@ async function endedRuns(page) {
   return count
 }
 
-async function untilRunEnds(page, act) {
+export async function untilRunEnds(page, act) {
   const before = await endedRuns(page)
   await act()
   for (const deadline = Date.now() + 120_000; Date.now() < deadline;) {
@@ -97,7 +100,7 @@ async function untilRunEnds(page, act) {
   assert.fail('等不到这次运行结束')
 }
 
-async function startBatch(page, mode) {
+export async function startBatch(page, mode) {
   await runSheet.sheet(page).getByRole('button', { name: '收起运行侧页' }).first().click()
   await blueprint.open(page)
   await page.getByRole('button', { name: '批量创作' }).click()
@@ -112,7 +115,7 @@ async function startBatch(page, mode) {
   await runSheet.waitUntilOpen(page)
 }
 
-export async function assign(page, select, modelId) {
+export async function assign(page, select, modelId, shown) {
   await stage.openSettings(page)
   await stage.showSettingsPage(page, '分工模型')
   const box = page.locator(`select[id$="-${select}"]`)
@@ -121,10 +124,11 @@ export async function assign(page, select, modelId) {
     const element = document.querySelector(`select[id$="-${name}"]`)
     return element && !element.disabled && element.value === value && element.getAttribute('aria-busy') !== 'true'
   }, [select, modelId], { timeout: 10_000 })
+  await shown?.()
   await stage.closeSettings(page)
 }
 
-async function deleteJia(page) {
+export async function deleteJia(page) {
   await stage.openSettings(page)
   await stage.showSettingsPage(page, 'AI 模型')
   await stage.root(page).getByRole('button', { name: `「${YI.name}」更多操作` }).click()
@@ -177,6 +181,14 @@ const blockedThenSwitched = shape => scenario({ kind: '要点', shape }, async (
   await finishedWithYi(context, requests)
 })
 
+export async function restartToBatch(context) {
+  await context.restart()
+  await trackOpenedSession(context.app)
+  await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
+  await runSheet.openFromPalette(context.page)
+  await actions(context.page).waitFor({ state: 'visible' })
+}
+
 export const I1356_SCENARIOS = {
   'i1356-notes-stream': blockedThenSwitched('stream'),
   'i1356-notes-400': blockedThenSwitched('400'),
@@ -196,11 +208,7 @@ export const I1356_SCENARIOS = {
   'i1356-restart': scenario({ kind: '要点', shape: 'stream' }, async (context, requests) => {
     requests.take()
     await assign(context.page, 'finalization', YI.id)
-    await context.restart()
-    await trackOpenedSession(context.app)
-    await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
-    await runSheet.openFromPalette(context.page)
-    await actions(context.page).waitFor({ state: 'visible' })
+    await restartToBatch(context)
     assert.deepEqual(await buttonNames(context.page), [SWITCH])
     assert.deepEqual(requests.take(), [])
     await press(context.page, SWITCH)
@@ -216,16 +224,13 @@ export const I1356_SCENARIOS = {
     assert.deepEqual(requests.take(), ['要点→乙', '角色→乙'])
     assert.deepEqual(await batches(context), [{ next: 4, saved: [[3, true]] }])
     await shoot('i1356-deleted-next-chapter')
-    return { 下一章: (await runSheet.lastRun(page).innerText()).replace(/\s+/gu, ' '), 按钮: await buttonNames(page) }
+    const nextChapter = (await runSheet.lastRun(page).innerText()).replace(/\s+/gu, ' ')
+    assert.deepEqual(await buttonNames(page), [SWITCH])
+    await press(page, SWITCH)
+    assert.deepEqual(requests.take(), ['细纲→乙', '正文→乙', '要点→乙', '角色→乙'])
+    assert.deepEqual(await batches(context), [{ next: null, saved: [[3, true], [4, true]] }])
+    return { 下一章: nextChapter }
   }),
-  'i1356-review-drafts': scenario({ kind: '正文', shape: 'stream' }, async ({ page }, requests) => {
-    assert.deepEqual(requests.take(), ['细纲→甲', '正文→甲'])
-    await assign(page, 'drafting', YI.id)
-    await assign(page, 'finalization', YI.id)
-    await runSheet.openFromPalette(page)
-    assert.deepEqual(await buttonNames(page), [CONTINUE], '写稿停下时不给换模型的按钮')
-    assert.deepEqual(requests.take(), [])
-  }, 'draft_review'),
   'i1356-languages': scenario({ kind: '要点', shape: 'stream' }, async ({ page, shoot }) => {
     await assign(page, 'finalization', YI.id)
     await switchInterface(page, 'en-US')

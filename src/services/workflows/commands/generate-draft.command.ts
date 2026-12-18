@@ -239,6 +239,7 @@ export interface GenerateDraftCommandDependencies {
 export interface GenerateDraftCommandOptions {
   readonly selectedCandidateDrafts?: readonly SelectedCandidateDraft[]
   readonly resumeHandle?: MainGenerationRunHandle
+  readonly replacesRunId?: string
   readonly batchId?: string
   readonly dependencies?: Partial<GenerateDraftCommandDependencies>
 }
@@ -561,6 +562,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
   private readonly dependencies: GenerateDraftCommandDependencies
   private readonly selectedCandidateDrafts: readonly SelectedCandidateDraft[]
   private readonly resumeHandle?: MainGenerationRunHandle
+  private readonly replacesRunId?: string
   private readonly batchId?: string
 
   constructor(
@@ -570,6 +572,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     super()
     this.dependencies = { ...DEFAULT_DEPENDENCIES, ...options.dependencies }
     this.resumeHandle = options.resumeHandle ? Object.freeze({ ...options.resumeHandle }) : undefined
+    this.replacesRunId = options.replacesRunId
     this.batchId = options.batchId
     this.selectedCandidateDrafts = Object.freeze([...(options.selectedCandidateDrafts ?? [])])
   }
@@ -980,6 +983,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           materialDecision,
           authorInputs,
           ...(this.resumeHandle ? { resumeHandle: this.resumeHandle } : {}),
+          ...(this.replacesRunId ? { replacesRunId: this.replacesRunId } : {}),
           ...(contextWindowRetryOf ? { restartHandle: contextWindowRetryOf, retryNonce: 'context-window' } : {}),
         } })
         mainOwned = (runtime as { mainOwned?: boolean }).mainOwned === true
@@ -998,12 +1002,12 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           const failedBatchView = recovery && this.batchId && recovery.batchId === this.batchId
             && !recovery.composition && recovery.draftSave.kind === 'absent' && recovery.lastCompositionFinishReason === null
             && recovery.attemptedPurposes.at(-1) === 'chapter-draft'
-            ? await ipc.invokeWithProjectSession(projectSession, 'generation:read', this.resumeHandle!) : null
+            ? await ipc.invokeWithProjectSession(projectSession, 'generation:read', context.mainGenerationRunHandle!) : null
           const lastAttempt = failedBatchView?.budgetDiagnostics?.at(-1)
           const retryFailedBatch = !!failedBatchView && failedBatchView.status === 'running' && !failedBatchView.nonReplayable
             && failedBatchView.handle.runId === this.resumeHandle?.runId && (failedBatchView.ledger?.physicalRequests ?? 0) > 0
             && !failedBatchView.ledger?.blockedCode && lastAttempt?.finishReason === null
-            && (lastAttempt.failureCode === 'GENERATION_PROVIDER_FAILED' || lastAttempt.failureCode === 'GENERATION_PROVIDER_AUTH_FAILED' || lastAttempt.failureCode === 'NETWORK_ERROR')
+            && (lastAttempt.failureCode === 'GENERATION_PROVIDER_FAILED' || lastAttempt.failureCode === 'NETWORK_ERROR')
             && ![...failedBatchView.artifacts, ...(failedBatchView.candidates ?? [])].some(artifact => !reconciliationArtifactIds.has(artifact.artifactId) && artifact.text.trim())
             && !failedBatchView.unsavedTails?.some(tail => tail.text.trim())
           if (recovery && (recovery.operation !== 'chapter-draft'

@@ -20,7 +20,7 @@ const STAGE_COPY: Record<ModelStage, { name: Pair; scope: Pair }> = {
   },
   drafting: {
     name: ['写稿', 'Drafting', '執筆'],
-    scope: ['单章与批量写作、编辑器行内改写。', 'Chapter and batch drafting, and inline edits in the editor.', '1章ずつの執筆、一括執筆、エディター内での部分的な書き直しに使います。'],
+    scope: ['单章与批量写作、编辑器行内改写。批量写作停在写稿时，在这里换了再继续，就改用这里的。', 'Chapter and batch drafting, and inline edits in the editor. If a batch stops while drafting, change the model here, and the batch uses it when you continue.', '1章ずつの執筆、一括執筆、エディター内での部分的な書き直しに使います。一括執筆が執筆の段階で止まったときは、ここで変えてから続行すると、そのモデルを使います。'],
   },
   review: {
     name: ['审稿', 'Review', 'レビュー'],

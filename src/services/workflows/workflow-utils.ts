@@ -291,7 +291,7 @@ export async function runPostProcessPipeline(
         }
         if (stopOnFailure) {
           const reason = describeFinalizationStepError(stepError, text) ?? failureText(interfaceLocale, result.failure)
-          throw authorError(interfaceLocale, { note: note('后处理步骤失败：{label} — {reason}', 'Post-processing step failed: {label} — {reason}', '後処理の「{label}」に失敗しました。理由は「{reason}」です。', { label: authorOwned(step.label), reason: authorOwned(reason) }) })
+          throw authorError(interfaceLocale, { note: note('后处理步骤失败：{label} — {reason}', 'Post-processing step failed: {label} — {reason}', '後処理の「{label}」に失敗しました。理由は「{reason}」です。', { label: authorOwned(step.label), reason: authorOwned(reason) }) }, { cause: stepError })
         }
       }
     }

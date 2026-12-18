@@ -477,8 +477,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (!selection || typeof selection.operation !== 'string' || !/^[a-z0-9][a-z0-9:_-]{0,127}$/u.test(selection.operation)
       || !Array.isArray(selection.promptKeys) || selection.promptKeys.length === 0
       || Object.hasOwn(selection, 'parentRootActionId') && (typeof selection.parentRootActionId !== 'string' || !selection.parentRootActionId.trim())
+      || selection.replacesRunId !== undefined && !selection.batchId
       || typeof selection.uiActionNonce !== 'string' || !selection.uiActionNonce.trim() || selection.uiActionNonce.length > 256
-      || Object.keys(selection).some(key => !['operation', 'uiActionNonce', 'modelId', 'chapterNumber', 'selectedDraftIds', 'selectedFinalizedDraftIds', 'selectedBlueprintChapterNumbers', 'promptKeys', 'skillStages', 'authorInputs', 'output', 'outputOverrides', 'parentRootActionId', 'continueDirectoryOperationId', 'batchId', 'batchIntent', 'preparationId', 'finalizedCharacterContextId', 'reviewRevisionContextId', 'materialDecision', 'importSlot', 'importExecution', ...(editorInitialization ? ['editorInlineInput'] : []), ...(finalizationInitialization ? ['finalizationGenerationSlot'] : []), ...(graphInitialization ? ['graphGenerationInput', 'graphGenerationKey'] : []), ...(legacyInitialization ? ['legacyRosterKey'] : [])].includes(key))) throw new Error('GENERATION_BEGIN_INVALID')
+      || Object.keys(selection).some(key => !['operation', 'uiActionNonce', 'modelId', 'chapterNumber', 'selectedDraftIds', 'selectedFinalizedDraftIds', 'selectedBlueprintChapterNumbers', 'promptKeys', 'skillStages', 'authorInputs', 'output', 'outputOverrides', 'parentRootActionId', 'continueDirectoryOperationId', 'batchId', 'batchIntent', 'replacesRunId', 'preparationId', 'finalizedCharacterContextId', 'reviewRevisionContextId', 'materialDecision', 'importSlot', 'importExecution', ...(editorInitialization ? ['editorInlineInput'] : []), ...(finalizationInitialization ? ['finalizationGenerationSlot'] : []), ...(graphInitialization ? ['graphGenerationInput', 'graphGenerationKey'] : []), ...(legacyInitialization ? ['legacyRosterKey'] : [])].includes(key))) throw new Error('GENERATION_BEGIN_INVALID')
     if (selection.operation === 'editor-inline' && !editorInitialization) throw new Error('GENERATION_EDITOR_ADMISSION_REQUIRED')
     if (['finalized-chapter-notes', 'finalized-character-state'].includes(selection.operation) && !finalizationInitialization) throw new Error('GENERATION_FINALIZATION_ADMISSION_REQUIRED')
     if (Object.values(graphOperations).includes(selection.operation as typeof graphOperations[keyof typeof graphOperations]) && !graphInitialization) throw new Error('GENERATION_GRAPH_ADMISSION_REQUIRED')
@@ -499,7 +500,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const batch = selection.batchId ? draftEffects.readBatch(selection.batchId, deps.projectId) : undefined
     if (batch) {
       if (selection.parentRootActionId !== batch.rootHandle.rootActionId || selection.operation !== 'chapter-draft'
-        || selection.chapterNumber !== batch.nextChapterNumber || selection.batchIntent || selection.continueDirectoryOperationId
+        || selection.modelId !== batch.models.drafting || selection.chapterNumber !== batch.nextChapterNumber || selection.batchIntent || selection.continueDirectoryOperationId
         || batch.completedChapters.some(item => item.chapterNumber === selection.chapterNumber)) throw new Error('GENERATION_BATCH_PROGRESS_CONFLICT')
       const predecessor = batch.completedChapters.find(item => item.chapterNumber === selection.chapterNumber! - 1)
       if (selection.selectedDraftIds.some(id => id !== predecessor?.draftId || batch.mode !== 'draft_review')) throw new Error('GENERATION_BATCH_LINEAGE_INVALID')
@@ -571,6 +572,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         if (selection.parentRootActionId) repository.activateRootForCommittedStage(selection.parentRootActionId, binding)
       }
       if (batch) repository.activateRootForCommittedStage(batch.rootHandle.rootActionId, binding)
+      const superseding = batch?.currentChapterRunHandle?.runId === selection.replacesRunId ? selection.replacesRunId : undefined
+      if (superseding) repository.supersedeBatchChapterWithinTransaction(superseding)
       if (importAdmission?.parentRootActionId) repository.activateRootForCommittedStage(importAdmission.parentRootActionId, binding)
       if (continuation && !continuation.continuationHandle) repository.activateRootForCommittedStage(continuation.sourceHandle.rootActionId, binding)
       const budget = parentRootActionId ? repository.frozenBudget(parentRootActionId) : policy.budget
@@ -582,7 +585,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         if (rows.some(row => row.run_id !== next.runId && repository.readPlotOutline(row.run_id))) throw new Error('GENERATION_PLOT_OUTLINE_RECOVERY_REQUIRED')
       }
       if (continuation?.continuationHandle && continuation.continuationHandle.runId !== next.runId) throw new Error('GENERATION_DIRECTORY_CONTINUATION_EXISTS')
-      if (batch?.currentChapterRunHandle && batch.currentChapterRunHandle.runId !== next.runId) throw new Error('GENERATION_BATCH_RECOVERY_REQUIRED')
+      if (batch?.currentChapterRunHandle && !superseding && batch.currentChapterRunHandle.runId !== next.runId) throw new Error('GENERATION_BATCH_RECOVERY_REQUIRED')
       if (continuation && !continuation.continuationHandle) repository.bindDirectoryContinuation(continuation.operationId, handleOf(next))
       return next
       }).immediate()
@@ -1124,17 +1127,17 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const pendingCharacters = batch.completedChapters.find(chapter => chapter.characterStatePending)
     const chapterNumber = pendingCharacters?.chapterNumber ?? batch.nextChapterNumber!
     const saved = pendingCharacters ?? batch.completedChapters.find(chapter => chapter.chapterNumber === chapterNumber)
-    const stage = saved ? 'finalization' : 'drafting'
-    if (!deps.loadModel(batch.models[stage])) return { stage, chapterNumber, modelId: batch.models[stage], cause: 'model-missing' }
+    const stage = saved ? 'finalization' : 'drafting', modelId = batch.models[stage]
+    if (!deps.loadModel(modelId)) return { stage, chapterNumber, modelId, cause: 'model-missing' }
     const finalizationId = saved?.finalizationId ?? saved?.pendingFinalizationId
     const run = !saved ? batch.currentChapterRunHandle && repository.get(batch.currentChapterRunHandle.runId)
       : finalizationId && finalizations.find({ source: { finalizationId, draftId: saved.draftId, chapterNumber, contentHash: saved.contentHash }, stepKey: pendingCharacters ? 'character_cards' : 'chapter_notes' })
-    if (!run || saved && (finalizations.effectInForce(run) || modelReceipt(run.binding).modelId !== batch.models.finalization)) return undefined
+    if (!run || modelReceipt(run.binding).modelId !== modelId || saved && finalizations.effectInForce(run)) return { stage, chapterNumber, modelId, cause: 'other' }
     const receipt = latestReceipt(run)
     const finishReason = receipt?.result?.finishReason
     const unusable = saved && (finishReason === 'stop' || finishReason === 'length') && finalizationRetriesWithNewRun(run)
     const cause = finishReason === 'content_filter' ? 'content-blocked' : BATCH_STALL_CAUSE.get(receipt?.failureCode) ?? (unusable ? 'reply-unusable' : undefined)
-    return cause && { stage, chapterNumber, modelId: modelReceipt(run.binding).modelId, cause }
+    return { stage, chapterNumber, modelId, cause: cause ?? 'other' }
   }
   const listRecovery = (): GenerationRecoveryList => {
     assertCurrent()
@@ -1758,10 +1761,13 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       })
     },
     switchBatchModel: (request: { batchId: string } & GenerationBatchModelSwitch) => {
-      if (!request || Object.keys(request).some(key => !['batchId', 'stage', 'modelId'].includes(key)) || request.stage !== 'finalization') throw new Error('GENERATION_BATCH_INTENT_INVALID')
+      if (!request || Object.keys(request).some(key => !['batchId', 'stage', 'modelId'].includes(key)) || !['drafting', 'finalization'].includes(request.stage)) throw new Error('GENERATION_BATCH_INTENT_INVALID')
       const batch = readBatch(request.batchId), model = deps.loadModel(request.modelId)
       if (!model || !isGenerationModel(model)) throw new Error('GENERATION_MODEL_MISSING')
-      repository.recordBatchModels(batch.batchId, { ...repository.batchModels(batch.batchId), [request.stage]: request.modelId })
+      if (request.stage === 'drafting' && batch.currentChapterRun?.composed) throw new Error('GENERATION_BATCH_RECOVERY_REQUIRED')
+      const { finalization } = batch.models, models = request.stage === 'drafting' && !deps.loadModel(finalization)
+        ? { drafting: repository.batchModels(batch.batchId).drafting } : { ...repository.batchModels(batch.batchId), finalization }
+      repository.recordBatchModels(batch.batchId, { ...models, [request.stage]: request.modelId })
     },
     confirmBatchFinalization: (request: { batchId: string; chapterNumber: number; finalizationId: string }) => {
       const batch = readBatch(request.batchId)
