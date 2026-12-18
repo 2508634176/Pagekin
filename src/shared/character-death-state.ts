@@ -30,17 +30,27 @@ export function isAliveState(value: string, ownName = ''): boolean {
 
 const CAUSED_DEATH_WORDS = '身亡|毙命|气绝|丧命|殒命|离世|去世|病逝|溺亡|死亡'
 const CAUSED_DEATH_END = new RegExp(`(?:${CAUSED_DEATH_WORDS})$`, 'u')
-const DOUBTED_DEATH = /险些|差点|差一点|几乎|濒|传闻|据说|据传|谣传|认定|可能|或许|看样子|八成|(?<![惊惶])恐(?![怖吓慌])|似乎|大概|估计|预计|预估|预料|预测|预期|推算|推测|临床|一度|仿佛|宛如|如同|犹如|恢复|复苏|脱险|转危为安|化险为夷|好转|痊愈|康复|(?:^|[，。；、,;.!！\s])(?:若|倘)|若无|若是|若非|如若|倘若|如果|假如|假设|万一|一旦|除非|否则|不然/u
+const DOUBTED_DEATH = /险些|差点|差一点|几乎|濒|传闻|据说|据传|谣传|认定|可能|或许|看样子|八成|(?<![惊惶])恐(?![怖吓慌])|似乎|大概|估计|预计|预估|预料|预测|预期|推算|推测|临床|一度|仿佛|宛如|如同|犹如|恢复|复苏|脱险|转危为安|化险为夷|好转|痊愈|康复|(?:^|[，。；、,;.!！\s])(?:若|倘)|若无|若是|若非|如无|如非|如若|倘若|如果|假如|假设|万一|一旦|除非|否则|不然/u
+const DOUBTED_DEATH_GLOBAL = new RegExp(DOUBTED_DEATH.source, 'gu')
 const NON_FACTUAL_CLAUSE = /(?:[一二三四五六七八九十百千万两\d]+|[几数半])[日天月年]内|(?<![宴大集商帮教协约机误体领理学开赴])会|(?<![大老主副偏战猛名残败敌叛降中上少女小武悍宿守])将(?![军领士官近])|(?<![主重必次首紧关机纲提])要(?![害点塞道紧求])|随时|迟早|早晚|害怕|畏惧|恐惧|担心|担忧|忧虑|避免|幸免|免于|免遭|免受|免死|免得|逃过|躲过|避开|躲避|逃避|逃脱|摆脱|防止|阻止|制止|面临|临近|逼近|接近|等待|走向|步向|迈向|滑向|坠向/u
 const MAJOR_CLAUSE_BREAK = /[，。；,;.!！：:（(\n]/u
 const CAUSE_WORDS = /(?<![再若倘如拒终永毫决绝从])不治(?![疗愈好罪之])|(?<![再若倘如])(?:流血|血流)不止|(?:高烧|高热)(?:持续|连日|数日|多日|(?:[一二三四五六七八九十百千万两\d]+|[几数半])[日天夜周月])?[未不]退(?![缩步让却])/gu
 
+function ownNameSplitsDoubt(raw: string, ownName: string): boolean {
+  if (!ownName || !raw.startsWith(ownName) || /^[\s：:，,]/u.test(raw.slice(ownName.length))) return false
+  for (const match of raw.matchAll(DOUBTED_DEATH_GLOBAL)) {
+    const start = match.index ?? 0
+    const end = start + match[0].length
+    if ((start < ownName.length && end > ownName.length) || (ownName.length === 1 && start === 0)) return true
+  }
+  return false
+}
+
 export function writesCausedDeath(value: string, ownName = ''): boolean {
   const raw = value.trim()
   const stripped = withoutOwnName(raw, ownName)
-  const separated = ownName !== '' && raw.startsWith(ownName) && /^[\s：:，,]/u.test(raw.slice(ownName.length))
   const text = stripped.replace(CAUSE_WORDS, '')
-  return !UNCERTAIN.test(text) && !DOUBTED_DEATH.test(stripped) && (separated || !DOUBTED_DEATH.test(raw))
+  return !UNCERTAIN.test(text) && !DOUBTED_DEATH.test(stripped) && !ownNameSplitsDoubt(raw, ownName)
     && text.split(MAJOR_CLAUSE_BREAK).some(major => {
       const clause = major.trim()
       return !NON_FACTUAL_CLAUSE.test(clause) && clause.split('、').some(part => CAUSED_DEATH_END.test(part.trim()))
