@@ -13,6 +13,7 @@ import { CURRENT_REVIEW_REPORT_VERSION, findPreviousChapterItems, readReviewRepo
 import { buildFrozenReviewReport } from '../../src/shared/review-follow-up'
 import { readReviewProof } from '../../src/shared/review-proof'
 import { buildReviewCycleRecheckReport, isNoopRevision, isReviewCycleRecheckVersion, recheckCommitPolicy } from '../../src/shared/review-cycle'
+import { appliedReviewNotes, buildParagraphRevision } from '../../src/shared/paragraph-revision'
 import { countDraftUnits } from '../../src/shared/draft-units'
 import { assertMateriallyCompleteRevision } from '../../src/services/workflows/commands/refinement-completeness'
 import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
@@ -24,7 +25,7 @@ import { captureReviewRevisionContext, reviewRevisionRequest, REVIEW_REVISION_OP
 type ArtifactRef = ReviewGenerationCommitRequest['artifact']
 interface Effect extends StoredReviewReportRule {
   kind: 'review' | 'revision'; id: number; index: number; contentHash: string; contextHash: string
-  artifact: ArtifactRef; compositionHash?: string
+  artifact: ArtifactRef; compositionHash?: string; patchVersion?: 1
 }
 interface AttemptRow { attempt_id: string; run_id: string; usage_receipt_json: string }
 const handleOf = (run: DurableGenerationRun): MainGenerationRunHandle => ({ projectId: run.binding.projectId,
@@ -112,11 +113,36 @@ export class ReviewRevisionGeneration {
       || effect.kind !== (context.operation === 'review-chapter' ? 'review' : 'revision')) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
     const row = effect.kind === 'review' ? ReviewRepository.getFull(effect.id, this.db) : RevisionRepository.getFull(effect.id, this.db)
     const index = row && ('reviewIndex' in row ? row.reviewIndex : row.revisionIndex)
+    const isPatchRevision = effect.kind === 'revision' && effect.patchVersion === 1
+    if (effect.patchVersion !== undefined && !isPatchRevision) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
     const composition = effect.kind === 'revision' ? this.runs.readVisibleComposition(run.runId) : undefined
-    const body = effect.kind === 'review' ? this.reviewBody(run, effect.artifact, rule) : composition?.text.trim()
+    if (isPatchRevision && (effect.compositionHash !== undefined || composition !== null)) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
+    let body: string | undefined
+    if (effect.kind === 'review') {
+      body = this.reviewBody(run, effect.artifact, rule)
+    } else if (isPatchRevision) {
+      const snapshot = context.confirmation?.snapshot
+      if (context.operation !== 'refine-from-review' || !snapshot) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
+      try {
+        const built = buildParagraphRevision({
+          source: context.source.content,
+          rawOutput: proof.artifact.text,
+          appliedNotesCount: appliedReviewNotes(snapshot).length,
+          authorGuidance: snapshot.authorGuidance,
+          wordsPerChapter: reviewWordsPerChapter(context),
+          uiLocale: context.uiLocale,
+        })
+        if (built.kind !== 'patched') throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
+        body = built.content
+      } catch {
+        throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
+      }
+    } else {
+      body = composition?.text.trim()
+    }
     if (!row || row.baseDraftId !== context.source.id || index !== effect.index || !isDeepStrictEqual(row.sourceDraft, context.source)
       || effect.contentHash !== textHash(row.content) || row.content !== body
-      || effect.kind === 'revision' && (composition?.algorithm !== 'visible-append-v1' || composition.textHash !== effect.compositionHash
+      || effect.kind === 'revision' && !isPatchRevision && (composition?.algorithm !== 'visible-append-v1' || composition.textHash !== effect.compositionHash
         || composition.artifactIds.at(-1) !== effect.artifact.artifactId)) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
     const revisionStatus = 'status' in row ? row.status as ReviewRevisionCommitReceipt['revisionStatus'] : undefined
     if (revisionStatus && !['pending', 'merged', 'discarded'].includes(revisionStatus)) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
@@ -198,7 +224,7 @@ export class ReviewRevisionGeneration {
     if (selection.operation !== context.operation || selection.chapterNumber !== context.source.chapterNumber
       || !isDeepStrictEqual(selection.promptKeys, [prompt]) || !isDeepStrictEqual(selection.skillStages, [context.operation === 'review-chapter' ? 'review' : 'refinement'])
       || selection.outputOverrides !== undefined || selection.batchId !== undefined || selection.continueDirectoryOperationId !== undefined
-      || selection.output !== (context.operation === 'review-chapter' ? 'structured-data' : 'visible-text')
+      || selection.output !== (context.operation === 'refine-draft' ? 'visible-text' : 'structured-data')
       || !isDeepStrictEqual(selection.selectedDraftIds, finalized ? [] : [context.source.id])
       || !isDeepStrictEqual(selection.selectedFinalizedDraftIds, finalized ? [context.source.id] : [])
       || !isDeepStrictEqual(selection.authorInputs, [{ id: 'review-revision-context', text: JSON.stringify(context) }])
@@ -270,12 +296,57 @@ export class ReviewRevisionGeneration {
     }).immediate()
   }
   commitRevision(request: RevisionGenerationCommitRequest, assertSources: (handle: MainGenerationRunHandle) => void): ReviewRevisionCommitReceipt {
-    if (!request || Object.keys(request).some(key => !['contextId', 'handle', 'expectedCompositionHash'].includes(key))) throw new Error('GENERATION_REVIEW_COMMIT_INVALID')
+    const isPatchRequest = Boolean(request && 'artifact' in request && request.artifact !== undefined)
+    const allowedKeys = isPatchRequest ? ['contextId', 'handle', 'artifact'] : ['contextId', 'handle', 'expectedCompositionHash']
+    if (!request || Object.keys(request).some(key => !allowedKeys.includes(key))) throw new Error('GENERATION_REVIEW_COMMIT_INVALID')
     return this.db.transaction(() => {
       const run = this.requireRun(request.handle), context = this.context(run), saved = this.saved(run)
       if (context.operation === 'review-chapter') throw new Error('GENERATION_REVIEW_COMMIT_INVALID')
+      if ('artifact' in request) {
+        if (context.operation !== 'refine-from-review' || run.binding.sourceManifest.outputContract !== 'structured-data') {
+          throw new Error('GENERATION_REVIEW_COMMIT_INVALID')
+        }
+        if (saved) {
+          if (saved.effect.patchVersion !== 1 || !isDeepStrictEqual(saved.effect.artifact, request.artifact)) {
+            throw new Error('GENERATION_REVIEW_COMMIT_CONFLICT')
+          }
+          return saved.receipt
+        }
+        this.assertPrepared(request.contextId, run); assertSources(request.handle)
+        const proof = this.proveArtifact(run, request.artifact)
+        const snapshot = context.confirmation?.snapshot
+        if (!snapshot) throw new Error('GENERATION_REVIEW_COMMIT_INVALID')
+        const built = buildParagraphRevision({
+          source: context.source.content,
+          rawOutput: proof.artifact.text,
+          appliedNotesCount: appliedReviewNotes(snapshot).length,
+          authorGuidance: snapshot.authorGuidance,
+          wordsPerChapter: reviewWordsPerChapter(context),
+          uiLocale: context.uiLocale,
+        })
+        if (built.kind !== 'patched') throw new Error('GENERATION_REVIEW_REVISION_NOOP')
+        const content = built.content
+        const result = RevisionRepository.replacePending({ baseDraftId: context.source.id,
+          revisionType: 'review-fix',
+          reviewSourceId: context.confirmation!.reviewSourceId,
+          userPrompt: snapshot.authorGuidance,
+          content, wordCount: countDraftUnits(content), expectedSource: context.source }, this.db)
+        const receipt = this.record(run, request.artifact, { kind: 'revision', id: result.id, index: result.revisionIndex,
+          contentHash: textHash(content), patchVersion: 1 })
+        const cycle = this.db.prepare('SELECT cycle_id,root_action_id FROM review_cycles WHERE review_id=?')
+          .get(snapshot.sourceReviewId) as { cycle_id: string; root_action_id: string } | undefined
+        if (!cycle) throw new Error('REVIEW_CYCLE_INPUT_INVALID')
+        ReviewCycleRepository.attachGeneratedRevision({ cycleId: cycle.cycle_id, rootActionId: cycle.root_action_id,
+          confirmationReviewId: context.confirmation!.reviewSourceId,
+          confirmationContentHash: textHash(context.confirmation!.content), revisionId: result.id,
+          revisionContentHash: textHash(content) }, this.db)
+        return receipt
+      }
+      if (run.binding.sourceManifest.outputContract === 'structured-data') throw new Error('GENERATION_REVIEW_COMMIT_INVALID')
       if (saved) {
-        if (saved.effect.compositionHash !== request.expectedCompositionHash) throw new Error('GENERATION_REVIEW_COMMIT_CONFLICT')
+        if (saved.effect.patchVersion !== undefined || saved.effect.compositionHash !== request.expectedCompositionHash) {
+          throw new Error('GENERATION_REVIEW_COMMIT_CONFLICT')
+        }
         return saved.receipt
       }
       this.assertPrepared(request.contextId, run); assertSources(request.handle)
@@ -307,6 +378,13 @@ export class ReviewRevisionGeneration {
       return receipt
     }).immediate()
   }
+  acknowledgeNoop(handle: MainGenerationRunHandle): void {
+    const run = this.requireRun(handle), context = this.context(run)
+    if (context.operation !== 'refine-from-review' || run.binding.sourceManifest.outputContract !== 'structured-data') {
+      throw new Error('GENERATION_REVIEW_COMMIT_INVALID')
+    }
+    this.runs.recordRevisionNoopAcknowledged(run.runId)
+  }
   private sourceDeleted(draftId: number): boolean {
     const status = this.db.prepare('SELECT status FROM drafts_all WHERE id=?').pluck().get(draftId) as string | undefined
     return status === undefined
@@ -326,20 +404,64 @@ export class ReviewRevisionGeneration {
       return attempt ? this.runs.receipt(attempt).result?.finishReason ?? null : null
     }
     const lastCompositionFinishReason = finish(last), latestArtifactFinishReason = finish(latestArtifact?.artifactId)
+    const latestArtifactAttemptId = latestArtifact
+      ? this.db.prepare('SELECT attempt_id FROM generation_artifacts WHERE artifact_id=?').pluck().get(latestArtifact.artifactId) as string | undefined
+      : undefined
+    const latestArtifactPurpose = latestArtifactAttemptId
+      ? String(JSON.parse(this.attempts(run.runId).find(row => row.attempt_id === latestArtifactAttemptId)?.usage_receipt_json ?? '{}').purpose ?? 'unknown')
+      : undefined
     const attemptedPurposes = this.attempts(run.runId).map(row => JSON.parse(row.usage_receipt_json).purpose ?? 'unknown')
     const materialDecision = run.binding.sourceManifest.materialDecision as MaterialDecisionReceipt | undefined
+    const outputContract: 'visible-text' | 'structured-data' = run.binding.sourceManifest.outputContract === 'structured-data'
+      ? 'structured-data' : 'visible-text'
     let canResume = current
+    let allSkipped = false
     if (!saved && context.operation === 'review-chapter' && latestArtifactFinishReason === 'length'
       && attemptedPurposes.filter(purpose => purpose === 'review-chapter').length >= REVIEW_REQUESTS_PER_PURPOSE
       && !attemptedPurposes.includes('review-chapter-rebuild')) canResume = false
-    if (!saved && context.operation !== 'review-chapter' && composition && lastCompositionFinishReason === 'stop') {
+    if (!saved && context.operation === 'refine-from-review' && outputContract === 'structured-data') {
+      const primaryCount = attemptedPurposes.filter(purpose => purpose === 'refine-from-review').length
+      const rebuildCount = attemptedPurposes.filter(purpose => purpose === 'refine-from-review-rebuild').length
+      if (latestArtifact && latestArtifactFinishReason === 'stop') {
+        const snapshot = context.confirmation?.snapshot
+        if (!snapshot) {
+          canResume = false
+        } else {
+          try {
+            const built = buildParagraphRevision({
+              source: context.source.content,
+              rawOutput: latestArtifact.text,
+              appliedNotesCount: appliedReviewNotes(snapshot).length,
+              authorGuidance: snapshot.authorGuidance,
+              wordsPerChapter: reviewWordsPerChapter(context),
+              uiLocale: context.uiLocale,
+            })
+            if (built.kind === 'all-skipped') {
+              canResume = false
+              allSkipped = true
+            }
+          } catch {
+            if (latestArtifactPurpose === 'refine-from-review-rebuild' || rebuildCount >= REVIEW_REQUESTS_PER_PURPOSE) {
+              canResume = false
+            }
+          }
+        }
+      } else if (latestArtifactFinishReason === 'length') {
+        if (attemptedPurposes.includes('refine-from-review-rebuild')) {
+          if (rebuildCount >= REVIEW_REQUESTS_PER_PURPOSE) canResume = false
+        } else if (primaryCount >= REVIEW_REQUESTS_PER_PURPOSE) {
+          canResume = false
+        }
+      }
+    }
+    if (!saved && context.operation !== 'review-chapter' && outputContract === 'visible-text' && composition && lastCompositionFinishReason === 'stop') {
       try {
         assertMateriallyCompleteRevision(context.source.content, composition.text, reviewWordsPerChapter(context), context.uiLocale)
         if (isNoopRevision(context.source.content, composition.text.trim())) canResume = false
       } catch { canResume = false }
     }
     return { handle: handleOf(run), context: structuredClone(context), modelId: (run.binding.sourceManifest.modelReceipt as { modelId: string }).modelId,
-      sourceStatus: current ? 'current' : 'conflict', canResume, ...(saved ? { saved } : {}),
+      sourceStatus: current ? 'current' : 'conflict', canResume, outputContract, ...(allSkipped ? { allSkipped: true as const } : {}), ...(saved ? { saved } : {}),
       ...(canResume && !saved ? this.resumable(run) : {}), ...(composition ? { composition } : {}),
       lastCompositionFinishReason, ...(latestArtifact ? { latestArtifact, latestArtifactFinishReason } : {}), attemptedPurposes,
       ...(materialDecision ? { boundPrompt: { hash: materialDecision.promptHash, dispatched: this.runs.hasNonCancelledAttempt(run.runId) } } : {}) }

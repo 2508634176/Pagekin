@@ -31,6 +31,7 @@ import { GenerationRunRepository, textHash } from '../../repositories/generation
 import { ReviewChapterCommand } from '../../../src/services/workflows/commands/review-chapter.command'
 import { RefineDraftCommand } from '../../../src/services/workflows/commands/refine-draft.command'
 import { RefineFromReviewCommand } from '../../../src/services/workflows/commands/refine-from-review.command'
+import { ipc } from '../../../src/services/ipc-client'
 import { createReviewRevisionRecoveryWorkflow } from '../../../src/services/workflows/review-revision-recovery-workflow'
 import { createHumanConfirmedReviewSnapshot, serializeHumanConfirmedReviewSnapshot } from '../../../src/shared/human-confirmed-review'
 import type { KnowledgeUse } from '../../../src/shared/knowledge-use'
@@ -42,6 +43,10 @@ import { displayedErrorMessage } from '../../../src/i18n/app-errors'
 const CHAPTER = 3
 const prose = (light: string) => Array.from({ length: 12 }, (_, index) => `林岚登上北塔第${index + 1}层，${light}照亮石阶，她记下墙上第${index + 1}道刻痕，又继续往上走。`).join('\n\n')
 const SOURCE = prose('灯火'), REVISED = prose('月光')
+const PATCH_REVISED = JSON.stringify({
+  edits: REVISED.split('\n\n').map((text, index) => ({ p: index + 1, op: 'replace', text, for: [1] })),
+})
+const replyFor = (operation: ReviewRevisionOperation) => operation === 'review-chapter' ? REPORT : operation === 'refine-from-review' ? PATCH_REVISED : REVISED
 const REPORT = JSON.stringify({ summary: '逐项核对', items: [{ category: '连贯性', severity: 'pass', description: '正文与计划相符。' }],
   goalReviews: [{ id: 'ch3:keyEvents:1', status: 'met', description: '已经登塔。', evidence: [{ quote: '灯火照亮石阶，她记下墙上第1道刻痕' }] }] })
 const history = (chapter: number) => Array.from({ length: chapter === 1 ? 200 : 40 }, (_, index) => `第${chapter}章第${index + 1}段：陈伯守着南堤，把第${index + 1}根断绳收进木箱，天亮后交给渡口。`).join('\n\n')
@@ -139,7 +144,8 @@ async function stopAt(operation: ReviewRevisionOperation, channel: string, answe
 
 async function resume() {
   const workflow = await createReviewRevisionRecoveryWorkflow(session, handle!)
-  replies = [workflow.backgroundNotice?.stage === 'review' ? REPORT : REVISED]
+  const recovery = await ipc.invokeWithProjectSession(session, 'review-revision:read-recovery', { handle: handle! })
+  replies = [replyFor(recovery.context.operation)]
   await workflow.steps[0]!.executor({} as never, context(), callbacks)
 }
 
@@ -176,7 +182,7 @@ afterEach(() => {
 const PROMPTS: Record<ReviewRevisionOperation, string> = {
   'review-chapter': '1f96ace0e9145f716935658d5c13cbbcf6db02a2a394e563494494732a090814',
   'refine-draft': 'c156e9ec7203b8e837437f3ea9be43c7dcf9ab21909c40c5c442a72c1f1a8f2b',
-  'refine-from-review': '4c729816b275331767f0a3918ba354674a86514054963526120b85c897047ecd',
+  'refine-from-review': '4ed0c7dc59b9deddecf05f843b3272ce553b5d10969883aafe0ce6ae700f75ee',
 }
 
 describe('升级前开出的审修运行，恢复后提示词一字不变（#1312）', () => {
@@ -198,7 +204,7 @@ describe('升级前开出的审修运行，恢复后提示词一字不变（#131
 
 async function finish(operation: ReviewRevisionOperation) {
   const command = await commandFor(operation)
-  replies = [operation === 'review-chapter' ? REPORT : REVISED]
+  replies = [replyFor(operation)]
   return command.execute({ step: {}, context: context(), callbacks })
 }
 const savedCount = () => getProjectDb()!.prepare('SELECT (SELECT count(*) FROM reviews) + (SELECT count(*) FROM revisions)').pluck().get() as number
@@ -229,12 +235,12 @@ describe.each(OPERATIONS)('%s 会查作者的创作资料（#1312）', operation
   })
 
   const commit = operation === 'review-chapter' ? 'review-revision:commit-review' : 'review-revision:commit-revision'
-  const stopBeforeSaving = () => stopAt(operation, commit, [operation === 'review-chapter' ? REPORT : REVISED])
+  const stopBeforeSaving = () => stopAt(operation, commit, [replyFor(operation)])
 
   it.each([['还没绑材料收据', 'generation:bind-material-decision'], ['绑了收据还没发出', 'generation:execute'], ['写完还没保存', commit]])(
     '%s就停下，途中删掉被用到的资料，点继续时作者看到资料有变动，不保存结果', async (_kind, channel) => {
       const documentId = await importMaterial(FERRY)
-      await stopAt(operation, channel, [operation === 'review-chapter' ? REPORT : REVISED])
+      await stopAt(operation, channel, [replyFor(operation)])
       reopenApp()
       const before = savedCount()
       await (await knowledgeBaseLoader.load()).removeDocument(documentId, session.projectPath)
@@ -263,7 +269,7 @@ describe.each(OPERATIONS)('%s 会查作者的创作资料（#1312）', operation
   it('保存前原稿被改，资料没变，作者看到的是原稿变了', async () => {
     await importMaterial(FERRY)
     const command = await commandFor(operation), before = savedCount()
-    replies = [operation === 'review-chapter' ? REPORT : REVISED]
+    replies = [replyFor(operation)]
     beforeInvoke = channel => {
       if (channel === commit) getProjectDb()!.prepare('UPDATE contents SET body=? WHERE id=(SELECT content_id FROM drafts_all WHERE id=?)').run('作者刚改过的原稿', draftId())
     }
@@ -322,7 +328,7 @@ it('合并后的定向复验不查资料（#1312）', async () => {
   const confirmedReviewContent = serializeHumanConfirmedReviewSnapshot(createHumanConfirmedReviewSnapshot({ sourceReviewId: 1, sourceDraft: source, summary: '', authorGuidance: '',
     items: [{ category: '本章目标', severity: 'error', description: '林岚登上北塔\n还没到塔顶。', quote, goalId: 'ch3:keyEvents:1', decision: 'apply', origin: 'ai' }] })!)
   const { id: reviewSourceId } = ReviewRepository.create({ baseDraftId: id, content: confirmedReviewContent, expectedSource: source }, getProjectDb()!)
-  replies = [REVISED]
+  replies = [PATCH_REVISED]
   await new RefineFromReviewCommand({ ...params, reviewSourceId, confirmedReviewContent }).execute({ step: {}, context: context(), callbacks })
   RevisionRepository.mergeIntoDraft({ revisionId: 1, targetDraftId: id, expectedDraftContent: SOURCE, mergedContent: REVISED, wordCount: REVISED.length }, getProjectDb()!)
   const cycle = getProjectDb()!.prepare("SELECT cycle_id AS id, merged_hash AS mergedHash FROM review_cycles WHERE revision_status='merge-committed'").get() as { id: string; mergedHash: string }

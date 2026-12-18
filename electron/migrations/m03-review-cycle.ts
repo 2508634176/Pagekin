@@ -9,7 +9,8 @@ import { buildReviewCycleRecheckReport, classifyFindingEvidenceChange, isReviewC
 import { parseHumanConfirmedReviewSnapshot, type HumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
 import { composeVisibleContinuation } from '../../src/shared/visible-continuation'
 import { splitDraftReply } from '../../src/shared/draft-visible-text'
-import type { ReviewRevisionContext } from '../../src/shared/review-revision-generation'
+import { appliedReviewNotes, buildParagraphRevision } from '../../src/shared/paragraph-revision'
+import { reviewWordsPerChapter, type ReviewRevisionContext } from '../../src/shared/review-revision-generation'
 import type { DamagedReviewCycle } from '../../src/shared/damaged-review-cycle'
 import { unverifiedReviewSource, readReviewProof } from '../../src/shared/review-proof'
 import { SchemaMigrationError, type MigrationImplementation, type SchemaReader } from './registry'
@@ -179,8 +180,11 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
     || stored.contentHash !== expected.contentHash || !HASH.test(String(stored.contextHash))) return false
   const rule = readReviewReportRule(stored, Boolean(expected.recheck))
   if (!rule) return false
+  const isPatchRevision = expected.kind === 'revision' && stored.patchVersion === 1
   const allowed = expected.kind === 'revision'
-    ? ['artifact', 'compositionHash', 'contentHash', 'contextHash', 'id', 'index', 'kind']
+    ? isPatchRevision
+      ? ['artifact', 'contentHash', 'contextHash', 'id', 'index', 'kind', 'patchVersion']
+      : ['artifact', 'compositionHash', 'contentHash', 'contextHash', 'id', 'index', 'kind']
     : ['artifact', 'contentHash', 'contextHash', 'id', 'index', 'kind', ...Object.keys(rule).sort()]
   if (Object.keys(stored).sort().join() !== allowed.join()) return false
   const binding = JSON.parse(row.binding_json) as Record<string, unknown>
@@ -246,44 +250,64 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
     if (hash(rebuilt) !== expected.contentHash) return false
   }
   if (expected.kind === 'revision') {
-    const composition = usage.visibleComposition as Record<string, unknown> | undefined
-    const sources = composition?.sources as unknown[] | undefined, artifactIds = composition?.artifactIds
-    if (!HASH.test(String(stored.compositionHash)) || stored.compositionHash !== expected.contentHash
-      || composition?.algorithm !== 'visible-append-v1' || composition.textHash !== stored.compositionHash
-      || !Array.isArray(artifactIds) || artifactIds.length < 1 || artifactIds.length > 32
-      || new Set(artifactIds).size !== artifactIds.length || artifactIds.at(-1) !== artifactRef.artifactId
-      || !Array.isArray(sources) || JSON.stringify(sources.at(-1)) !== JSON.stringify(artifactRef)) return false
-    let composed = '', previousOrdinal = -1
-    const rebuiltSources: unknown[] = []
-    for (const artifactId of artifactIds) {
-      if (!nonempty(artifactId)) return false
-      const candidate = db.prepare(`SELECT a.attempt_id,a.run_id,a.status,a.artifact_json,a.revision,t.rowid AS ordinal,
-          t.attempt_json,t.usage_receipt_json FROM generation_artifacts a JOIN generation_attempts t ON t.attempt_id=a.attempt_id
-          WHERE a.artifact_id=? AND t.run_id=a.run_id AND t.root_action_id=?`).get(artifactId, row.root_action_id) as { attempt_id: string; run_id: string; status: string; artifact_json: string;
-            revision: number; ordinal: number; attempt_json: string; usage_receipt_json: string } | undefined
-      if (!candidate || candidate.run_id !== row.run_id || candidate.status === 'discarded' || candidate.ordinal <= previousOrdinal) return false
-      const visible = JSON.parse(candidate.artifact_json) as Record<string, unknown>
-      const physical = JSON.parse(candidate.attempt_json) as Record<string, unknown>
-      const candidateUsage = JSON.parse(candidate.usage_receipt_json) as Record<string, unknown>
-      const candidateResult = candidateUsage.result as Record<string, unknown> | undefined
-      const candidateIdentity = candidateUsage.artifactIdentity as Record<string, unknown> | undefined
-      if (!['settled', 'unknown'].includes(String(physical.status)) || !['stop', 'length'].includes(String(candidateResult?.finishReason))
-        || typeof visible.text !== 'string' || !visible.text.trim() || hash(visible.text) !== visible.textHash
-        || visible.finalStart !== undefined && !integer(visible.finalStart)
-        || visible.artifactId !== artifactId || visible.attemptId !== candidate.attempt_id || visible.rootActionId !== row.root_action_id
-        || visible.projectId !== binding.projectId || !nonempty(visible.epoch) || visible.revision !== candidate.revision
-        || JSON.stringify(visible.fingerprint) !== JSON.stringify(binding.fingerprint)
-        || candidateIdentity?.artifactId !== artifactId || candidateIdentity.epoch !== visible.epoch
-        || JSON.stringify(candidateIdentity.fingerprint) !== JSON.stringify(visible.fingerprint)) return false
-      const { kept } = splitDraftReply({ text: visible.text, finalStart: visible.finalStart }, String(context.operation))
-      const next = rebuiltSources.length > 0 ? composeVisibleContinuation(composed, kept) : kept.trim()
-      if (!next.trim() || (rebuiltSources.length > 0
-        && (next.match(/[\p{L}\p{N}]/gu)?.length ?? 0) <= (composed.match(/[\p{L}\p{N}]/gu)?.length ?? 0))) return false
-      composed = next; previousOrdinal = candidate.ordinal
-      rebuiltSources.push({ artifactId, revision: visible.revision, textHash: visible.textHash })
+    if (isPatchRevision) {
+      if (usage.visibleComposition !== undefined) return false
+      const frozen = context as unknown as ReviewRevisionContext
+      const confirmationSnapshot = frozen.confirmation?.snapshot
+      if (!confirmationSnapshot) return false
+      try {
+        const built = buildParagraphRevision({
+          source: frozen.source.content,
+          rawOutput: artifact.text as string,
+          appliedNotesCount: appliedReviewNotes(confirmationSnapshot).length,
+          authorGuidance: confirmationSnapshot.authorGuidance,
+          wordsPerChapter: reviewWordsPerChapter(frozen),
+          uiLocale: frozen.uiLocale,
+        })
+        if (built.kind !== 'patched' || hash(built.content) !== expected.contentHash) return false
+      } catch {
+        return false
+      }
+    } else {
+      const composition = usage.visibleComposition as Record<string, unknown> | undefined
+      const sources = composition?.sources as unknown[] | undefined, artifactIds = composition?.artifactIds
+      if (!HASH.test(String(stored.compositionHash)) || stored.compositionHash !== expected.contentHash
+        || composition?.algorithm !== 'visible-append-v1' || composition.textHash !== stored.compositionHash
+        || !Array.isArray(artifactIds) || artifactIds.length < 1 || artifactIds.length > 32
+        || new Set(artifactIds).size !== artifactIds.length || artifactIds.at(-1) !== artifactRef.artifactId
+        || !Array.isArray(sources) || JSON.stringify(sources.at(-1)) !== JSON.stringify(artifactRef)) return false
+      let composed = '', previousOrdinal = -1
+      const rebuiltSources: unknown[] = []
+      for (const artifactId of artifactIds) {
+        if (!nonempty(artifactId)) return false
+        const candidate = db.prepare(`SELECT a.attempt_id,a.run_id,a.status,a.artifact_json,a.revision,t.rowid AS ordinal,
+            t.attempt_json,t.usage_receipt_json FROM generation_artifacts a JOIN generation_attempts t ON t.attempt_id=a.attempt_id
+            WHERE a.artifact_id=? AND t.run_id=a.run_id AND t.root_action_id=?`).get(artifactId, row.root_action_id) as { attempt_id: string; run_id: string; status: string; artifact_json: string;
+              revision: number; ordinal: number; attempt_json: string; usage_receipt_json: string } | undefined
+        if (!candidate || candidate.run_id !== row.run_id || candidate.status === 'discarded' || candidate.ordinal <= previousOrdinal) return false
+        const visible = JSON.parse(candidate.artifact_json) as Record<string, unknown>
+        const physical = JSON.parse(candidate.attempt_json) as Record<string, unknown>
+        const candidateUsage = JSON.parse(candidate.usage_receipt_json) as Record<string, unknown>
+        const candidateResult = candidateUsage.result as Record<string, unknown> | undefined
+        const candidateIdentity = candidateUsage.artifactIdentity as Record<string, unknown> | undefined
+        if (!['settled', 'unknown'].includes(String(physical.status)) || !['stop', 'length'].includes(String(candidateResult?.finishReason))
+          || typeof visible.text !== 'string' || !visible.text.trim() || hash(visible.text) !== visible.textHash
+          || visible.finalStart !== undefined && !integer(visible.finalStart)
+          || visible.artifactId !== artifactId || visible.attemptId !== candidate.attempt_id || visible.rootActionId !== row.root_action_id
+          || visible.projectId !== binding.projectId || !nonempty(visible.epoch) || visible.revision !== candidate.revision
+          || JSON.stringify(visible.fingerprint) !== JSON.stringify(binding.fingerprint)
+          || candidateIdentity?.artifactId !== artifactId || candidateIdentity.epoch !== visible.epoch
+          || JSON.stringify(candidateIdentity.fingerprint) !== JSON.stringify(visible.fingerprint)) return false
+        const { kept } = splitDraftReply({ text: visible.text, finalStart: visible.finalStart }, String(context.operation))
+        const next = rebuiltSources.length > 0 ? composeVisibleContinuation(composed, kept) : kept.trim()
+        if (!next.trim() || (rebuiltSources.length > 0
+          && (next.match(/[\p{L}\p{N}]/gu)?.length ?? 0) <= (composed.match(/[\p{L}\p{N}]/gu)?.length ?? 0))) return false
+        composed = next; previousOrdinal = candidate.ordinal
+        rebuiltSources.push({ artifactId, revision: visible.revision, textHash: visible.textHash })
+      }
+      if (hash(composed) !== stored.compositionHash || JSON.stringify(rebuiltSources) !== JSON.stringify(sources)) return false
     }
-    if (hash(composed) !== stored.compositionHash || JSON.stringify(rebuiltSources) !== JSON.stringify(sources)) return false
-  } else if (stored.compositionHash !== undefined) return false
+  } else if (stored.compositionHash !== undefined || stored.patchVersion !== undefined) return false
   return true
 }
 function descriptor(row: FindingRow): M03FindingDescriptor {

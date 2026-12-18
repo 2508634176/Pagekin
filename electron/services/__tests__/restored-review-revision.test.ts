@@ -88,7 +88,14 @@ function ownerFor(root: string, epoch: string) {
   const owner = createMainGenerationOwner({ database: db, projectId, epoch, assertCurrent: () => {},
     leases: new ModelExecutionLeaseRegistry({ loadModel: id => id === model.id ? model : null }),
     loadModel: id => id === model.id ? model : null,
-    dispatch: async (_request, options) => { options.onVisible({ kind: 'delta', text: outputs.shift()! }); return { finishReason: 'stop', usage: null } },
+    dispatch: async (request, options) => {
+      const next = outputs.shift()!
+      const text = request.task.purpose === 'refine-from-review' && !next.trimStart().startsWith('{')
+        ? JSON.stringify({ edits: [{ p: 1, op: 'replace', text: next, for: [1] }] })
+        : next
+      options.onVisible({ kind: 'delta', text })
+      return { finishReason: 'stop', usage: null }
+    },
     transferOrigin: () => readPortableCurrentAuthority({ database: db, projectStorageRoot: storage, projectId })?.originProjectId,
     buildBinding: (selection, modelReceipt, policy) => buildGenerationSourceBinding(deps, { ...selection, projectId, epoch, modelReceipt, policy,
       outputContract: generationOutputContract(selection) }).binding,
@@ -103,7 +110,7 @@ function selection(prepared: PreparedReviewRevisionContext, nonce: string): Begi
   const review = prepared.context.operation === 'review-chapter'
   return { operation: prepared.context.operation, uiActionNonce: nonce, modelId: model.id, chapterNumber: 1,
     selectedDraftIds: [1], selectedFinalizedDraftIds: [], promptKeys: [review ? 'consistency_check' : 'refine_from_review'],
-    skillStages: [review ? 'review' : 'refinement'], output: review ? 'structured-data' : 'visible-text',
+    skillStages: [review ? 'review' : 'refinement'], output: 'structured-data',
     reviewRevisionContextId: prepared.contextId, authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(prepared.context) }],
     ...(prepared.parentRootActionId ? { parentRootActionId: prepared.parentRootActionId } : {}) }
 }
@@ -136,7 +143,7 @@ async function reviewAndConfirm(owner: Owner, db: Database.Database, draft: Draf
 }
 type Confirmed = Awaited<ReturnType<typeof reviewAndConfirm>>
 
-async function startRevision(owner: Owner, confirmed: Confirmed, output = revised) {
+async function startRevision(owner: Owner, confirmed: Confirmed, _output = revised) {
   const prepared = owner.prepareReviewRevision({ operation: 'refine-from-review', draftId: 1,
     expectedDraft: expectedDraft(confirmed.draft),
     reviewSourceId: confirmed.confirmationId, confirmedReviewContent: confirmed.content, authorInputs: [], uiLocale: 'zh-CN' })
@@ -145,10 +152,10 @@ async function startRevision(owner: Owner, confirmed: Confirmed, output = revise
   owner.bindMaterialDecision(view.handle, materialDecision('只修复门闩', [{ sourceId: `review:confirmed:${confirmed.confirmationId}`,
     revision: confirmed.confirmationId, contentHash: textHash(brief), category: 'author', required: true, units: Buffer.byteLength(brief) }]))
   await owner.execute({ handle: view.handle, invocationNonce: 'revision-run',
-    task: { purpose: 'refine-from-review', output: 'visible-text', messages: [{ role: 'user', content: '只修复门闩' }] } })
+    task: { purpose: 'refine-from-review', output: 'structured-data', messages: [{ role: 'user', content: '只修复门闩' }] } })
   const candidate = owner.read(view.handle).candidates![0]!
-  const composition = owner.composeVisible(view.handle, [candidate.artifactId], textHash(output), 'visible-append-v1')
-  return { contextId: prepared.contextId, handle: view.handle, expectedCompositionHash: composition.textHash }
+  return { contextId: prepared.contextId, handle: view.handle,
+    artifact: { artifactId: candidate.artifactId, revision: candidate.revision, textHash: candidate.textHash } }
 }
 
 async function reviseFromConfirmation(owner: Owner, confirmed: Confirmed, output = revised) {

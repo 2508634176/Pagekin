@@ -22,6 +22,7 @@ import { SummaryRepository } from '../repositories/summary-repository'
 import { ConsistencyExemptionRepository } from '../repositories/consistency-exemption-repository'
 import { ReviewRepository } from '../repositories/review-repository'
 import { ReviewCycleRepository } from '../repositories/review-cycle-repository'
+import { readRevisionSkippedNotes } from '../repositories/revision-repository'
 import { GenerationRunRepository, textHash } from '../repositories/generation-run-repository'
 
 export const REVIEW_REVISION_OPERATIONS = ['review-chapter', 'refine-draft', 'refine-from-review'] as const
@@ -64,8 +65,11 @@ function followUpOf(db: Database.Database, cycleId: string, source: ExpectedDraf
   writingLanguage: WritingLanguage): ReviewFollowUp {
   const previous = ReviewCycleRepository.mergedCycle(cycleId, db)
   if (!previous || previous.draftId !== source.id) throw new Error('GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE')
+  const skippedNotes = readRevisionSkippedNotes(db, previous.revisionId)
+  const skippedByItemIndex = skippedNotes ? new Map(skippedNotes.map(item => [item.itemIndex, item.reason])) : undefined
   const followUp = planReviewFollowUp({ cycleId, confirmed: previous.confirmation.items, previousGoals: previous.goals,
-    frozenGoals, writingLanguage, before: previous.sourceContent, after: source.content })
+    frozenGoals, writingLanguage, before: previous.sourceContent, after: source.content,
+    ...(skippedByItemIndex ? { skippedByItemIndex } : {}) })
   if (!followUp) throw new Error('GENERATION_REVIEW_FOLLOW_UP_UNCHANGED')
   return followUp
 }

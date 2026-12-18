@@ -740,18 +740,22 @@ function projectReviewUsage(value: unknown): Record<string, unknown> | null {
   }
   const segment = projectReviewSegment(usage)
   const effect = object(usage.reviewRevisionEffect, [
-    'kind', 'id', 'index', 'contentHash', 'contextHash', 'artifact', 'compositionHash', 'reportVersion', 'previousChapterItems',
+    'kind', 'id', 'index', 'contentHash', 'contextHash', 'artifact', 'compositionHash', 'patchVersion', 'reportVersion', 'previousChapterItems',
   ])
   if (effect.kind !== 'review' && effect.kind !== 'revision') fail('PORTABLE_UNSAFE_PROJECTION')
   const rule = readReviewReportRule(effect, usage.reviewCycleRecheck !== undefined)
   if (!rule) fail('PORTABLE_UNSAFE_PROJECTION')
+  const isPatchRevision = effect.kind === 'revision' && effect.patchVersion === 1
+  if (effect.patchVersion !== undefined && !isPatchRevision) fail('PORTABLE_UNSAFE_PROJECTION')
+  if (isPatchRevision && (effect.compositionHash !== undefined || usage.visibleComposition !== undefined)) fail('PORTABLE_UNSAFE_PROJECTION')
+  if (effect.kind === 'review' && effect.compositionHash !== undefined) fail('PORTABLE_UNSAFE_PROJECTION')
   const projected: Record<string, unknown> = {
     ...segment,
     reviewRevisionEffect: { kind: effect.kind, id: safeInteger(effect.id, 1), index: safeInteger(effect.index, 1),
       contentHash: contentHash(effect.contentHash), contextHash: contentHash(effect.contextHash),
       artifact: projectReviewArtifactRef(effect.artifact),
       ...rule,
-      ...(effect.kind === 'revision' ? { compositionHash: contentHash(effect.compositionHash) } : {}) },
+      ...(isPatchRevision ? { patchVersion: 1 } : effect.kind === 'revision' ? { compositionHash: contentHash(effect.compositionHash) } : {}) },
   }
   if (usage.visibleComposition !== undefined) {
     const composition = object(usage.visibleComposition, ['algorithm', 'textHash', 'artifactIds', 'sources'])

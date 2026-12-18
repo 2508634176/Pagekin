@@ -1154,6 +1154,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       review: (handle: MainGenerationRunHandle) => {
         const recovery = readReviewRevisionRecovery(handle)
         const view = viewOf(requireRun(handle))
+        if (!tailedRuns.has(handle.runId) && recovery.allSkipped && repository.revisionNoopAcknowledged(handle.runId)) return
         if (tailedRuns.has(handle.runId) || reviewCanResume(view, recovery) || (view.candidates ?? view.artifacts).some(hasText)) list.reviews.push({ view, recovery })
       },
       editor: (handle: MainGenerationRunHandle) => {
@@ -1740,6 +1741,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     isReviewRevisionSaved: (handle: MainGenerationRunHandle) => reviewRevisions.isSaved(handle),
     commitReview: (request: ReviewGenerationCommitRequest) => reviewRevisions.commitReview(request, assertSourcesCurrent),
     commitRevision: (request: RevisionGenerationCommitRequest) => reviewRevisions.commitRevision(request, assertSourcesCurrent),
+    acknowledgeReviewRevisionNoop: (handle: MainGenerationRunHandle) => reviewRevisions.acknowledgeNoop(handle),
     readReviewRevisionRecovery, listRecovery, findBlueprintRecovery, setRecoveryAbandoned,
     readContext, knowledgeInPrompt: readKnowledgeInPrompt, readBatch, prepareDraftContext, preparedKnowledge, draftPreparationBinding, retryDraftShortOutline,
     beginBatch: (request: BeginGenerationBatchRequest) => {

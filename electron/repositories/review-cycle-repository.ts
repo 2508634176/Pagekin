@@ -748,20 +748,20 @@ export class ReviewCycleRepository {
     })()
   }
 
-  static mergedCycle(cycleId: string, db: Database.Database): { rootActionId: string; draftId: number; sourceContent: string;
+  static mergedCycle(cycleId: string, db: Database.Database): { rootActionId: string; draftId: number; revisionId: number; sourceContent: string;
     confirmation: HumanConfirmedReviewSnapshot; goals: readonly ChapterGoalReviewItem[] } | null {
     if (!nonempty(cycleId)) invalid()
-    const row = db.prepare(`SELECT rc.root_action_id,r.base_draft_id,r.source_content,c.body AS report,k.body AS confirmation
+    const row = db.prepare(`SELECT rc.root_action_id,rc.revision_id,r.base_draft_id,r.source_content,c.body AS report,k.body AS confirmation
       FROM review_cycles rc JOIN reviews r ON r.id=rc.review_id JOIN contents c ON c.id=r.content_id
       JOIN reviews q ON q.id=rc.confirmation_review_id JOIN contents k ON k.id=q.content_id
-      JOIN revisions v ON v.id=rc.revision_id WHERE rc.cycle_id=? AND rc.revision_status='merge-committed' AND ${LATEST_MERGE}`).get(cycleId) as { root_action_id: string; base_draft_id: number;
+      JOIN revisions v ON v.id=rc.revision_id WHERE rc.cycle_id=? AND rc.revision_status='merge-committed' AND ${LATEST_MERGE}`).get(cycleId) as { root_action_id: string; revision_id: number; base_draft_id: number;
         source_content: string | null; report: string; confirmation: string } | undefined
     if (!row || row.source_content === null) return null
     if (!verifyM03ReviewCycleById(db, cycleId)) conflict()
     const confirmation = parseHumanConfirmedReviewSnapshot(row.confirmation)
     const goalReview = parseChapterGoalReview((JSON.parse(row.report) as { goalReview?: unknown }).goalReview)
     if (!confirmation || !goalReview) conflict()
-    return { rootActionId: row.root_action_id, draftId: row.base_draft_id, sourceContent: row.source_content, confirmation, goals: goalReview.items }
+    return { rootActionId: row.root_action_id, draftId: row.base_draft_id, revisionId: row.revision_id, sourceContent: row.source_content, confirmation, goals: goalReview.items }
   }
 
   static planRecheck(cycleId: string, db: Database.Database): ReviewCycleRecheckPlan {
