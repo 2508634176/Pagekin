@@ -14,6 +14,7 @@ import { useProjectStore } from './project-store'
 import { requireIpcSuccess } from '../services/ipc-result'
 import { countDraftUnits } from '../shared/draft-units'
 import { useEditorStore } from './editor-store'
+import { hasFollowUpChanges } from '../shared/review-follow-up'
 import { startFollowUp } from '../services/workflows/review-follow-up-run'
 import { catalogNote, caughtFailure } from '../i18n/app-errors'
 import type { Failure } from '../shared/failure'
@@ -316,7 +317,7 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
 
       const receipt = merged.receipt
       const cycle = receipt?.reviewCycle
-      if (receipt && cycle && !receipt.idempotent && mergedText !== expectedDraftContent) {
+      if (receipt && cycle && !receipt.idempotent && hasFollowUpChanges(expectedDraftContent, mergedText)) {
         const mergedTab = useEditorStore.getState().tabs.find(tab => tab.projectKey === expectedProjectPath && tab.filePath === filePath)
         await startFollowUp({
           projectPath: expectedProjectPath,
