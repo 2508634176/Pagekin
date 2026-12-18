@@ -31,6 +31,7 @@ interface StateStore {
   rawFindings: StateFinding[]
   exemptions: ConsistencyExemption[]
   nodes: ContinuityNode[]
+  exemptionsLoaded: boolean
 }
 
 export interface BlueprintStateCoverage {
@@ -67,7 +68,9 @@ export function useBlueprintContinuityNotice(projectKey: string) {
     const rawFindings = await readBlueprintStateFindings(session).catch((): StateFinding[] => [])
     if (!stateReads.current.isLatest(request) || !isProjectSessionCurrent(session)) return
     if (rawFindings.length === 0) {
-      setStateStore({ session, rawFindings: [], exemptions: [], nodes: [] })
+      setStateStore(current => current && current.exemptionsLoaded && sameProjectSessionContext(current.session, session)
+        ? { ...current, rawFindings: [] }
+        : { session, rawFindings: [], exemptions: [], nodes: [], exemptionsLoaded: false })
       return
     }
     const [exemptionsResult, nodes] = await Promise.all([
@@ -79,12 +82,12 @@ export function useBlueprintContinuityNotice(projectKey: string) {
     if (!stateReads.current.isLatest(request) || !isProjectSessionCurrent(session)) return
     setStateStore(current => {
       if (!exemptionsResult.ok) {
-        if (current && sameProjectSessionContext(current.session, session)) {
+        if (current && current.exemptionsLoaded && sameProjectSessionContext(current.session, session)) {
           return { ...current, rawFindings, nodes }
         }
-        return { session, rawFindings: [], exemptions: [], nodes: [] }
+        return { session, rawFindings: [], exemptions: [], nodes: [], exemptionsLoaded: false }
       }
-      return { session, rawFindings, exemptions: exemptionsResult.list, nodes }
+      return { session, rawFindings, exemptions: exemptionsResult.list, nodes, exemptionsLoaded: true }
     })
   }, [])
 
@@ -153,7 +156,12 @@ export function useBlueprintContinuityNotice(projectKey: string) {
         visibleByChapter: new Map<number, readonly StateFinding[]>(),
       } satisfies BlueprintStateCoverage,
     }
-    if (!stateStore || stateStore.rawFindings.length === 0 || !isProjectSessionCurrent(stateStore.session)) return empty
+    if (
+      !stateStore
+      || stateStore.rawFindings.length === 0
+      || stateStore.session.leaseId !== sessionLease
+      || !isProjectSessionCurrent(stateStore.session)
+    ) return empty
     const fixedFindings = notices && sameProjectSessionContext(notices.session, stateStore.session)
       ? [...notices.byChapter.values()].flatMap(entry => entry.findings)
       : []
@@ -167,7 +175,7 @@ export function useBlueprintContinuityNotice(projectKey: string) {
         visibleByChapter: groupByChapter(visible),
       } satisfies BlueprintStateCoverage,
     }
-  }, [stateStore, notices])
+  }, [stateStore, notices, sessionLease])
 
   const exempt = async (chapterNumber: number, finding: PreflightFinding, scope: ExemptionScope) => {
     if (busy) return

@@ -35,6 +35,7 @@ let stateFindings: StateFinding[]
 let continuityNodes: ContinuityNode[]
 let latestContinuity: Record<string, unknown> | null
 let failExemptionRead = false
+let pendingStateFindings: Promise<StateFinding[]> | null = null
 let invoke: ReturnType<typeof vi.fn>
 
 function blueprint(chapterNumber: number, title: string, keyEvents: string): ChapterBlueprint {
@@ -143,7 +144,7 @@ function installIpc() {
     if (channel === 'graph-generation:execute') {
       return { run: (latestContinuity as { view: unknown }).view }
     }
-    if (channel === 'graph-generation:state-findings') return stateFindings
+    if (channel === 'graph-generation:state-findings') return pendingStateFindings ?? stateFindings
     if (channel === 'db:consistency-exemption-list') {
       if (failExemptionRead) throw new Error('DB_BUSY')
       return exemptions
@@ -195,6 +196,7 @@ beforeEach(async () => {
   continuityNodes = [ITEM_NODE, OTHER_NODE]
   latestContinuity = null
   failExemptionRead = false
+  pendingStateFindings = null
   useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
   useEditorStore.setState({ tabs: [], activeTabId: null, draftLedgers: {} })
   useStageStore.setState({ writeRequest: null })
@@ -304,6 +306,43 @@ describe('定稿后自动状态检查的蓝图与写章前界面', () => {
       await Promise.resolve()
     })
     await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+  })
+
+  it('冷启动无提醒占位后新提醒到达但豁免读取失败时按 fail-closed 隐藏，不泄露已豁免提醒', async () => {
+    stateFindings = []
+    exemptions = [{
+      stableFactKey: 'state:wenruo:keyItems',
+      reason: '温若 · 关键物品',
+      revoked: false,
+      chapterNumber: 2,
+    }]
+    await renderBlueprint(2)
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+
+    stateFindings = [ITEM_FINDING_CH2]
+    failExemptionRead = true
+    await act(async () => {
+      globalEventBus.emit('STATE_CHECK_UPDATED', { projectSession: SESSION })
+      await Promise.resolve()
+    })
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+  })
+
+  it('项目重开换了 sessionLease 后，旧租约下的状态提醒立即隐藏不闪现', async () => {
+    await renderBlueprint(2)
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).toBeVisible()
+
+    let releaseNextRead!: (findings: StateFinding[]) => void
+    pendingStateFindings = new Promise<StateFinding[]>(resolve => { releaseNextRead = resolve })
+
+    const nextSession = { ...SESSION, leaseId: 'state-check-lease-2' }
+    await act(async () => {
+      setActiveProjectSessionContext(nextSession)
+      useProjectStore.setState({ currentProject: { ...project(), sessionLease: nextSession.leaseId } })
+    })
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+
+    await act(async () => { releaseNextRead([]) })
   })
 
   it('豁免固定规则死亡提醒后，对应状态检查提醒不会反手弹出', async () => {
