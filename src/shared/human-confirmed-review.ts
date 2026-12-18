@@ -11,6 +11,7 @@ export type HumanConfirmedReviewDecision = 'apply' | 'ignore' | 'waive'
 export type HumanConfirmedReviewOrigin = 'ai' | 'author'
 const FOLLOW_UP_VERDICTS = ['fixed', 'open', 'unsure', 'skipped'] as const
 export type FollowUpItemVerdict = typeof FOLLOW_UP_VERDICTS[number]
+export const isFollowUpVerdict = (value: unknown): value is FollowUpItemVerdict => FOLLOW_UP_VERDICTS.includes(value as FollowUpItemVerdict)
 
 export interface HumanConfirmedReviewItem {
   category: string
@@ -112,7 +113,7 @@ function parseItem(value: unknown, schemaVersion: 1 | 2): HumanConfirmedReviewIt
   if (findingId === null) return null
   if (sourceChapter !== undefined && !positiveSafeInteger(sourceChapter)) return null
   if (follows === null || change !== undefined && !positiveSafeInteger(change)
-    || verdict !== undefined && !FOLLOW_UP_VERDICTS.includes(verdict as FollowUpItemVerdict)) return null
+    || verdict !== undefined && !isFollowUpVerdict(verdict)) return null
   if (schemaVersion === 1 && (findingId !== undefined || decision === 'waive')) return null
   if (decision === 'waive' && (schemaVersion !== 2 || origin !== 'ai' || findingId === undefined)) return null
 
