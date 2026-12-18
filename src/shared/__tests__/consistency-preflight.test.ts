@@ -192,6 +192,11 @@ describe('定稿后已死的人物还排在出场人物里', () => {
     expect(findBlueprintContinuityRisks([], blueprint(4), [], [body('已死', 2), body('活着', 4, author)])).toEqual([])
   })
 
+  it('采纳第 3 章的含糊状态、存到第 6 章时，第 4 章记下的死亡照样提醒', () => {
+    const nodes = [body('左肩有伤', 2), body('已死', 4), body('左肩有伤', 6, adoptedFrom(3))]
+    for (const chapter of [5, 6, 7, 8]) expect(findBlueprintContinuityRisks([], blueprint(chapter), [], nodes), `第${chapter}章`).toEqual([expect.objectContaining({ stableFactKey: 'death:4:wen' })])
+  })
+
   it('从第 3 章定稿采纳的死亡，重写第 3 章时不提醒，第 4 章起提醒', () => {
     const adopted = [body('已死', 3, adoptedFrom(3))]
     expect(findBlueprintContinuityRisks([], blueprint(3), [], adopted)).toEqual([])

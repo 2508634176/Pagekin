@@ -35,6 +35,23 @@ function keeperDies(prompt) {
   if (!id || !prompt.includes(DEATH)) return '{"updates":[]}'
   return JSON.stringify({ updates: [{ characterId: id, currentState: { physicalState: '已死，倒在灯室的钟绳旁', keyItems: '灯室钥匙留在身上' }, evidence: { text: DEATH } }] })
 }
+const UNREAD = '人物状态没读到，这次没查完。'
+
+async function failStateReads(app) {
+  const wrapped = await app.evaluate(({ ipcMain }) => {
+    const handlers = ipcMain._invokeHandlers
+    if (!(handlers instanceof Map) || !handlers.has('db:character-continuity-preflight-nodes')) return false
+    handlers.set('db:character-continuity-preflight-nodes', () => { throw new Error('DRIVE_STATES_UNREADABLE') })
+    handlers.set('db:continuity-list-before', () => [{
+      draftId: 3, chapterNumber: 3, chapterTitle: '灯室', chapterNotes: '守塔人死在灯室。',
+      source: { draftId: 3, finalizationId: 'drive-fixture', chapterNumber: 3, contentHash: 'a'.repeat(64) },
+      sourceStatus: 'current',
+      facts: [{ category: 'character-state', entities: ['守塔人'], statement: '守塔人已经死亡。', sourceChapter: 3, evidence: '守塔人倒在灯室的钟绳旁，已经没了呼吸。' }],
+    }])
+    return true
+  })
+  assert.ok(wrapped, '能在主进程里让人物状态读取失败')
+}
 
 const card = page => page.getByRole('region', { name: '第 4 章蓝图' })
 const save = page => page.getByRole('button', { name: '保存此章', exact: true }).click()
@@ -90,5 +107,32 @@ export const I1346_SCENARIOS = {
     assert.equal(await page.getByText(NOTICE).count(), 0, '确认有意安排后再保存不再提醒')
     await shoot('i1346-after-confirm')
     return { section }
+  } },
+
+  'i1346-states-unread': { model: true, setup: withKeeperDyingInChapter3, run: async context => {
+    const { app, page, fake, shoot } = context
+    fake.replyCharacterState(keeperDies)
+    fake.replyDirectoryBlueprints()
+    await finalizeChapter(page, 3)
+    await closeRuns(page)
+    await blueprint.open(page)
+    await blueprint.generateRange(page, 4, 4)
+    await runSheet.waitForRunDone(page)
+    await closeRuns(page)
+    await blueprint.planItem(page, 4).click()
+    await card(page).waitFor({ state: 'visible' })
+    await card(page).getByRole('textbox', { name: '出场人物' }).fill('守塔人')
+    await page.keyboard.press('Enter')
+    await save(page)
+    await page.getByText(NOTICE).waitFor({ state: 'visible' })
+
+    await failStateReads(app)
+    const sent = fake.chats.length
+    await blueprint.writeNext(page)
+    const preflight = blueprint.preflight(page)
+    await preflight.getByText(UNREAD).waitFor({ state: 'visible' })
+    assert.equal(fake.chats.length, sent, '有提醒时不开始写')
+    await shoot('states-unread')
+    return { preflight: await preflight.innerText() }
   } },
 }

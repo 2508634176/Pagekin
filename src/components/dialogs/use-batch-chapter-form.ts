@@ -190,8 +190,8 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
           )
           if (gone()) return
           setConsistencyPreflight(preflight)
-          if (preflight.statesUnread) logUnread()
           if (preflight.findings.length > 0) return
+          if (preflight.statesUnread) logUnread()
         } catch {
           if (gone()) return
           logUnread()

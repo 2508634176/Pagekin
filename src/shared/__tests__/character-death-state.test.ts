@@ -10,7 +10,7 @@ describe('身体状态写的是不是本人已死', () => {
   })
 
   it.each([
-    '死亡', '已死', '死了', '已故', '身亡', '已身亡', '已经去世', '已死，尸首暂厝废窑', '已去世。葬在湖边',
+    '死亡', '已死', '死了', '已故', '身亡', '已身亡', '已经去世', '已死，尸首暂厝废窑', '已去世。葬在湖边', '已死，据说凶手姓李',
     'Dead', 'deceased', 'Died of blood loss', 'Already dead; buried in a shallow grave',
   ])('算已死：%s', value => expect(isDeathState(value)).toBe(true))
 

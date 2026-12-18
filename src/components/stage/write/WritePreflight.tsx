@@ -30,6 +30,9 @@ export default function WritePreflight({ preflight, busy, onIgnoreOnce, onRerun,
       {findings.length > 0 && (
         <p className="stage-preflight-note">{text('这些是证据提示，不会阻止创作，也不会自动改写内容。', 'These are evidence prompts. They never block writing or edit content automatically.', '根拠を示す注意点です。執筆を中断したり、内容を自動で書き換えたりすることはありません。')}</p>
       )}
+      {findings.length > 0 && preflight.statesUnread && (
+        <p className="stage-preflight-note">{text('人物状态没读到，这次没查完。', 'Character states could not be read, so this check is incomplete.', '人物の状態を読み込めず、確認は完了していません。')}</p>
+      )}
       {findings.map(finding => (
         <div key={`${finding.stableFactKey}:${finding.chapterNumber}`} className="stage-preflight-item">
           <p>{text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)}</p>

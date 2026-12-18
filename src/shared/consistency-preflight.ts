@@ -1,6 +1,6 @@
 import type { BlueprintBridge } from './blueprint-bridge-fields'
 import { findRelationReversals, findUndecidedRelations } from './blueprint-relation-conflict'
-import { firstVisibleChapter, latestNodesBefore, supersedesNode, withoutOutcomesAdoptedFrom, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
+import { firstVisibleChapter, latestNodesBefore, supersedesNode, knownBeforeWriting, withoutOutcomesAdoptedFrom, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
 import { isAliveState, isDeathState } from './character-death-state'
 import { characterRosterIdentityKey } from './character-roster'
 import type { FinalizedContinuityProjection, PendingFinalizedRelationCandidate } from './finalized-continuity'
@@ -232,7 +232,7 @@ export function findBlueprintContinuityRisks(
   pendingRelations: readonly PendingFinalizedRelationCandidate[] = [],
 ): ConsistencyFinding[] {
   const exempted = exemptedFactKeys(exemptions, blueprint.chapterNumber)
-  const context = { blueprint, projections, exempted, nodes, continuity: latestNodesBefore(nodes, blueprint.chapterNumber), pendingRelations }
+  const context = { blueprint, projections, exempted, nodes, continuity: latestNodesBefore(knownBeforeWriting(nodes, blueprint.chapterNumber), blueprint.chapterNumber), pendingRelations }
   return BLUEPRINT_CONTINUITY_RULES.flatMap(rule => rule(context)).filter(finding => !exempted.has(finding.stableFactKey))
 }
 

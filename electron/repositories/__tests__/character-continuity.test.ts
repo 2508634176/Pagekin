@@ -15,6 +15,7 @@ import { currentCharacterProjection, currentDerivedCharacterFields } from '../..
 import { commitAuthorCharacterRoster } from '../../services/character-roster-author'
 import { characterTimeline, latestNodesBefore } from '../../../src/shared/character-continuity'
 import { blueprintCharacterStates, blueprintCharacterStatesFor } from '../../../src/shared/blueprint-character-states'
+import { characterTimelinePromptLines } from '../../../src/shared/character-timeline-prompt'
 import { findBlueprintContinuityRisks } from '../../../src/shared/consistency-preflight'
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterRosterEntry, type CharacterRosterCharacterState } from '../../../src/shared/character-roster'
 import { parseFinalizedCharacterStateResponse } from '../../../src/shared/finalized-continuity'
@@ -183,30 +184,38 @@ describe('角色状态写入追加时间线节点', () => {
       f.derive(adoptedFrom, { physicalState: '已死' })
       f.accept(adoptedFrom)
       const nodes = readCharacterContinuityNodes(f.db)
-      const promptAt = (chapter: number) => blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: chapter, endChapter: chapter, firstFinalizedChapter: 1,
-        outline: '', batchChapters: 5, language: 'zh-CN' }), [chapter], 'zh-CN')
+      const batch = (from: number, to: number) => blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: from, endChapter: to, firstFinalizedChapter: 1,
+        outline: '', batchChapters: 5, language: 'zh-CN' }), Array.from({ length: to - from + 1 }, (_, index) => from + index), 'zh-CN')
+      const promptAt = (chapter: number) => batch(chapter, chapter)
       const remindsAt = (chapterNumber: number) => findBlueprintContinuityRisks([], { chapterNumber, title: '', role: '', purpose: '', keyEvents: '', characters: ['林岚'],
         suspenseHook: '', userGuidance: '', notes: '' }, [], nodes).length > 0
-      return { f, promptAt, remindsAt }
+      const writeAt = (chapter: number) => JSON.stringify(characterTimelinePromptLines({ nodes, chapter, characterIds: [f.lin], currentNames: new Map(), language: 'zh-CN' }))
+      return { f, promptAt, remindsAt, writeAt, batch }
     }
 
     it('来自第 3 章、因作者写过第 5 章而存到第 5 章：重写第 5 章时用它，不退回作者的旧值', () => {
-      const { f, promptAt, remindsAt } = setup(3, 5)
+      const { f, promptAt, remindsAt, writeAt, batch } = setup(3, 5)
       expect(stateEvents(f).map(event => [event.value, event.effective_chapter])).toEqual([['左臂擦伤', 5], ['已死', 5]])
       expect(promptAt(5)).toContain('章起）：已死')
       expect(promptAt(5)).not.toContain('左臂擦伤')
       expect(remindsAt(5)).toBe(true)
-      expect(promptAt(4)).toBe('')
+      expect(promptAt(4)).toContain('已死')
       expect(remindsAt(4)).toBe(false)
+      expect(promptAt(3)).toBe('')
+      expect(writeAt(4)).toContain('已死')
+      expect(writeAt(3)).not.toContain('已死')
+      expect(batch(4, 6)).not.toContain('又有变化')
     })
 
     it('来自第 5 章：重写第 5 章时还没发生，第 6 章起才用', () => {
-      const { promptAt, remindsAt } = setup(5, 1)
+      const { promptAt, remindsAt, writeAt } = setup(5, 1)
       expect(promptAt(5)).toContain('左臂擦伤')
       expect(promptAt(5)).not.toContain('章起）：已死')
       expect(remindsAt(5)).toBe(false)
       expect(promptAt(6)).toContain('章起）：已死')
       expect(remindsAt(6)).toBe(true)
+      expect(writeAt(5)).not.toContain('已死')
+      expect(writeAt(6)).toContain('已死')
     })
   })
 })
@@ -745,6 +754,14 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     finalize(f, 2); finalize(f, 3)
     expect(f.derive(3, { physicalState: value })).toMatchObject({ applied: 0, candidates: [{ value }] })
     expect(f.column(f.lin, 'physicalState')).toBe('死亡')
+  })
+
+  it('作者写「已死，据说凶手姓李」，后一章写成受伤只给建议', () => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '已死，据说凶手姓李' }))
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
+    expect(f.column(f.lin, 'physicalState')).toBe('已死，据说凶手姓李')
   })
 
   it('盖过作者的那一章删掉后，写章材料用时间线上还算数的值，名单里的派生判定不变', () => {

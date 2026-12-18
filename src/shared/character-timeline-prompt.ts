@@ -1,4 +1,4 @@
-import { latestNodesBefore, type ContinuityNode } from './character-continuity'
+import { knownBeforeWriting, latestNodesBefore, type ContinuityNode } from './character-continuity'
 import type { CharacterStateTextField } from './character-roster'
 import { writingLanguageText, type WritingLanguage } from './writing-language'
 
@@ -56,7 +56,7 @@ export function characterTimelinePromptLines(input: {
   currentNames: ReadonlyMap<string, string>
   language: WritingLanguage
 }): CharacterTimelinePromptLines {
-  const { states, relations } = latestNodesBefore(withTimelessBaselineRelations(input.nodes), input.chapter, input.characterIds)
+  const { states, relations } = latestNodesBefore(withTimelessBaselineRelations(knownBeforeWriting(input.nodes, input.chapter)), input.chapter, input.characterIds)
   const withNodes = new Set(input.nodes.map(node => node.subjectId))
   const entries = new Map(input.characterIds.filter(id => withNodes.has(id)).map(id => [id, [] as PromptEntry[]]))
   const add = (node: ContinuityNode, targetName: string, conflict: boolean) => {
