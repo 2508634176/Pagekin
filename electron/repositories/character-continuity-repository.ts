@@ -82,7 +82,8 @@ function stateNodePlacement(write: CharacterStateWrite): Pick<NodeWrite, 'eventI
       return { eventId: `author:${origin.operationId}:${characterId}:${field}`, effectiveChapter: origin.effectiveChapter,
         provenance: { kind: 'author', operationId: origin.operationId }, draftId: null, evidence: {} }
     case 'adopted':
-      return { eventId: `adopted:${origin.operationId}:${characterId}:${field}`, effectiveChapter: origin.effectiveChapter ?? origin.source.chapterNumber,
+      return { eventId: `adopted:${origin.operationId}:${characterId}:${field}`,
+        effectiveChapter: origin.source ? (origin.effectiveChapter ?? origin.source.chapterNumber) : origin.effectiveChapter,
         provenance: origin.source ? { kind: 'adopted', operationId: origin.operationId, source: origin.source } : { kind: 'adopted', operationId: origin.operationId },
         draftId: null, evidence: origin.quote ? { quote: origin.quote } : {} }
     case 'derived':

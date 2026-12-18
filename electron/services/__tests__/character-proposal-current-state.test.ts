@@ -168,17 +168,36 @@ function createFixture(options?: {
   })
 
   const stageImportProposal = (operationId: string, entries: CharacterRosterEntry[]) => {
+    const core = {
+      genre: '悬疑',
+      subGenre: '',
+      targetAudience: '大众',
+      totalChapters: 10,
+      wordsPerChapter: 3000,
+      plotStructure: 'three_act' as const,
+      narrativePov: 'third_limited' as const,
+      goldenFinger: '',
+      globalGuidance: '',
+      coreOutline: '',
+      worldSetting: '',
+      protagonistProfile: '',
+      premise: '',
+      worldbuilding: '',
+      synopsis: '',
+    }
     const proposalSource = {
-      novelConfig: {},
-      architectureFiles: {},
+      operationId,
+      expectedRosterRevision: 0,
+      core,
       characterEntries: entries,
     }
     const payloadHash = textHash(JSON.stringify(proposalSource))
     const receipt: ImportGlobalFactsReceipt = {
       operationId,
       payloadHash,
-      characterNames: entries.map(entry => entry.name),
       idempotent: false,
+      core,
+      characterProposal: { proposalBatchId: `cpb:${operationId}`, sourceHash: payloadHash },
       proposalSource,
     }
     db.prepare('INSERT INTO import_global_fact_operations(operation_id,payload_hash,receipt_json) VALUES(?,?,?)')
