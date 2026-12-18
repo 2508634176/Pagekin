@@ -400,7 +400,8 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
         if (graphInput) {
             graphContext = captureGraphGenerationContext(deps.db, graphInput, input, input.graphGenerationKey!, input.graphGenerationContext,
                 input.graphGenerationContext ? provenGraphOwnEventIds(deps.db, input.graphGenerationContext) : [], continuityInputTokens(input.modelReceipt),
-                graphInput.kind === 'state-check' && !input.graphGenerationContext ? readStateCheckRuns(deps.db, input.projectId) : []);
+                graphInput.kind === 'state-check' && !input.graphGenerationContext
+                    ? readStateCheckRuns(deps.db, input.projectId).filter(run => run.result.droppedFindings === 0) : []);
             add('graph-generation-context', 0, JSON.stringify(graphContext), 'author-constraint', 'main captured graph sources and original target baseline');
         }
         if (agentInput) {

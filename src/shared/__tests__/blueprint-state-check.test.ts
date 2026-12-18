@@ -112,6 +112,15 @@ describe('recaptureStateCheck', () => {
     expect(recaptureStateCheck(frozen, rows, nodes)).toEqual(frozen)
   })
 
+  it('连续两章按与节点列表相反的顺序提及人物时，重取保持冻结的节点顺序', () => {
+    const first = state('温若', 'physicalState', '已死', 3)
+    const second = state('陆昭', 'keyItems', '刀', 3)
+    const rows = [blueprint(4, '陆昭独自渡河'), blueprint(5, '温若在船头探水')]
+    const frozen = scope([first, second], rows)
+    expect(frozen.nodes.map(node => node.eventId)).toEqual([second.eventId, first.eventId])
+    expect(recaptureStateCheck(frozen, rows, [first, second])).toEqual(frozen)
+  })
+
   it('蓝图改了或节点不再生效，重取的结果就不同', () => {
     const dead = state('温若', 'physicalState', '已死', 3)
     const rows = [blueprint(4, '温若探水')]

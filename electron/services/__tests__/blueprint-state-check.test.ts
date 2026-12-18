@@ -110,6 +110,32 @@ it('回包读不出：这些变化不算对过，下次照样带上', async () =
   expect(next.context.kind === 'state-check' && next.context.nodes.map(node => node.eventId)).toEqual([DEAD])
 })
 
+it('回包里有被丢弃的无效条目：有效条目照常显示，但本次不算全对过，下次仍补查', async () => {
+  const f = fixture()
+  f.reply(JSON.stringify({ findings: [
+    { chapterNumber: 2, eventIds: ['e1'], issue: '温若已死，这一章还让她探水。', suggestion: '改成陆昭探水。' },
+    { chapterNumber: 2, eventIds: ['e999'], issue: '未知节点', suggestion: '删掉' },
+  ] }))
+  const partial = await f.check('state-check:部分丢弃')
+  expect(f.owner().readGraphGeneration({ handle: partial.view.handle }).result).toMatchObject({ kind: 'state-check', droppedFindings: 1 })
+  expect(f.owner().listStateFindings()).toHaveLength(1)
+  f.reply(found())
+  const next = await f.check('state-check:补查')
+  expect(next.context.kind === 'state-check' && next.context.nodes.map(node => node.eventId)).toEqual([DEAD])
+})
+
+it('两章蓝图按与节点表相反的顺序提及不同人物时，重绑保持冻结顺序并正常执行', async () => {
+  const f = fixture()
+  f.db.prepare("UPDATE blueprints SET key_events='陆昭在岸边磨刀', characters='陆昭' WHERE chapter_number=2").run()
+  f.db.prepare("UPDATE blueprints SET key_events='温若在船头探水', characters='温若' WHERE chapter_number=3").run()
+  f.db.prepare('DELETE FROM blueprints WHERE chapter_number > 3').run()
+  f.reply(JSON.stringify({ findings: [{ chapterNumber: 3, eventIds: ['e2'], issue: '温若已死。', suggestion: '改成陆昭。' }] }))
+  const begun = await f.check('state-check:反序出场')
+  expect(begun.context.kind === 'state-check' && begun.context.nodes.map(node => node.eventId)).toEqual(['陆昭的刀', DEAD])
+  expect(f.owner().readGraphGeneration({ handle: begun.view.handle })).toMatchObject({ sourceStatus: 'current', result: { kind: 'state-check' } })
+  expect(f.owner().listStateFindings().map(finding => finding.chapterNumber)).toEqual([3])
+})
+
 it('本条发起后另一条先读出结果：本条照样发出；读出自己的结果后来源仍是 current', async () => {
   const f = fixture()
   const earlier = f.begin('state-check:先发起')

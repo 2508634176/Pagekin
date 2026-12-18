@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { createHash } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -107,11 +108,12 @@ function judge(entry, outcome) {
 
 async function runOnce(production, name, entry, book, run) {
   const file = path.join(OUT, `${name}.run${run}.json`)
-  const cached = await readFile(file, "utf8").then(JSON.parse, () => null)
-  if (cached) return cached
   const scope = production.stateCheckScope({ after: book.after, blueprints: book.blueprints,
     finalized: new Set(Array.from({ length: book.after }, (_, index) => index + 1)), nodes: book.nodes, history: [] })
   const task = production.buildBlueprintStateCheckTask({ writingLanguage: "zh-CN", ...scope })
+  const cacheKey = createHash("sha256").update(JSON.stringify({ model: MODEL, messages: task.messages, expect: entry.expect })).digest("hex")
+  const cached = await readFile(file, "utf8").then(JSON.parse, () => null)
+  if (cached?.cacheKey === cacheKey) return cached
   const started = Date.now()
   let record
   try {
@@ -132,10 +134,10 @@ async function runOnce(production, name, entry, book, run) {
           basis: finding.eventIds.map(id => ({ subjectName: byId.get(id).subjectName, aspect: byId.get(id).aspect, value: byId.get(id).value })) }))
       } catch { findings = null }
     }
-    record = { name, run, ms: Date.now() - started, finishReason: json.choices?.[0]?.finish_reason ?? null, httpStatus: response.status, usage: json.usage ?? null,
+    record = { name, run, cacheKey, model: MODEL, ms: Date.now() - started, finishReason: json.choices?.[0]?.finish_reason ?? null, httpStatus: response.status, usage: json.usage ?? null,
       scope: { chapters: scope.chapters.map(chapter => chapter.chapterNumber), nodes: scope.nodes.length }, findings, content }
   } catch (error) {
-    record = { name, run, ms: Date.now() - started, error: String(error?.name ?? error), scope: { chapters: scope.chapters.map(chapter => chapter.chapterNumber), nodes: scope.nodes.length }, findings: null }
+    record = { name, run, cacheKey, model: MODEL, ms: Date.now() - started, error: String(error?.name ?? error), scope: { chapters: scope.chapters.map(chapter => chapter.chapterNumber), nodes: scope.nodes.length }, findings: null }
   }
   record.verdict = judge(entry, record)
   await writeFile(file, JSON.stringify(record, null, 2))

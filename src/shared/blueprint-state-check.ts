@@ -114,12 +114,13 @@ export function stateCheckScope(input: {
 }
 
 export function recaptureStateCheck(frozen: StateCheckMaterial, blueprints: readonly BlueprintData[], nodes: readonly ContinuityNode[]): StateCheckMaterial {
-  const ids = new Set(frozen.nodes.map(node => node.eventId))
+  const order = new Map(frozen.nodes.map((node, index) => [node.eventId, index]))
   const current = frozen.chapters.flatMap(chapter => {
     const row = blueprints.find(item => item.chapterNumber === chapter.chapterNumber)
     return row ? [continuityCheckChapter(row)] : []
   })
-  return material(current, nodes, (_chapter, inForce) => inForce.filter(node => ids.has(node.eventId)))
+  const rebuilt = material(current, nodes, (_chapter, inForce) => inForce.filter(node => order.has(node.eventId)))
+  return { ...rebuilt, nodes: [...rebuilt.nodes].sort((left, right) => order.get(left.eventId)! - order.get(right.eventId)!) }
 }
 
 const SYSTEM_ZH = `你是长篇小说的连续性校对。chapters 是还没定稿的章节蓝图，timeline 是人物时间线节点。找出蓝图和时间线明确矛盾的地方。
