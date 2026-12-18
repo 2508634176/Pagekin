@@ -62,9 +62,15 @@ const RE_EN_CHAPTER_PREFIX = /^Chapter\s+\d+/i
 
 const RE_SEPARATORS_ONLY = /^[\s.．。、_：:·—–-]*$/
 
-const RE_CN_PROSE_AFTER_MARKER = /^(?:[，；。]|.*。[”’」』）)]*$)/
+const RE_CN_EXPLICIT_SEPARATOR = /^(?:[：:·—–-、]|\.(?!\.))/
 
-const RE_EN_PROSE_AFTER_MARKER = /^(?:[,;]|\s+(?![：:·—–-]).*(?<!\.)\.[”’"'）)]*$)/
+const RE_EN_EXPLICIT_SEPARATOR = /^(?:[：:·—–-]|\.(?!\.))/
+
+const RE_CN_LEADING_PROSE_PUNCT = /^[，；。]/
+
+const RE_EN_LEADING_PROSE_PUNCT = /^[,;]/
+
+const TRAILING_CLOSING_MARKS = new Set(['”', '’', '」', '』', '"', "'", '）', ')'])
 
 const IMPORT_GRANT_TTL_MS = 5 * 60 * 1000
 
@@ -171,16 +177,37 @@ function extractChapterNumber(line: string): number {
   return 0
 }
 
+function endsWithSingleSentencePeriod(text: string, period: '。' | '.'): boolean {
+  let end = text.length
+  while (end > 0 && TRAILING_CLOSING_MARKS.has(text[end - 1]!)) end--
+  const core = text.slice(0, end)
+  if (!core.endsWith(period)) return false
+  return period === '。' || !core.endsWith('..')
+}
+
+function isMarkerHeading(
+  rest: string,
+  explicitSeparator: RegExp,
+  leadingProsePunct: RegExp,
+  period: '。' | '.',
+  requireLeadingSpaceBeforePeriod: boolean,
+): boolean {
+  if (RE_SEPARATORS_ONLY.test(rest) || explicitSeparator.test(rest.trimStart())) return true
+  if (leadingProsePunct.test(rest)) return false
+  if (requireLeadingSpaceBeforePeriod && !/^\s/.test(rest)) return true
+  return !endsWithSingleSentencePeriod(rest, period)
+}
+
 function isChapterHeading(line: string): boolean {
   const trimmed = line.trim()
   if (RE_MD_HEADING.test(trimmed)) return true
-  if (RE_CN_CHAPTER.test(trimmed)) {
-    const rest = trimmed.replace(RE_CN_CHAPTER_PREFIX, '')
-    return RE_SEPARATORS_ONLY.test(rest) || !RE_CN_PROSE_AFTER_MARKER.test(rest)
+  const cnMatch = RE_CN_CHAPTER_PREFIX.exec(trimmed)
+  if (cnMatch) {
+    return isMarkerHeading(trimmed.slice(cnMatch[0].length), RE_CN_EXPLICIT_SEPARATOR, RE_CN_LEADING_PROSE_PUNCT, '。', false)
   }
-  if (RE_EN_CHAPTER.test(trimmed)) {
-    const rest = trimmed.replace(RE_EN_CHAPTER_PREFIX, '')
-    return RE_SEPARATORS_ONLY.test(rest) || !RE_EN_PROSE_AFTER_MARKER.test(rest)
+  const enMatch = RE_EN_CHAPTER_PREFIX.exec(trimmed)
+  if (enMatch) {
+    return isMarkerHeading(trimmed.slice(enMatch[0].length), RE_EN_EXPLICIT_SEPARATOR, RE_EN_LEADING_PROSE_PUNCT, '.', true)
   }
   return false
 }
