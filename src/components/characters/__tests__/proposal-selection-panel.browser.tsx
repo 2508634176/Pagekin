@@ -137,3 +137,81 @@ it('日文界面下规划资料提议保留规范角色值并展示一致的日�
   ])
   expect(host.querySelector('input[aria-label="候補の名前を編集：cand-1"]')).not.toBeNull()
 })
+
+it('定稿提议默认暂不采用并展示来源章号、状态摘要与过滤占位符的导入状态', async () => {
+  const finalizedBatch: CharacterProposalBatch = {
+    proposalBatchId: 'cpb:finalized-state',
+    revision: 5,
+    status: 'pending-approval',
+    source: {
+      kind: 'finalized-generation',
+      handle: { projectId: 'p', epoch: 'e', rootActionId: 'r', runId: 'run' },
+      artifact: { artifactId: 'a', revision: 1, textHash: 'h' },
+    },
+    items: [{
+      selectionKey: 'update:0',
+      sourceId: 'import-abc:artifact-1:update:0',
+      fields: { name: '林岚' },
+      relationships: [],
+      rawValue: {
+        selectionKey: 'update:0',
+        displayName: '林岚',
+        originalText: '林岚',
+        candidateIds: ['heroine'],
+        currentState: { location: '灯塔顶层', recentEvents: '点燃雾灯' },
+        evidence: { start: 0, end: 11, text: '林岚在灯塔顶层点燃雾灯' },
+        rawValue: {},
+        reason: 'name-only',
+      },
+      resolution: { status: 'unresolved', candidateIds: ['heroine'] },
+    }],
+  }
+  await act(async () => {
+    root.render(<CharacterProposalSelectionPanel batch={finalizedBatch}
+      choices={createCharacterProposalChoices(finalizedBatch, identities)}
+      sourceChapter={3} onChange={() => {}} />)
+  })
+
+  const select = host.querySelector<HTMLSelectElement>('select[aria-label="采用方式：林岚 · update:0"]')!
+  expect(select.value).toBe('keep-unresolved')
+  expect(host.textContent).toContain('第 3 章')
+  expect(host.textContent).toContain('位置：灯塔顶层')
+  expect(host.textContent).toContain('近期事件：点燃雾灯')
+  expect(host.textContent).not.toContain('import-abc:artifact-1')
+
+  const importBatch: CharacterProposalBatch = {
+    proposalBatchId: 'cpb:import-state',
+    revision: 6,
+    status: 'pending-approval',
+    source: { kind: 'import', operationId: 'import-op' },
+    items: [{
+      selectionKey: 'import:0',
+      sourceId: 'import-op:0',
+      fields: { name: '沈砚', role: 'supporting', background: '旧港船医' },
+      relationships: [],
+      rawValue: {
+        name: '沈砚',
+        currentState: {
+          location: '旧港诊所',
+          powerLevel: '（待确认）',
+          physicalState: '疲惫',
+          mentalState: '(unknown)',
+          keyItems: '',
+          recentEvents: '',
+          updatedAtChapter: 999,
+        },
+      },
+      resolution: { status: 'unresolved', candidateIds: [] },
+    }],
+  }
+  await act(async () => {
+    root.render(<CharacterProposalSelectionPanel batch={importBatch}
+      choices={createCharacterProposalChoices(importBatch, identities)}
+      onChange={() => {}} />)
+  })
+  expect(host.textContent).toContain('位置：旧港诊所')
+  expect(host.textContent).toContain('身体状态：疲惫')
+  expect(host.textContent).not.toContain('（待确认）')
+  expect(host.textContent).not.toContain('(unknown)')
+  expect(host.textContent).not.toContain('第 999 章')
+})
