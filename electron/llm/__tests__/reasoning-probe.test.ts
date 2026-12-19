@@ -113,6 +113,17 @@ describe('probeOpenAIReasoning', () => {
     expect(result).toEqual({ status: 'unsupported-protocol', attempts: [] })
   })
 
+  it('returns inconclusive when baseline emits visible text without [DONE] or finish_reason', async () => {
+    const baseUrl = await startServer((_body, _req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: VALID_JSON } }] })}\n\n`)
+      res.end()
+    })
+    const result = await probeOpenAIReasoning(makeModel(baseUrl))
+    expect(result.status).toBe('inconclusive')
+    expect(result.attempts).toEqual([])
+  })
+
   it('classifies a non-reasoning model without running axis probes', async () => {
     const seen: Record<string, unknown>[] = []
     const baseUrl = await startServer(async (body, _req, res) => {

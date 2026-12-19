@@ -169,6 +169,7 @@ export function registerGenerationController(options: {
           }
           if (snapshot.status !== 'running') flushDeferred()
         },
+        onRunIdle: flushDeferred,
         onReasoning: reasoning => { for (const subscriber of subscribers) {
           if (subscriber.isDestroyed()) subscribers.delete(subscriber)
           else subscriber.send('generation:reasoning', reasoning)

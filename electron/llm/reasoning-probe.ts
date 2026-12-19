@@ -109,6 +109,7 @@ interface ProbeStreamOutcome {
   reasoningChars: number
   visibleText: string
   finishReason: string | null
+  sawDone: boolean
   abortedEarly: boolean
   error?: string
 }
@@ -172,6 +173,7 @@ async function runProbeCall(
       reasoningChars: 0,
       visibleText: '',
       finishReason: null,
+      sawDone: false,
       abortedEarly: false,
       error: callerSignal?.aborted ? 'PROBE_CANCELLED' : 'PROBE_TIMEOUT',
     }
@@ -193,6 +195,7 @@ async function runProbeCall(
   let reasoningTokens: number | null = null
   let reasoningChars = 0
   let finishReason: string | null = null
+  let sawDone = false
   let streamError: string | undefined
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
 
@@ -237,6 +240,7 @@ async function runProbeCall(
         reasoningChars: 0,
         visibleText: '',
         finishReason: null,
+        sawDone: false,
         abortedEarly: false,
         error: masked || `HTTP ${httpStatus}`,
       }
@@ -252,6 +256,7 @@ async function runProbeCall(
         reasoningChars: 0,
         visibleText: '',
         finishReason: null,
+        sawDone: false,
         abortedEarly: false,
         error: 'STREAM_UNREADABLE',
       }
@@ -260,7 +265,6 @@ async function runProbeCall(
     const decoder = new TextDecoder()
     let lineBuffer = ''
     let dataLines: string[] = []
-    let sawDone = false
 
     const processEvent = (data: string) => {
       if (abortedEarly || sawDone || streamError) return
@@ -380,6 +384,7 @@ async function runProbeCall(
       reasoningChars,
       visibleText: visible.text,
       finishReason,
+      sawDone,
       abortedEarly,
       ...(streamError ? { error: streamError } : {}),
     }
@@ -393,6 +398,7 @@ async function runProbeCall(
         reasoningChars,
         visibleText: visible.text,
         finishReason,
+        sawDone,
         abortedEarly: true,
       }
     }
@@ -404,6 +410,7 @@ async function runProbeCall(
       reasoningChars,
       visibleText: visible.text,
       finishReason,
+      sawDone,
       abortedEarly: false,
       error: timedOut
         ? 'PROBE_TIMEOUT'
@@ -553,7 +560,7 @@ export async function probeOpenAIReasoning(
     if (baseline.reasoningTokens === null && latency >= UNOBSERVABLE_TTFT_MS) {
       return { status: 'unobservable', baseline, attempts: [] }
     }
-    if (baseline.visibleChars === 0) {
+    if (baseline.visibleChars === 0 || (!baselineCall.sawDone && baselineCall.finishReason === null)) {
       return { status: 'inconclusive', baseline, attempts: [] }
     }
     return { status: 'non-reasoning', baseline, attempts: [] }

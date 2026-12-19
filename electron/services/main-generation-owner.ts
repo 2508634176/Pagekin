@@ -105,6 +105,7 @@ export interface MainGenerationOwnerDependencies {
   buildBinding: (selection: BeginGenerationRequest & { knowledgeSnapshot?: GenerationKnowledgeSnapshot; finalizedCharacterContextHash?: string; reviewRevisionContext?: ReviewRevisionContext; editorInlineInput?: EditorInlineInput; editorInlineInputTokens?: number; finalizationGenerationSlot?: FinalizationGenerationSlot; graphGenerationInput?: GraphGenerationInput; graphGenerationKey?: string; legacyRosterKey?: string }, model: SafeGenerationModelReceipt, policy: MainGenerationPolicy) => RunBinding
   rebuildBinding: (previous: RunBinding, model: SafeGenerationModelReceipt) => RunBinding
   onSnapshot?: (snapshot: MainGenerationSnapshot) => void
+  onRunIdle?: () => void
   onReasoning?: (event: { projectId: string; epoch: string; rootActionId: string; runId: string; attemptId: string; text: string }) => void
   dispatch?: GenerationRunServiceDependencies['dispatch']
   transferOrigin?: () => string | undefined
@@ -739,7 +740,10 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     return outcomeOf(receipt, task)
     })()
     pending.set(key, { hash: requestHash, operation: run.binding.sourceManifest.operation, promise: operation })
-    try { return await operation } finally { pending.delete(key) }
+    try { return await operation } finally {
+      pending.delete(key)
+      try { deps.onRunIdle?.() } catch { void 0 }
+    }
   }
   const retryDraftShortOutline = async (request: GenerationOwnerChannels['generation:retry-draft-short-outline']['args'][0]) => {
     const run = requireRun(request.handle, true)

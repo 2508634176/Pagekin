@@ -73,7 +73,8 @@ const task = { purpose: 'chapter-draft', output: 'visible-text' as const, messag
 const emptyKnowledge = (query: string): GenerationKnowledgeSnapshotV2 => ({ version: 2, purpose: 'chapter-draft', chapterNumber: 1, query: textKnowledgeQuery(query), outcome: { kind: 'searched' }, lanes: [], passages: [] })
 function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], silicon = false,
   onReasoning?: (event: { projectId: string; epoch: string; rootActionId: string; runId: string; attemptId: string; text: string }) => void,
-  onSnapshot?: import('../main-generation-owner').MainGenerationOwnerDependencies['onSnapshot']) {
+  onSnapshot?: import('../main-generation-owner').MainGenerationOwnerDependencies['onSnapshot'],
+  onRunIdle?: import('../main-generation-owner').MainGenerationOwnerDependencies['onRunIdle']) {
   const base = path.resolve('.runtime/.cache/novel-quality-modernization/s05-owner-tests')
   fs.mkdirSync(base, { recursive: true })
   const root = fs.mkdtempSync(path.join(base, 'owner-'))
@@ -102,6 +103,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], silico
       rememberContextWindow: (_snapshot, tokens) => { Object.assign(model, withLearnedContextWindow(model, tokens)) },
       onReasoning,
       onSnapshot,
+      onRunIdle,
       buildBinding: (selection, modelReceipt, policy) => buildGenerationSourceBinding(sourceDeps, { ...selection, projectId: 'project', epoch: capturedEpoch,
         modelReceipt, policy, outputContract: generationOutputContract(selection) }).binding,
       rebuildBinding: (previous, modelReceipt) => rebuildGenerationSourceBinding(sourceDeps, previous, capturedEpoch, modelReceipt, readMainGenerationPolicy(previous.sourceManifest.policy)).binding,
@@ -5963,5 +5965,36 @@ describe('生成记录读不出时只影响读写它的操作（ADR-0030 进门�
 
     expect(() => new GenerationRunRepository(() => f.db).assertPlotOutlineWritable(v.run)).toThrow('GENERATION_LEDGER_UNREADABLE')
     await expect(reopened.resume(victim.handle)).rejects.toThrow()
+  })
+})
+
+describe('main generation owner onRunIdle', () => {
+  it('calls onRunIdle after pending entry is cleared and ignores errors thrown by the callback', async () => {
+    const idleStates: boolean[] = []
+    let releaseDispatch!: () => void
+    const dispatched = new Promise<void>(resolve => { releaseDispatch = resolve })
+    let markStarted!: () => void
+    const started = new Promise<void>(resolve => { markStarted = resolve })
+    const f = fixture(async (_request, options) => {
+      markStarted()
+      await dispatched
+      options.onVisible({ kind: 'delta', text: '正文' })
+      return { usage: null, finishReason: 'stop' }
+    }, false, undefined, undefined, () => {
+      idleStates.push(f.owner.hasActiveRunForModel(f.model.id))
+      throw new Error('CALLBACK_FAILURE')
+    })
+    const view = f.owner.begin(f.begin)
+    expect(f.owner.hasActiveRunForModel(f.model.id)).toBe(true)
+
+    const execution = f.owner.execute({ handle: view.handle, invocationNonce: 'idle-check', task })
+    await started
+    f.owner.cancel(view.handle)
+    expect(f.owner.hasActiveRunForModel(f.model.id)).toBe(true)
+    releaseDispatch()
+
+    const result = await execution
+    expect(result.outcome.status).toBe('incomplete')
+    expect(idleStates).toEqual([false])
   })
 })
