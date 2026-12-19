@@ -249,7 +249,7 @@ export async function readConsistencyPreflight(
         ? options.persistedBlueprints.get(blueprint.chapterNumber) ?? null
         : await ipc.invokeWithProjectSession(session, 'db:blueprint-get', blueprint.chapterNumber, session.projectPath)
           .catch(() => null)
-      if (persisted !== null && isChapterAsChecked(continuityCheckChapter(persisted), blueprint)) {
+      if (persisted != null && isChapterAsChecked(continuityCheckChapter(persisted), blueprint)) {
         eligibleChapters.add(blueprint.chapterNumber)
       }
     }))

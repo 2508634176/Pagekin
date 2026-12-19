@@ -508,6 +508,9 @@ function applyMergedExcludedAliasesToCards(
     if (!name) return card
     const extra = mergedAliasesByTargetKey.get(characterRosterIdentityKey(name))
     if (!extra?.length) return card
+    if (card.aliases !== undefined && (!Array.isArray(card.aliases) || card.aliases.some(item => typeof item !== 'string'))) {
+      return card
+    }
     const currentAliases = Array.isArray(card.aliases) ? card.aliases : []
     const combined = normalizeCharacterAliases([...currentAliases, ...extra], name)
     return combined ? { ...card, aliases: combined } : card
@@ -853,7 +856,9 @@ export function decodeRecoveredImportInference(
       break
     }
     cards = [...cards, ...mergedAdded]
-    for (const target of batch) attempted.add(target)
+    if (!unbatchedLegacyReplay) {
+      for (const target of batch) attempted.add(target)
+    }
     for (const target of batchFilled) filled.add(target)
     if (!legacyReplay && batchSize === IMPORT_CARD_BATCH_SIZE) {
       reconcileTargetsCoveredByCardAliases(cards, targets, filled)
