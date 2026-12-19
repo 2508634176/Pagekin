@@ -190,6 +190,21 @@ export class GenerationRunRepository {
         });
         return [...hits.filter(entry => !entry.sealed), ...recognized].sort(byOrder).map(entry => entry.runId);
     }
+    hasActiveRunForModel(modelId: string, pendingRunIds: readonly string[] = []): boolean {
+        const runIds = new Set(pendingRunIds);
+        const rows = this.db().prepare(
+            "SELECT r.run_id FROM generation_runs r JOIN generation_roots g ON g.root_action_id=r.root_action_id WHERE r.status='running' AND json_extract(g.action_json,'$.status')='active'",
+        ).pluck().all() as string[];
+        for (const runId of rows) runIds.add(runId);
+        if (runIds.size === 0) return false;
+        const readModelId = this.db().prepare(
+            `SELECT json_extract(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,'$.sourceManifest.modelReceipt.modelId') FROM generation_runs WHERE run_id=?`,
+        ).pluck();
+        for (const runId of runIds) {
+            if (readModelId.get(runId) === modelId) return true;
+        }
+        return false;
+    }
     stateCheckChapters(runId: string): readonly ContinuityCheckChapter[] | null {
         const database = this.db();
         let entry = stateCheckChapterCache.get(database);
