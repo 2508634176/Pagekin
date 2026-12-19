@@ -1,9 +1,25 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useSyncExternalStore } from 'react'
 import { useThemeStore } from '../../stores/theme-store'
 
 const HOST_ID = 'ai-novel-ink-overlay'
 const TOAST_MOUNT_ID = 'ai-novel-ink-toasts'
 let unsubscribeTheme: (() => void) | undefined
+const hostSubscribers = new Set<() => void>()
+
+function subscribeInkOverlayHost(listener: () => void): () => void {
+  hostSubscribers.add(listener)
+  return () => {
+    hostSubscribers.delete(listener)
+  }
+}
+
+function readInkOverlayHost(): HTMLElement | null {
+  return typeof document === 'undefined' ? null : document.getElementById(HOST_ID)
+}
+
+function serverInkOverlayHost(): HTMLElement | null {
+  return null
+}
 
 export function inkOverlayHost(): HTMLElement {
   const existing = document.getElementById(HOST_ID)
@@ -19,6 +35,7 @@ export function inkOverlayHost(): HTMLElement {
   toasts.setAttribute('aria-live', 'polite')
   host.append(toasts)
   document.body.append(host)
+  for (const listener of hostSubscribers) listener()
   return host
 }
 
@@ -35,10 +52,9 @@ export function createInkOverlayMount(): HTMLElement {
 }
 
 export function useInkOverlayHost(): HTMLElement | null {
-  const [host, setHost] = useState<HTMLElement | null>(null)
+  const host = useSyncExternalStore(subscribeInkOverlayHost, readInkOverlayHost, serverInkOverlayHost)
   useLayoutEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setHost(inkOverlayHost())
-  }, [])
+    if (!host) inkOverlayHost()
+  }, [host])
   return host
 }
