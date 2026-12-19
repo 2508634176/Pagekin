@@ -861,7 +861,10 @@ describe('model discovery settings flow', () => {
     })
     expect(container?.textContent).toContain('未发送 / 供应商默认')
     await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
-    expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ reasoningMapping: undefined, reasoningOverride: 'off' }))
+    expect(saveModel).toHaveBeenCalledWith(
+      expect.objectContaining({ reasoningMapping: undefined, reasoningOverride: 'off' }),
+      { clearReasoningMapping: true },
+    )
   })
   it('does not discover when settings opens and refreshes explicitly with the current form configuration', async () => {
     const model = savedProfile()
