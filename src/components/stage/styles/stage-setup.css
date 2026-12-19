@@ -143,8 +143,8 @@
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
+  gap: 4px;
+  padding: 0 8px;
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius-lg);
   background: var(--paper);
@@ -172,7 +172,7 @@
   field-sizing: content;
   min-width: 3ch;
   height: 28px;
-  padding: 0 6px;
+  padding: 0 4px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;

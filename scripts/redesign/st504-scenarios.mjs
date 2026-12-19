@@ -112,7 +112,7 @@ function expectRefreshed(measured, { authorDraft }) {
   const { before, steps, after, english } = measured
   try {
     assert.ok(steps.every(step => step.state === 'success'), '后处理每一步都成功')
-    assert.deepEqual(pick(before, '当前位置'), { hint: '来源未知', value: '' }, '定稿前没有地点')
+    assert.deepEqual(pick(before, '当前位置'), { hint: null, value: '' }, '定稿前没有地点')
     assert.deepEqual(pick(after, '当前位置'), { hint: '定稿派生', value: UPDATE.currentState.location }, '定稿完成后马上读，就是新地点')
     assert.deepEqual(pick(after, '关键道具'), { hint: '定稿派生', value: UPDATE.currentState.keyItems }, '定稿完成后马上读，就是新道具')
     assert.deepEqual(pick(after, '心理状态'), authorDraft ? { hint: '作者输入', value: AUTHOR_DRAFT } : pick(before, '心理状态'),

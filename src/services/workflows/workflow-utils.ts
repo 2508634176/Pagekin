@@ -6,6 +6,7 @@ import { authorError, displayedErrorMessage, errorCodeOf, failureText, reasonOf,
 import { authorOwned, note, type Failure } from '../../shared/failure'
 import type { ErrorDisplayLocale, InterfaceLocale } from '../../i18n/types'
 import { currentInterfaceLocale } from '../../stores/locale-store'
+import { globalEventBus } from '../../shared/event-bus'
 import { isWorkflowCancellation, WorkflowCancelledError } from './workflow-cancellation'
 import { describeFinalizationStepError, FINALIZATION_CONTENT_FILTERED, finalizationStepErrorCode, POST_PROCESS_INTERRUPTED, POST_PROCESS_STEP_FAILED } from '../../shared/finalization-step-error'
 import { postProcessStepName } from '../../shared/run-step-names'
@@ -163,13 +164,21 @@ export function getChapterFinalizeScope(chapterNumber: number): string {
   return `chapter_${chapterNumber}_finalize`
 }
 
-async function markUnstartedStepsInterrupted(projectSession: ProjectSessionContext, runId: string, projectPath: string): Promise<void> {
+async function markUnstartedStepsInterrupted(
+  projectSession: ProjectSessionContext,
+  scope: string,
+  runId: string,
+  projectPath: string,
+): Promise<void> {
   try {
     const steps = await invokeForProjectSession(projectSession, 'db:post-process-get-steps', runId, projectPath)
+    let updated = false
     for (const step of steps) {
       if (step.ok || step.attemptCount > 0 || step.errorMsg) continue
-      await invokeForProjectSession(projectSession, 'db:post-process-mark-step-failed', runId, step.stepKey, POST_PROCESS_INTERRUPTED, projectPath)
+      const markResult = await invokeForProjectSession(projectSession, 'db:post-process-mark-step-failed', runId, step.stepKey, POST_PROCESS_INTERRUPTED, projectPath)
+      if (markResult?.success) updated = true
     }
+    if (updated) globalEventBus.emit('POST_PROCESS_UPDATED', { projectPath, projectSession, scope })
   } catch {
     return
   }
@@ -231,6 +240,7 @@ export async function runPostProcessPipeline(
     if (!createRes.success || !createRes.id) {
       throw authorError(interfaceLocale, titledFallback(note('定稿后处理没开始', 'The steps after finalization did not start.', '定稿後処理は始まっていません。'), resultFailure(createRes)))
     }
+    globalEventBus.emit('POST_PROCESS_UPDATED', { projectPath, projectSession, scope })
     const createdAt = new Date().toISOString()
     run = {
       id: createRes.id,
@@ -276,6 +286,7 @@ export async function runPostProcessPipeline(
         if (!markResult.success) {
           throw authorError(interfaceLocale, titledFallback(note('后处理进度没记下', 'The progress after finalization was not recorded.', '定稿後処理の進み具合を記録できませんでした。'), resultFailure(markResult)))
         }
+        globalEventBus.emit('POST_PROCESS_UPDATED', { projectPath, projectSession, scope })
       } else {
         const stepError = result.error || POST_PROCESS_STEP_FAILED
         const markResult = await invokeForProjectSession(
@@ -289,6 +300,7 @@ export async function runPostProcessPipeline(
         if (!markResult.success) {
           throw authorError(interfaceLocale, titledFallback(note('后处理进度没记下', 'The progress after finalization was not recorded.', '定稿後処理の進み具合を記録できませんでした。'), resultFailure(markResult)))
         }
+        globalEventBus.emit('POST_PROCESS_UPDATED', { projectPath, projectSession, scope })
         if (stopOnFailure) {
           const reason = describeFinalizationStepError(stepError, text) ?? failureText(interfaceLocale, result.failure)
           throw authorError(interfaceLocale, { note: note('后处理步骤失败：{label} — {reason}', 'Post-processing step failed: {label} — {reason}', '後処理の「{label}」に失敗しました。理由は「{reason}」です。', { label: authorOwned(step.label), reason: authorOwned(reason) }) }, { cause: stepError })
@@ -298,7 +310,7 @@ export async function runPostProcessPipeline(
 
     assertNotCancelled()
   } catch (error) {
-    await markUnstartedStepsInterrupted(projectSession, runId, projectPath)
+    await markUnstartedStepsInterrupted(projectSession, scope, runId, projectPath)
     throw error
   }
   const finalSteps = await invokeForProjectSession(projectSession, 'db:post-process-get-steps', runId, projectPath)

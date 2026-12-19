@@ -80,22 +80,22 @@ export async function stateFields(page) {
   })))
 }
 
-const settled = page => page.waitForFunction(() => {
+const settled = (page, timeout = 90_000) => page.waitForFunction(() => {
   const rows = [...document.querySelectorAll('[aria-label="定稿后处理"] li')]
   return rows.some(row => row.querySelector('b')?.textContent === '角色状态更新')
     && rows.every(row => row.dataset.state === 'success' || row.dataset.state === 'failed')
     && !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
-}, null, { timeout: 90_000 })
+}, null, { timeout, polling: 500 })
 
 export async function openChapter(page, chapterNumber) {
   if (!await stage.chapterButton(page, chapterNumber).isVisible()) await stage.stageButton(page, '正文').click()
   await chapterView.open(page, chapterNumber)
 }
 
-export async function finalizeChapter(page, chapterNumber) {
+export async function finalizeChapter(page, chapterNumber, { timeout = 90_000 } = {}) {
   await openChapter(page, chapterNumber)
   await chapterView.finalize(page, chapterNumber)
-  await settled(page)
+  await settled(page, timeout)
 }
 
 export const postDetail = page => chapterView.postProcess(page).locator('li[data-state="failed"]').filter({ has: page.locator('b', { hasText: /^角色状态更新$/u }) })

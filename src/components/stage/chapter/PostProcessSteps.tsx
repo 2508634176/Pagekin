@@ -7,8 +7,11 @@ import { postProcessStepName } from '../../../shared/run-step-names'
 import type { ErrorDisplayLocale } from '../../../i18n/types'
 import { activeInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { useStageStore } from '../../../stores/navigation/stage-store'
+import { useProjectStore } from '../../../stores/project-store'
+import { useWorkflowStore } from '../../../stores/workflow-store'
 import { Button } from '../../ui/Button'
 import { usePostProcessStatus } from '../../ui/use-post-process-status'
+import { isChapterFinalizing } from './chapter-lifecycle'
 
 function stepDetail(presentation: 'success' | 'pending' | 'failed' | 'retired', error: string | undefined, text: LocalizedText, locale: ErrorDisplayLocale): string {
   if (presentation === 'success') return text('完成', 'Done', '完了')
@@ -27,7 +30,10 @@ export default function PostProcessSteps({ chapterNumber, publication, busy, onR
 }) {
   const text = useLocaleStore(s => s.text)
   const locale = useLocaleStore(activeInterfaceLocale)
-  const { status, loading, steps } = usePostProcessStatus(getChapterFinalizeScope(chapterNumber), busy)
+  const projectPath = useProjectStore(s => s.currentProject?.path)
+  const finalizing = useWorkflowStore(s => isChapterFinalizing(s.activeRuns, projectPath, chapterNumber))
+  const locked = busy || finalizing
+  const { status, loading, steps } = usePostProcessStatus(getChapterFinalizeScope(chapterNumber), locked)
   const section = useRef<HTMLElement>(null)
   const requested = useStageStore(s => s.postProcessRequest?.chapterNumber === chapterNumber)
   const hasRows = publication !== undefined || steps.length > 0
@@ -76,10 +82,12 @@ export default function PostProcessSteps({ chapterNumber, publication, busy, onR
       <div className="stage-ch-post-head">
         <h2 className="stage-ch-post-title">
           {text('定稿后处理', 'After finalization', '定稿後処理')}
-          <small>{text(`${done} / ${total} 完成`, `${done} / ${total} done`, `${done} / ${total} 完了`)}</small>
+          <small>{finalizing && steps.length === 0
+            ? text('处理中', 'In progress', '処理中')
+            : text(`${done} / ${total} 完成`, `${done} / ${total} done`, `${done} / ${total} 完了`)}</small>
         </h2>
         {cardRetry && (
-          <Button variant="secondary" size="sm" disabled={busy} onClick={onRetryFailed}>
+          <Button variant="secondary" size="sm" disabled={locked} onClick={onRetryFailed}>
             <RefreshCw size={13} aria-hidden />{text('重试失败步骤', 'Retry failed steps', '失敗したステップを再試行')}
           </Button>
         )}
@@ -90,7 +98,7 @@ export default function PostProcessSteps({ chapterNumber, publication, busy, onR
             <b>{row.label}</b>
             <span className="stage-ch-post-detail">{row.detail}</span>
             {row.presentation === 'failed' && row.retryable && (
-              <Button variant="text" size="sm" disabled={busy} onClick={row.retry}>{row.retryLabel}</Button>
+              <Button variant="text" size="sm" disabled={locked} onClick={row.retry}>{row.retryLabel}</Button>
             )}
           </li>
         ))}

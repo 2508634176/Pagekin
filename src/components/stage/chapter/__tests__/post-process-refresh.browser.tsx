@@ -3,11 +3,14 @@ import { page } from 'vitest/browser'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { globalEventBus } from '../../../../shared/event-bus'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
+import { FINALIZATION_SHARED_WRITE_RESOURCE_KINDS } from '../../../../shared/workflow-resource-claims'
+import { getChapterFinalizeScope } from '../../../../services/workflows/workflow-utils'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useStageStore } from '../../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../../stores/project-store'
-import { useWorkflowStore, type WorkflowRun } from '../../../../stores/workflow-store'
+import { useWorkflowStore, workflowResourceKey, type WorkflowRun } from '../../../../stores/workflow-store'
 import PostProcessSteps from '../PostProcessSteps'
 import { SESSION, chapterProject, createChapterBackend } from './chapter-fixture'
 
@@ -18,8 +21,8 @@ let root: Root | undefined
 let host: HTMLDivElement | undefined
 let backend: ReturnType<typeof createChapterBackend>
 
-const render = (busy: boolean) => act(async () => root!.render(
-  <PostProcessSteps chapterNumber={3} publication={undefined} busy={busy} onRetryStep={vi.fn()} onRetryFailed={vi.fn()} onRetryPublication={vi.fn()} />,
+const render = (busy: boolean, publication: 'pending' | 'published' | undefined = undefined) => act(async () => root!.render(
+  <PostProcessSteps chapterNumber={3} publication={publication} busy={busy} onRetryStep={vi.fn()} onRetryFailed={vi.fn()} onRetryPublication={vi.fn()} />,
 ))
 
 const KB_UNAVAILABLE = '知识库用不了，书童缺少组件。请重新安装书童。'
@@ -160,4 +163,66 @@ it('两张表都有的码仍按后处理步骤说明，英文界面同样', asyn
   await render(true)
   await render(false)
   await expect.element(page.getByText(/This step did not finish generating/u)).toBeVisible()
+})
+
+it('定稿进行中尚未建出后处理步骤时显示处理中，收到 POST_PROCESS_UPDATED 后实时推进计数并忽略其他章事件', async () => {
+  onTestFinished(() => useWorkflowStore.setState({ activeRuns: [], history: [] }))
+  const finalizeRun = {
+    id: 'finalize-3',
+    projectPath: SESSION.projectPath,
+    resourceKeys: [
+      workflowResourceKey('chapter', 3),
+      ...FINALIZATION_SHARED_WRITE_RESOURCE_KINDS.map(kind => workflowResourceKey(kind)),
+    ],
+  } as unknown as WorkflowRun
+  useWorkflowStore.setState({ activeRuns: [finalizeRun] })
+  await render(false, 'published')
+
+  const head = () => host!.querySelector('.stage-ch-post-title small')?.textContent
+  await vi.waitFor(() => expect(head()).toBe('处理中'))
+  expect(host!.textContent).not.toContain('1 / 1 完成')
+
+  const latestRunCalls = () => backend.state.calls.filter(call => call.channel === 'db:post-process-get-latest-run').length
+  const callsBeforeOther = latestRunCalls()
+  await act(async () => {
+    globalEventBus.emit('POST_PROCESS_UPDATED', {
+      projectPath: SESSION.projectPath,
+      projectSession: SESSION,
+      scope: getChapterFinalizeScope(4),
+    })
+  })
+  expect(latestRunCalls()).toBe(callsBeforeOther)
+
+  backend.state.postProcess = {
+    steps: [
+      { stepKey: 'kb_import', label: '导入知识库', ok: false, attemptCount: 0 },
+      { stepKey: 'chapter_notes', label: '章节剧情要点', ok: false, attemptCount: 0 },
+      { stepKey: 'character_cards', label: '角色状态更新', ok: false, attemptCount: 0 },
+    ],
+  }
+  await act(async () => {
+    globalEventBus.emit('POST_PROCESS_UPDATED', {
+      projectPath: SESSION.projectPath,
+      projectSession: SESSION,
+      scope: getChapterFinalizeScope(3),
+    })
+  })
+  await vi.waitFor(() => expect(head()).toBe('1 / 4 完成'))
+  expect([...host!.querySelectorAll('.stage-ch-post-step[data-state="pending"]')]).toHaveLength(3)
+
+  backend.state.postProcess = {
+    steps: [
+      { stepKey: 'kb_import', label: '导入知识库', ok: true, attemptCount: 1 },
+      { stepKey: 'chapter_notes', label: '章节剧情要点', ok: true, attemptCount: 1 },
+      { stepKey: 'character_cards', label: '角色状态更新', ok: true, attemptCount: 1 },
+    ],
+  }
+  await act(async () => {
+    globalEventBus.emit('POST_PROCESS_UPDATED', {
+      projectPath: SESSION.projectPath,
+      projectSession: SESSION,
+      scope: getChapterFinalizeScope(3),
+    })
+  })
+  await vi.waitFor(() => expect(head()).toBe('4 / 4 完成'))
 })

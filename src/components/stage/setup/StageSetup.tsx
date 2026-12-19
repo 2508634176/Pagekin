@@ -293,7 +293,7 @@ function SetupSession({ projectKey }: { projectKey: string }) {
               <div className="stage-setup-length">
                 <NumberInput value={config.totalChapters as number | ''} fallback={100} min={1} label={text('总章数', 'Total chapters', '総章数')}
                   onChange={value => form.update('totalChapters', value as number)} />
-                <span>{text('章 · 每章约', 'ch. ·', '章 · 1章あたり約')}</span>
+                <span>{text('章 · 每章', 'ch. ·', '章 · 各')}</span>
                 <NumberInput value={config.wordsPerChapter as number | ''} fallback={3000} min={100} label={text(`每章${unit}数`, `Length per chapter (${unit})`, `1章あたりの${unit}数`)}
                   onChange={value => form.update('wordsPerChapter', value as number)} />
                 <span>{unit}</span>

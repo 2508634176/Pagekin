@@ -1144,7 +1144,48 @@ describe('角色时间线', () => {
       expect(savedChapter(commit, 0)).toBe(12)
     })
 
-    it('选了章号后离开角色页，退出前保存仍按所选章号写入', async () => {
+    it('当前状态为空且来源未知时不显示来源未知；非空旧值与作者、定稿派生、历史派生来源照常显示', async () => {
+    const derivedSource = { finalizationId: 'final-7', draftId: 7, chapterNumber: 7, contentHash: 'c'.repeat(64) }
+    const mixed: CharacterCard = {
+      ...linzhou,
+      currentState: {
+        location: '',
+        powerLevel: '炼气三层',
+        physicalState: '轻伤',
+        mentalState: '警觉',
+        keyItems: '作废玉佩',
+        recentEvents: '',
+        updatedAtChapter: 7,
+        provenance: {
+          physicalState: { kind: 'author', chapterNumber: 7 },
+          mentalState: { kind: 'derived', source: derivedSource },
+          keyItems: { kind: 'derived', source: derivedSource },
+        },
+      },
+    }
+    useCharacterStore.setState({
+      characters: [mixed, shenyan],
+      currentDerivedFields: { [linzhou.characterId!]: ['mentalState'] },
+    } as never)
+    await openState()
+    await vi.waitFor(() => expect(host!.querySelector('.cast-timeline-empty')).toBeTruthy())
+
+    const hintOf = (label: string) => {
+      const field = [...host!.querySelectorAll<HTMLElement>('.cast-grid .cast-field')]
+        .find(item => item.querySelector('label')?.textContent === label)
+      expect(field, label).toBeTruthy()
+      return field!.querySelector('.cast-field-hint')?.textContent ?? null
+    }
+
+    expect(hintOf('当前位置/阵营')).toBeNull()
+    expect(hintOf('最近重要事件')).toBeNull()
+    expect(hintOf('修为境界/能力等级')).toBe('来源未知')
+    expect(hintOf('身体状态（伤势/BUFF/外貌）')).toBe('作者输入')
+    expect(hintOf('心理状态（愿望/恐惧/心态）')).toBe('定稿派生')
+    expect(hintOf('关键道具/资源')).toBe('历史派生（非当前）')
+  })
+
+  it('选了章号后离开角色页，退出前保存仍按所选章号写入', async () => {
       const commit = stubCommit()
       await openState()
       await typeLocation()

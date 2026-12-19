@@ -8,6 +8,7 @@ export type GlobalEventType =
   | 'CHARACTER_EXTRACT_FAILED'
   | 'ARCH_FILE_UPDATED'
   | 'FINALIZE_COMPLETE'
+  | 'POST_PROCESS_UPDATED'
   | 'CHAPTER_DELETION_UPDATED'
   | 'PLANNING_RECOVERY_CHANGED'
   | 'EDITOR_RECOVERY_DELIVERED'
@@ -63,6 +64,11 @@ export interface EventPayloadMap {
     snapshotContent: string
     publicationStatus: 'pending' | 'published'
     source?: 'manual' | 'batch'
+  }
+  'POST_PROCESS_UPDATED': {
+    projectPath: string
+    projectSession: ProjectSessionContext
+    scope: string
   }
   'CHAPTER_DELETION_UPDATED': {
     projectPath: string
