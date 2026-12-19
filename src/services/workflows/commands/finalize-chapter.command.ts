@@ -1,5 +1,5 @@
 import type { FinalizedCharacterArtifact } from '../../../shared/finalized-character-generation'
-import { triggerBlueprintStateCheck } from '../../blueprint-state-check'
+import { BATCH_STATE_CHECK_FINALIZATION_ID_KEY, triggerBlueprintStateCheck } from '../../blueprint-state-check'
 import { runFinalizationGeneration } from '../../finalization-generation'
 import { routeModelId } from '../../model-routing'
 import { useLLMStore } from '../../../stores/llm-store'
@@ -451,7 +451,9 @@ export class RunFinalizePostProcessCommand extends BaseWorkflowCommand<PostProce
     )
     if (status.steps.character_cards?.ok) {
       this.notifyRefresh(['characterCards'], this.params.project.path, projectSession)
-      if (!context.cancelled && !this.params.skipBlueprintStateCheck) {
+      if (this.params.skipBlueprintStateCheck) {
+        context.data[BATCH_STATE_CHECK_FINALIZATION_ID_KEY] = this.params.finalizedSource.finalizationId
+      } else if (!context.cancelled) {
         void triggerBlueprintStateCheck(projectSession, this.params.finalizedSource.finalizationId)
       }
     }

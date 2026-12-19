@@ -5,6 +5,8 @@ import { createGraphGeneration } from './graph-generation'
 import { ipc } from './ipc-client'
 import { routeModelId } from './model-routing'
 
+export const BATCH_STATE_CHECK_FINALIZATION_ID_KEY = 'batchStateCheckFinalizationId'
+
 export async function readBlueprintStateFindings(session: ProjectSessionContext): Promise<StateFinding[]> {
   const findings = await ipc.invokeWithProjectSession(session, 'graph-generation:state-findings')
   return Array.isArray(findings) ? findings : []

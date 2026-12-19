@@ -414,3 +414,26 @@ export function isAiFindingCoveredByStateFindings(
   const covered = new Set(visibleStateFindings.flatMap(finding => finding.eventIds))
   return aiEventIds.every(eventId => covered.has(eventId))
 }
+
+export interface FinalizedChapterStateSummary {
+  affectedChapterCount: number
+  firstAffectedChapter: number
+}
+
+export function summarizeStateFindingsAfterChapter(
+  findings: readonly Pick<StateFinding, 'chapterNumber' | 'sourceChapter'>[],
+  chapterNumber: number,
+): FinalizedChapterStateSummary | null {
+  const affectedChapters = new Set<number>()
+  let firstAffectedChapter = Infinity
+  for (const finding of findings) {
+    if (finding.chapterNumber <= chapterNumber || finding.sourceChapter > chapterNumber) continue
+    affectedChapters.add(finding.chapterNumber)
+    if (finding.chapterNumber < firstAffectedChapter) firstAffectedChapter = finding.chapterNumber
+  }
+  if (affectedChapters.size === 0) return null
+  return {
+    affectedChapterCount: affectedChapters.size,
+    firstAffectedChapter,
+  }
+}

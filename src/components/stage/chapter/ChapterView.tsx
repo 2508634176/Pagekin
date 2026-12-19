@@ -22,6 +22,7 @@ import { captureProjectSession, isProjectSessionCurrent, isProjectSessionPath } 
 import ChapterActions from './ChapterActions'
 import ChapterHead from './ChapterHead'
 import DeletionCleanupNotices from './DeletionCleanupNotices'
+import FinalizedStateCheckNotice from './FinalizedStateCheckNotice'
 import ReplacementImpactNotices from './ReplacementImpactNotices'
 import { useChapterBlueprint } from './use-chapter-blueprint'
 import ChapterPlan from './ChapterPlan'
@@ -203,6 +204,9 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
               <DeletionCleanupNotices projectKey={projectKey} chapterNumber={chapterNumber} />
               {stage && stage !== 'archived' && stage !== 'superseded' && (
                 <ReplacementImpactNotices projectKey={projectKey} chapterNumber={chapterNumber} showOwn={stage === 'final'} />
+              )}
+              {stage === 'final' && (
+                <FinalizedStateCheckNotice projectKey={projectKey} chapterNumber={chapterNumber} />
               )}
             </div>
           )}

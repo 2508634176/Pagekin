@@ -5,9 +5,9 @@ import { openBuiltinEditor } from '../open-builtin-editor'
 import { useProjectStore } from '../project-store'
 import type { ResourcePage, WorkStage } from './navigation-intents'
 
-const PAGE_TABS: Partial<Record<WorkStage | ResourcePage, (text: LocalizedText) => void>> = {
+const PAGE_TABS: Partial<Record<WorkStage | ResourcePage, (text: LocalizedText, chapterNumber?: number) => void>> = {
   architecture: text => openBuiltinEditor('world-building-editor', text('故事架构', 'Story architecture', '物語の構成'), 'world-building'),
-  blueprint: text => openBuiltinEditor('chapter-card-editor', text('章节蓝图', 'Chapter blueprint', '章のブループリント'), 'chapter-card'),
+  blueprint: (text, chapterNumber) => openBuiltinEditor('chapter-card-editor', text('章节蓝图', 'Chapter blueprint', '章のブループリント'), 'chapter-card', undefined, chapterNumber),
   plot: text => openBuiltinEditor('narrative-thread-editor', text('剧情树与叙事线索', 'Plot tree & narrative threads', 'プロットツリーと物語の伏線'), 'narrative-thread', 'plot-tree'),
   history: text => openBuiltinEditor('version-history', text('版本历史', 'Version history', 'バージョン履歴'), 'version-history'),
   setup: text => {
@@ -16,6 +16,6 @@ const PAGE_TABS: Partial<Record<WorkStage | ResourcePage, (text: LocalizedText) 
   },
 }
 
-export function openPageTab(page: WorkStage | ResourcePage): void {
-  PAGE_TABS[page]?.(useLocaleStore.getState().text)
+export function openPageTab(page: WorkStage | ResourcePage, chapterNumber?: number): void {
+  PAGE_TABS[page]?.(useLocaleStore.getState().text, chapterNumber)
 }

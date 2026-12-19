@@ -127,4 +127,15 @@ describe('新外壳下 navigate 的落点，调用方与旧外壳相同', () => 
     navigate(intent)
     expect(useStageStore.getState().writeRequest).toMatchObject({ chapterNumber: 3 })
   })
+
+  it('带章号跳到蓝图页：首次打开与再次跳转都选中目标章并递增请求序号', () => {
+    navigate({ kind: 'stage', stage: 'blueprint', chapterNumber: 6 })
+    expect(activeTab()).toMatchObject({ type: 'chapter-card', chapterNumber: 6, chapterSelectRequest: 1 })
+
+    navigate({ kind: 'stage', stage: 'setup' })
+    expect(activeTab()?.type).toBe('config')
+
+    navigate({ kind: 'stage', stage: 'blueprint', chapterNumber: 8 })
+    expect(activeTab()).toMatchObject({ type: 'chapter-card', chapterNumber: 8, chapterSelectRequest: 2 })
+  })
 })
