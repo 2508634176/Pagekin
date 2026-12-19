@@ -30,7 +30,11 @@ vi.mock('../../components/ui/Toast', () => ({
   },
 }))
 
-import { readBlueprintStateFindings, triggerBlueprintStateCheck } from '../blueprint-state-check'
+import {
+  BATCH_STATE_CHECK_FINALIZATION_ID_KEY,
+  readBlueprintStateFindings,
+  triggerBlueprintStateCheck,
+} from '../blueprint-state-check'
 import {
   readConsistencyPreflight,
   revokeFindingExemption,
@@ -378,6 +382,7 @@ describe('RunFinalizePostProcessCommand 自动触发行为', () => {
       stepKeys: ['character_cards'],
     })
 
+    const contextData: Record<string, unknown> = {}
     const status = await command.execute({
       step: {},
       context: {
@@ -388,16 +393,17 @@ describe('RunFinalizePostProcessCommand 自动触发行为', () => {
         interfaceLocale: 'zh-CN',
         writingLanguage: 'zh-CN',
         cancelled: false,
-        data: {},
+        data: contextData,
       } as never,
       callbacks: { log: vi.fn(), setProgress: vi.fn() } as never,
     })
 
     expect(status.steps.character_cards?.ok).toBe(false)
+    expect(contextData[BATCH_STATE_CHECK_FINALIZATION_ID_KEY]).toBeUndefined()
     expect(invokeWithProjectSession.mock.calls.some(call => call[1] === 'graph-generation:begin')).toBe(false)
   })
 
-  it('skipBlueprintStateCheck 为 true 时（批量与导入）不发起逐章状态检查', async () => {
+  it('skipBlueprintStateCheck 为 true 时（批量与导入）不发起逐章状态检查，仅在角色状态成功后记录定稿编号', async () => {
     setupPostProcessIpc()
 
     const command = new RunFinalizePostProcessCommand({
@@ -411,6 +417,7 @@ describe('RunFinalizePostProcessCommand 自动触发行为', () => {
       skipBlueprintStateCheck: true,
     })
 
+    const contextData: Record<string, unknown> = {}
     const status = await command.execute({
       step: {},
       context: {
@@ -421,12 +428,13 @@ describe('RunFinalizePostProcessCommand 自动触发行为', () => {
         interfaceLocale: 'zh-CN',
         writingLanguage: 'zh-CN',
         cancelled: false,
-        data: {},
+        data: contextData,
       } as never,
       callbacks: { log: vi.fn(), setProgress: vi.fn() } as never,
     })
 
     expect(status.steps.character_cards?.ok).toBe(true)
+    expect(contextData[BATCH_STATE_CHECK_FINALIZATION_ID_KEY]).toBe('fin-1')
     expect(invokeWithProjectSession.mock.calls.some(call => call[1] === 'graph-generation:begin')).toBe(false)
   })
 })

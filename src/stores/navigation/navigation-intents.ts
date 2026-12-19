@@ -8,7 +8,7 @@ export type ResourcePage = 'plot' | 'knowledge' | 'history'
 export type RunPaneFacet = 'output' | 'tasks' | 'log' | 'models'
 
 export type NavigationIntent =
-  | { kind: 'stage'; stage?: WorkStage }
+  | { kind: 'stage'; stage?: WorkStage; chapterNumber?: number }
   | { kind: 'resource'; page: ResourcePage }
   | { kind: 'run'; facet: RunPaneFacet; runId?: string }
   | { kind: 'settings'; section: SettingsSection; addModel?: boolean }

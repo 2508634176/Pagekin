@@ -42,6 +42,7 @@ import type { FrozenWritingSkillSnapshot } from '../services/agent/writing-skill
 import { freezeWritingSkillsSnapshot } from '../services/agent/writing-skill-bindings'
 import { finalizationGap, stoppedBatchGap, type FinalizeOutcome } from '../shared/finalization-gap'
 import { FINALIZE_POST_PROCESS_KEY, stageNotice, type BackgroundNotice } from '../services/workflows/stage-notice'
+import { BATCH_STATE_CHECK_FINALIZATION_ID_KEY, triggerBlueprintStateCheck } from '../services/blueprint-state-check'
 import { ipc } from '../services/ipc-client'
 import type { WritingSkillStage } from '../shared/writing-skills'
 import { runStepName, type RunStepName } from '../shared/run-step-names'
@@ -257,6 +258,14 @@ function findResourceConflict(
 
 function uiText(locale: Locale, zhCNText: string, enUSText: string): string {
   return locale === 'en-US' ? enUSText : zhCNText
+}
+
+function fireBatchBlueprintStateCheck(session: ProjectSessionContext, finalizationId: string): void {
+  try {
+    void Promise.resolve(triggerBlueprintStateCheck(session, finalizationId)).catch(() => undefined)
+  } catch {
+    return
+  }
 }
 
 interface WorkflowState {
@@ -870,6 +879,17 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
     pauseResolveRefs.delete(run.id)
     cancelRequestedHooks.delete(run.id)
     cancelBoundaryHooks.delete(run.id)
+
+    const batchStateCheckFinalizationId = definition.type === 'batch_generate'
+      && endedRun
+      && isTerminalRunStatus(endedRun.status)
+      && isCurrentWorkflowSession(definition.projectPath, context.projectSession)
+      && typeof context.data[BATCH_STATE_CHECK_FINALIZATION_ID_KEY] === 'string'
+      ? context.data[BATCH_STATE_CHECK_FINALIZATION_ID_KEY].trim()
+      : ''
+    if (batchStateCheckFinalizationId) {
+      fireBatchBlueprintStateCheck(context.projectSession, batchStateCheckFinalizationId)
+    }
 
     return run.id
   },

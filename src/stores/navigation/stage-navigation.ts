@@ -160,7 +160,7 @@ function arrive(intent: Exclude<NavigationIntent, { kind: 'settings' }>): void {
       if (!intent.stage) {
         if (useStageStore.getState().sheet?.kind === 'run') useStageStore.setState({ sheet: null })
       } else if (intent.stage === 'manuscript') void openManuscript()
-      else openPageTab(intent.stage)
+      else openPageTab(intent.stage, intent.stage === 'blueprint' ? intent.chapterNumber : undefined)
       return
     case 'resource':
       if (intent.page === 'knowledge') openKnowledge()

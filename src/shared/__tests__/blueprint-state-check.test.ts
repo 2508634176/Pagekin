@@ -6,6 +6,7 @@ import {
   recaptureStateCheck,
   stateCheckScope,
   stateFindings,
+  summarizeStateFindingsAfterChapter,
   type StateCheckMaterial,
   type StateCheckRun,
   type StateFinding,
@@ -343,5 +344,30 @@ describe('stateFindings', () => {
     expect(filterStateFindingsForPreflight([injuredFinding], [], deathExemption, { nodes: [injured] })).toEqual([injuredFinding])
     expect(filterStateFindingsForPreflight([deadFinding], [], deathExemption, { nodes: [deadCh1] })).toEqual([])
     expect(filterStateFindingsForPreflight([deadFinding], [], deathExemption, { nodes: [] })).toEqual([deadFinding])
+  })
+})
+
+describe('summarizeStateFindingsAfterChapter', () => {
+  it('按去重后的后续受影响章号计数，并取最早受影响章号', () => {
+    expect(summarizeStateFindingsAfterChapter([
+      { chapterNumber: 6, sourceChapter: 3 },
+      { chapterNumber: 4, sourceChapter: 3 },
+      { chapterNumber: 4, sourceChapter: 2 },
+      { chapterNumber: 5, sourceChapter: 1 },
+    ], 3)).toEqual({ affectedChapterCount: 3, firstAffectedChapter: 4 })
+  })
+
+  it('忽略不晚于当前章的发现与来源晚于当前章的发现', () => {
+    expect(summarizeStateFindingsAfterChapter([
+      { chapterNumber: 2, sourceChapter: 1 },
+      { chapterNumber: 3, sourceChapter: 1 },
+      { chapterNumber: 5, sourceChapter: 4 },
+    ], 3)).toBeNull()
+  })
+
+  it('作者手填状态（sourceChapter 为 0）影响后续章时也会计入', () => {
+    expect(summarizeStateFindingsAfterChapter([
+      { chapterNumber: 7, sourceChapter: 0 },
+    ], 3)).toEqual({ affectedChapterCount: 1, firstAffectedChapter: 7 })
   })
 })

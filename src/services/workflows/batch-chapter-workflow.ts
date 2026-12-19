@@ -19,6 +19,7 @@ import { finalizationContentRevision, type FinalizationSnapshot } from '../final
 import { FINALIZATION_SHARED_WRITE_RESOURCE_KINDS } from '../../shared/workflow-resource-claims'
 import { requireWorkflowProjectSession, workflowMainProcessError } from './workflow-project-session'
 import { FINALIZE_POST_PROCESS_KEY } from './stage-notice'
+import { BATCH_STATE_CHECK_FINALIZATION_ID_KEY } from '../blueprint-state-check'
 import { getChapterFinalizeScope, readPostProcessStatus } from './workflow-utils'
 import type { FinalizeOutcome } from '../../shared/finalization-gap'
 import { normalizeChapterWordsTarget } from './chapter-creation-parameters'
@@ -208,6 +209,7 @@ async function runOneBatchChapter(
     const blueprint = await ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get', chapterNumber, projectPath)
     const { title, characters } = blueprint ? toChapterInfo(blueprint as ChapterBlueprint, projectPath, chapterWordsTarget) : { title: '', characters: [] }
     await finishPostProcess(saved, saved.finalizationId, { title, characters }, saved.characterStatePending)
+    context.data[BATCH_STATE_CHECK_FINALIZATION_ID_KEY] = saved.finalizationId
     return localeText(uiLocale, `第${chapterNumber}章的角色状态已补上。`, `Character states for Chapter ${chapterNumber} are now updated.`)
   }
   if (saved && (progress.nextChapterNumber === null || progress.nextChapterNumber > chapterNumber))
@@ -334,6 +336,7 @@ async function runOneBatchChapter(
   await ipc.invokeWithProjectSession(projectSession, 'generation:confirm-batch-finalization', {
     batchId: progress.batchId, chapterNumber, finalizationId,
   })
+  context.data[BATCH_STATE_CHECK_FINALIZATION_ID_KEY] = finalizationId
 
   callbacks.setProgress(100)
   return localeText(
