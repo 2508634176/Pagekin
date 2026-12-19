@@ -80,7 +80,7 @@ function* earliestFirst(streams: Iterator<Range>[]): Generator<Range> {
   }
 }
 
-function withoutKeys(text: string, model: Credentials): string {
+export function withoutKeys(text: string, model: Credentials): string {
   const ranges = earliestFirst([shapeRanges(text), ...configuredSecrets(model).flatMap(secretForms).map(form => literalRanges(text, form))])
   let shown = ''
   let cursor = 0

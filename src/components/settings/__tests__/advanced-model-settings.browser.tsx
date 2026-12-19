@@ -5,6 +5,7 @@ import { page } from 'vitest/browser'
 
 import type { Locale } from '../../../i18n/types'
 import type { ModelProfile } from '../../../shared/ipc-channels'
+import { resolveReasoningRequestFingerprint } from '../../../shared/openai-compatible-endpoint'
 import { useLayoutStore } from '../../../stores/layout-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
@@ -211,4 +212,131 @@ it('ignores zero output limits and preserves unknown capability provenance on re
   await act(async () => page.getByRole('button', { name: '恢复默认值', exact: true }).click())
   await act(async () => page.getByRole('button', { name: '保存配置', exact: true }).click())
   expect(saveModel.mock.calls.at(-1)?.[0].capabilitySources).toMatchObject({ reasoning: 'unknown', structuredOutput: 'unknown', usage: 'unknown' })
+})
+
+it('probes reasoning control, displays receipt, applies probed mapping explicitly, and saves provenance', async () => {
+  const { saveModel } = await renderSettings()
+  const unlisted: ModelProfile = {
+    ...model(),
+    provider: 'custom',
+    protocol: 'openai',
+    baseUrl: 'https://relay.example.test/v1',
+    modelName: 'custom-thinker',
+    reasoningOverride: 'auto',
+    reasoningMapping: undefined,
+    reasoningMappingProvenance: undefined,
+  }
+  const probeReasoning = vi.fn(async () => ({
+    status: 'probed' as const,
+    baseline: {
+      reasoningTokens: 800,
+      reasoningChars: 1200,
+      visibleChars: 0,
+      firstVisibleMs: null,
+      elapsedMs: 1200,
+      abortedEarly: true,
+    },
+    attempts: [
+      {
+        axis: 'off' as const,
+        adapter: 'openai-reasoning-effort' as const,
+        effort: 'off' as const,
+        wireSummary: 'reasoning_effort=none',
+        httpStatus: 200,
+        elapsedMs: 500,
+        reasoningTokens: 0,
+        reasoningChars: 0,
+        visibleChars: 30,
+        outcome: 'passed' as const,
+      },
+      {
+        axis: 'low' as const,
+        adapter: 'openai-reasoning-effort' as const,
+        effort: 'low' as const,
+        wireSummary: 'reasoning_effort=low',
+        httpStatus: 200,
+        elapsedMs: 800,
+        reasoningTokens: 80,
+        reasoningChars: 120,
+        visibleChars: 30,
+        outcome: 'passed' as const,
+      },
+    ],
+    mapping: {
+      adapter: 'openai-reasoning-effort' as const,
+      supportedEfforts: ['off', 'low'] as const,
+      providerValues: { off: 'none', low: 'low' },
+    },
+    provenance: {
+      source: 'probed' as const,
+      probedFor: {
+        protocol: 'openai',
+        requestUrl: resolveReasoningRequestFingerprint(unlisted)!,
+        modelName: 'custom-thinker',
+      },
+      probedAt: '2026-12-19T12:00:00.000Z',
+    },
+  }))
+  await act(async () => useLLMStore.setState({ models: [unlisted], probeReasoning }))
+  await clickEdit()
+  await act(async () => page.getByRole('button', { name: '高级设置', exact: true }).click())
+  expect(container?.querySelector('[data-reasoning-mapping-source="none"]')).not.toBeNull()
+
+  await act(async () => page.getByRole('button', { name: '探测思考控制', exact: true }).click())
+  await vi.waitFor(() => expect(probeReasoning).toHaveBeenCalledTimes(1))
+  await expect.element(page.getByText('已探测到可控参数')).toBeVisible()
+  expect(container?.querySelector('[data-reasoning-mapping-source="none"]')).not.toBeNull()
+
+  await act(async () => page.getByRole('button', { name: '应用实测映射', exact: true }).click())
+  expect(container?.querySelector('[data-reasoning-mapping-source="probed"]')).not.toBeNull()
+  expect(container?.textContent).toContain('实测匹配')
+
+  await act(async () => page.getByText('高级参数映射', { exact: true }).click())
+  await act(async () => page.getByRole('button', { name: '应用映射', exact: true }).click())
+  expect(container?.querySelector('[data-reasoning-mapping-source="probed"]')).not.toBeNull()
+
+  await act(async () => page.getByRole('button', { name: '保存配置', exact: true }).click())
+  await vi.waitFor(() => expect(saveModel).toHaveBeenCalledTimes(1))
+  expect(saveModel.mock.calls[0]?.[0].reasoningMappingProvenance?.source).toBe('probed')
+})
+
+it('discards stale probe receipt when model identity changes during probing', async () => {
+  await renderSettings()
+  const unlisted: ModelProfile = {
+    ...model(),
+    provider: 'custom',
+    protocol: 'openai',
+    baseUrl: 'https://relay.example.test/v1',
+    modelName: 'model-before',
+    reasoningOverride: 'auto',
+    reasoningMapping: undefined,
+    reasoningMappingProvenance: undefined,
+  }
+  let resolveProbe!: (value: unknown) => void
+  const probeReasoning = vi.fn(() => new Promise(resolve => { resolveProbe = resolve }))
+  await act(async () => useLLMStore.setState({ models: [unlisted], probeReasoning: probeReasoning as never }))
+  await clickEdit()
+  await act(async () => page.getByRole('button', { name: '高级设置', exact: true }).click())
+  await act(async () => page.getByRole('button', { name: '探测思考控制', exact: true }).click())
+  await vi.waitFor(() => expect(probeReasoning).toHaveBeenCalledTimes(1))
+
+  await act(async () => page.getByPlaceholder('https://api.openai.com').fill('https://other.example.test/v1'))
+  await act(async () => {
+    resolveProbe({
+      status: 'probed',
+      attempts: [],
+      mapping: { adapter: 'openai-reasoning-effort', supportedEfforts: ['low'], providerValues: { low: 'low' } },
+      provenance: {
+        source: 'probed',
+        probedFor: {
+          protocol: 'openai',
+          requestUrl: 'https://relay.example.test/v1/chat/completions',
+          modelName: 'model-before',
+        },
+        probedAt: '2026-12-19T12:00:00.000Z',
+      },
+    })
+  })
+  expect(container?.querySelector('[data-reasoning-probe-receipt]')).toBeNull()
+  expect(container?.querySelector('[data-reasoning-mapping-source="none"]')).not.toBeNull()
 })

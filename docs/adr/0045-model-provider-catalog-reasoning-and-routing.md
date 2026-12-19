@@ -393,3 +393,15 @@
 ### `src/services/workflows/commands/review-revision-command.ts`
 
 - 新确认的修稿可另选模型，恢复则必须复用该阶段冻结的模型。（原文：A new confirmed revision may select its own model; recovery keeps the stage's frozen model.）
+
+## 通用 OpenAI 兼容思考控制探测与来源优先级（PR 2）
+
+- **兄弟字段 `reasoningMappingProvenance`**：在不改动 `reasoningMapping` 结构的前提下，为 `ModelProfile` 增加可选的兄弟字段 `reasoningMappingProvenance`（`{ source: 'manual' }` 或 `{ source: 'probed', probedFor: { protocol, requestUrl, modelName }, probedAt }`）。旧 `models.json` 没有该字段时一律视为 `manual`，保持完全兼容；`llm:save-model` 会校验来源形状并在 `reasoningMapping` 为空时剥离悬空来源字段。
+- **解析优先级 `manual > preset > probed`**：
+  1. `manual`：显式 `reasoningMapping` 且来源缺省或为 `'manual'`（无效手动映射直接返回未支持，不回落预设）。
+  2. `preset`：内置目录精确匹配，优先级高于 `probed`。
+  3. `probed`：必须同时通过映射校验、协议适配校验、来源形状校验和读时指纹校验（`protocol`、`modelName.trim()` 及由共享纯函数 `src/shared/openai-compatible-endpoint.ts#resolveReasoningRequestFingerprint` 对规范化 `requestUrl` 计算的 `sha256:` 摘要三者完全一致，避免把查询串凭据或路径密钥写入回执和 `models.json`，同时仍区分查询串差异）。任一不一致即视为无效（`none`）；`reasoningMappingProvenance` 损坏或为 `null` 时安全返回 `none`，不抛异常。
+- **部分实测映射不降档**：`resolveModelProfileReasoningSource` 为 `'probed'` 时，若请求强度（非 `off`）严格高于 `supportedEfforts` 的最高档位，直接返回 `unsupported`（交由服务商默认），绝不把 `planning: medium` 或 `review: high` 静默压低到仅实测通过的 `low`。高级参数映射面板在 JSON 未实质修改时保留原来源，不会把 `probed` 静默变成 `manual`。
+- **身份变更清理**：`applyModelProfileSelection` 在 `!sameIdentity` 时同时清空 `reasoningMapping` 与 `reasoningMappingProvenance`；设置页恢复默认值也会同步清空两者。
+- **共享请求体序列化与发送**：`electron/llm/openai-provider.ts` 抽出 `serializeOpenAIChatRequestBody`、`buildOpenAIRequestHeaders` 与 `postOpenAIChatCompletion`（含 `max_tokens`/`max_completion_tokens` 协商重试），正常调用与主进程探测共用同一套线上格式；`openai-provider` 仅传入已验证映射，探测只在主进程内部传入候选映射且跳过未实际序列化进请求体的参数（如 NovelAI），绝不接受渲染端任意 HTTP 参数。
+- **双轴只读回执探测（`llm:probe-reasoning`）**：仅支持 `openai` 协议（不含 NovelAI）。通过流式微章节连续性冲突 prompt 先测基线（思考字符 >= 1200 早停），再依次探测 `off` 轴（`openai-reasoning-effort: none` → `openai-thinking-budget: 0` → `deepseek-v4-thinking: disabled`）与 `low` 轴（`openai-reasoning-effort: low`，仅当无 `off` 且 `effort: low` 未通过时再试 `openai-thinking-budget: 512`；`low` 通过需同时满足相对基线真实下降与绝对阈值）。全部候选因请求出错失败时返回 `error`，被截止时间或取消打断时返回 `inconclusive`，仅在完整取得负面证据时返回 `uncontrollable`。接口只返回脱敏后的回执，绝不直接写 `models.json`；渲染端在身份未变化且作者点击「应用实测映射」后才写入草稿，随后由既有「保存配置」落盘。

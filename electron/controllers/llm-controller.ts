@@ -11,7 +11,7 @@ import type { ConnectionTestRequest, GlobalConfig, LLMRequest, LLMResponse, Loca
 import { failureKey, IPC_HANDLER_FAILED, registeredErrorCode, wireNote } from '../../src/i18n/app-errors'
 import type { MessageKey } from '../../src/i18n/messages/en-US'
 import { authorOwned, failureCode, type FailureCode, type WireFailure, type WireNote } from '../../src/shared/failure'
-import { isReasoningMapping, reasoningAdapterFitsProtocol } from '../../src/shared/reasoning-types'
+import { isReasoningMapping, isReasoningMappingProvenance, reasoningAdapterFitsProtocol } from '../../src/shared/reasoning-types'
 import { isLocalModelEndpoint, modelHost } from '../../src/shared/provider-presets'
 import { modelProtocolTraits } from '../../src/shared/model-protocols'
 import { MODEL_ENDPOINT_INVALID } from '../../src/shared/model-url'
@@ -22,9 +22,10 @@ import { assignStageModel, availableGenerationModelId, isModelStage, parseStageM
 import type { RerankFailure } from '../../src/shared/knowledge-ranking'
 import { RerankError, requestOrder } from '../rerank'
 import { LLMFactory } from '../llm/llm-factory'
+import { probeOpenAIReasoning } from '../llm/reasoning-probe'
 import type { EmbeddingRefusal } from '../services/embedding-response-error'
 import { connectionAdvice } from '../llm/connection-advice'
-import { shownRequestUrl } from '../llm/provider-http-failure'
+import { shownRequestUrl, withoutKeys } from '../llm/provider-http-failure'
 import { resolveGenerationParameters } from '../llm/generation-parameter-policy'
 import { ModelExecutionLeaseRegistry } from '../services/model-execution-lease'
 import { ModelDiscoveryService } from '../services/model-discovery-service'
@@ -193,10 +194,17 @@ export function registerLLMController() {
         || !reasoningAdapterFitsProtocol(model.protocol, model.reasoningMapping.adapter))) {
         throw new Error('INVALID_REASONING_MAPPING')
       }
+      if (model.reasoningMappingProvenance !== undefined
+        && !isReasoningMappingProvenance(model.reasoningMappingProvenance)) {
+        throw new Error('INVALID_REASONING_MAPPING')
+      }
+      const normalizedModel = model.reasoningMapping === undefined && model.reasoningMappingProvenance !== undefined
+        ? { ...model, reasoningMappingProvenance: undefined }
+        : model
       const models = loadModelConfigsForUpdate()
-      const idx = models.findIndex((m) => m.id === model.id)
-      if (idx >= 0) models[idx] = withStoredLearnedWindow(model, models[idx])
-      else models.push(withStoredLearnedWindow(model, undefined))
+      const idx = models.findIndex((m) => m.id === normalizedModel.id)
+      if (idx >= 0) models[idx] = withStoredLearnedWindow(normalizedModel, models[idx])
+      else models.push(withStoredLearnedWindow(normalizedModel, undefined))
       saveModelConfigs(models)
       return { success: true }
     } catch (error) {
@@ -375,6 +383,19 @@ export function registerLLMController() {
       return deadline.signal.aborted ? timedOut() : { ...connectionTestFailure(error), ...requestShown(model), ...proxySuggestion(model, connectionFailureCode(error)) }
     } finally {
       clearTimeout(timer)
+    }
+  })
+
+  handle('llm:probe-reasoning', async (_event, model: ModelProfile) => {
+    try {
+      return await probeOpenAIReasoning(model)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return {
+        status: 'error' as const,
+        attempts: [],
+        error: withoutKeys(message, model).replace(/\s+/gu, ' ').trim().slice(0, 240),
+      }
     }
   })
 

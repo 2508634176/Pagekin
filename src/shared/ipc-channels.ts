@@ -24,7 +24,9 @@ import type { StartupChannels } from './startup-contract'
 import type {
   CreativeStrategy,
   GenerationReasoningStage,
+  ReasoningMappingProvenance,
   ReasoningOverride,
+  ReasoningProbeResult,
   VerifiedReasoningMapping,
 } from './reasoning-types'
 import type { EmbeddingOptions } from './embedding-options'
@@ -700,6 +702,10 @@ export interface LLMChannels {
     args: [model: ModelProfile, creativeStrategy?: CreativeStrategy]
     return: ConnectionTestResult
   }
+  'llm:probe-reasoning': {
+    args: [model: ModelProfile]
+    return: ReasoningProbeResult
+  }
 }
 
 export interface ProjectData {
@@ -898,6 +904,7 @@ export interface ModelProfile {
   purposes: Array<'generation' | 'refinement' | 'summary' | 'embedding' | 'rerank'>
   reasoningOverride?: ReasoningOverride
   reasoningMapping?: VerifiedReasoningMapping
+  reasoningMappingProvenance?: ReasoningMappingProvenance
   embeddingOptions?: EmbeddingOptions
 }
 

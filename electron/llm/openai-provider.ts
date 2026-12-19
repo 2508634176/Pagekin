@@ -1,7 +1,8 @@
 import { ignoreFailure } from '../../src/shared/ignore-failure'
 import { InBandReasoningStream, ILLMProvider, LLMGenerateOptions, LLMResponse, LLMStreamOptions } from './provider.interface'
 import type { LLMFinishReason, ModelProfile, TokenUsage } from '../../src/shared/ipc-channels'
-import { resolveOpenAIChatCompletionsUrl } from './openai-compatible-endpoint'
+import type { VerifiedReasoningMapping } from '../../src/shared/reasoning-types'
+import { resolveOpenAIChatCompletionsUrl } from '../../src/shared/openai-compatible-endpoint'
 import { VisibleStreamFilter } from './visible-stream'
 import { resolveModelProfileReasoningMapping } from '../../src/shared/provider-presets'
 import { StreamTransportDiagnostics } from './transport-diagnostics'
@@ -10,7 +11,70 @@ import { readProviderJson } from './provider-http-failure'
 import { modelFetch } from './model-fetch'
 import { opencodeGoHeaders } from './opencode-go'
 
-type OutputTokenField = 'max_tokens' | 'max_completion_tokens'
+export type OutputTokenField = 'max_tokens' | 'max_completion_tokens'
+
+export function buildOpenAIRequestHeaders(model: ModelProfile, conversationId?: string): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    'Authorization': `Bearer ${model.apiKey}`,
+    ...opencodeGoHeaders(model.baseUrl, conversationId),
+  }
+}
+
+export function serializeOpenAIChatRequestBody(
+  model: ModelProfile,
+  messages: Array<{ role: string; content: string }>,
+  opts: LLMGenerateOptions,
+  stream: boolean,
+  outputTokenField: OutputTokenField = opts.outputTokenParameter ?? 'max_tokens',
+  verifiedMapping: VerifiedReasoningMapping | undefined = resolveModelProfileReasoningMapping(model),
+): Record<string, unknown> {
+  const isNovelAI = model.provider === 'novelai'
+  const body: Record<string, unknown> = {
+    model: model.modelName,
+    messages,
+    [outputTokenField]: opts.maxTokens ?? model.maxTokens,
+    stream,
+  }
+
+  if (opts.temperature !== undefined) {
+    body.temperature = opts.temperature
+  }
+
+  if (opts.reasoning?.adapter === 'openai-reasoning-effort' && !isNovelAI) {
+    body.reasoning_effort = opts.reasoning.reasoningEffort
+  }
+
+  if (opts.reasoning?.adapter === 'openai-thinking-budget' && !isNovelAI
+    && verifiedMapping?.adapter === 'openai-thinking-budget') {
+    body.enable_thinking = opts.reasoning.thinkingBudget > 0
+    if (opts.reasoning.thinkingBudget > 0) body.thinking_budget = opts.reasoning.thinkingBudget
+  }
+
+  if (opts.reasoning?.adapter === 'siliconflow-v4-thinking'
+    && verifiedMapping?.adapter === 'siliconflow-v4-thinking') {
+    body.enable_thinking = opts.reasoning.reasoningEffort !== 'off'
+    if (body.enable_thinking) body.reasoning_effort = opts.reasoning.reasoningEffort
+  }
+
+  if (opts.reasoning?.adapter === 'deepseek-v4-thinking'
+    && verifiedMapping?.adapter === 'deepseek-v4-thinking') {
+    body.thinking = { type: opts.reasoning.thinking }
+    if (opts.reasoning.thinking === 'enabled' && opts.reasoning.reasoningEffort !== undefined) {
+      body.reasoning_effort = opts.reasoning.reasoningEffort
+    }
+  }
+
+  if (opts.responseFormat && !isNovelAI) {
+    body.response_format = opts.responseFormat
+  }
+
+  if (stream && !isNovelAI) {
+    body.stream_options = { include_usage: true }
+  }
+
+  return body
+}
 
 const acceptedOutputTokenFields = new Map<string, OutputTokenField>()
 
@@ -22,6 +86,39 @@ function upstreamRejectsOutputTokenField(responseBody: string, sent: OutputToken
   const complainsAboutValue = /value/iu.test(`${error?.code} ${message}`)
   return namesSentField && (error?.code === 'unsupported_parameter'
     || (!complainsAboutValue && /unsupported|not supported|unrecognized|unknown parameter/iu.test(message)))
+}
+
+export async function postOpenAIChatCompletion(
+  model: ModelProfile,
+  messages: Array<{ role: string; content: string }>,
+  opts: LLMGenerateOptions,
+  stream: boolean,
+  verifiedMapping: VerifiedReasoningMapping | undefined = resolveModelProfileReasoningMapping(model),
+  silenceMs = 0,
+): Promise<Response> {
+  const url = resolveOpenAIChatCompletionsUrl(model.baseUrl, model.provider)
+  const headers = buildOpenAIRequestHeaders(model, opts.conversationId)
+  const post = (outputTokenField: OutputTokenField) => modelFetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(serializeOpenAIChatRequestBody(model, messages, opts, stream, outputTokenField, verifiedMapping)),
+    signal: opts.signal,
+  }, silenceMs)
+
+  const endpointModel = `${url} ${model.modelName}`
+  const sent = acceptedOutputTokenFields.get(endpointModel) ?? opts.outputTokenParameter ?? 'max_tokens'
+  const response = await post(sent)
+  if (response.status !== 400) return response
+
+  let responseBody: string
+  try { responseBody = await response.text() } catch { return response }
+  if (!upstreamRejectsOutputTokenField(responseBody, sent)) return new Response(responseBody, { status: 400 })
+
+  opts.signal?.throwIfAborted()
+  const otherField = sent === 'max_tokens' ? 'max_completion_tokens' : 'max_tokens'
+  const retried = await post(otherField)
+  if (retried.ok) acceptedOutputTokenFields.set(endpointModel, otherField)
+  return retried
 }
 
 export class OpenAIProvider implements ILLMProvider {
@@ -43,68 +140,6 @@ export class OpenAIProvider implements ILLMProvider {
       .trim()
   }
 
-  private buildRequestBody(
-    model: ModelProfile,
-    messages: Array<{ role: string; content: string }>,
-    opts: LLMGenerateOptions,
-    stream: boolean,
-    outputTokenField: OutputTokenField = opts.outputTokenParameter ?? 'max_tokens',
-  ): Record<string, unknown> {
-    const isNovelAI = model.provider === 'novelai'
-    const body: Record<string, unknown> = {
-      model: model.modelName,
-      messages,
-      [outputTokenField]: opts.maxTokens ?? model.maxTokens,
-      stream,
-    }
-
-    if (opts.temperature !== undefined) {
-      body.temperature = opts.temperature
-    }
-
-    if (opts.reasoning?.adapter === 'openai-reasoning-effort' && !isNovelAI) {
-      body.reasoning_effort = opts.reasoning.reasoningEffort
-    }
-
-    if (opts.reasoning?.adapter === 'openai-thinking-budget' && !isNovelAI
-      && resolveModelProfileReasoningMapping(model)?.adapter === 'openai-thinking-budget') {
-      body.enable_thinking = opts.reasoning.thinkingBudget > 0
-      if (opts.reasoning.thinkingBudget > 0) body.thinking_budget = opts.reasoning.thinkingBudget
-    }
-
-    if (opts.reasoning?.adapter === 'siliconflow-v4-thinking'
-      && resolveModelProfileReasoningMapping(model)?.adapter === 'siliconflow-v4-thinking') {
-      body.enable_thinking = opts.reasoning.reasoningEffort !== 'off'
-      if (body.enable_thinking) body.reasoning_effort = opts.reasoning.reasoningEffort
-    }
-
-    if (opts.reasoning?.adapter === 'deepseek-v4-thinking'
-      && resolveModelProfileReasoningMapping(model)?.adapter === 'deepseek-v4-thinking') {
-      body.thinking = { type: opts.reasoning.thinking }
-      if (opts.reasoning.thinking === 'enabled' && opts.reasoning.reasoningEffort !== undefined) {
-        body.reasoning_effort = opts.reasoning.reasoningEffort
-      }
-    }
-
-    if (opts.responseFormat && !isNovelAI) {
-      body.response_format = opts.responseFormat
-    }
-
-    if (stream && !isNovelAI) {
-      body.stream_options = { include_usage: true }
-    }
-
-    return body
-  }
-
-  private buildRequestHeaders(model: ModelProfile, conversationId?: string): Record<string, string> {
-    return {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${model.apiKey}`,
-      ...opencodeGoHeaders(model.baseUrl, conversationId),
-    }
-  }
-
   requestUrl(model: ModelProfile): string {
     return resolveOpenAIChatCompletionsUrl(model.baseUrl, model.provider)
   }
@@ -115,29 +150,7 @@ export class OpenAIProvider implements ILLMProvider {
     opts: LLMGenerateOptions,
     stream: boolean,
   ): Promise<Response> {
-    const url = this.requestUrl(model)
-    const headers = this.buildRequestHeaders(model, opts.conversationId)
-    const post = (outputTokenField: OutputTokenField) => modelFetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(this.buildRequestBody(model, messages, opts, stream, outputTokenField)),
-      signal: opts.signal,
-    })
-
-    const endpointModel = `${url} ${model.modelName}`
-    const sent = acceptedOutputTokenFields.get(endpointModel) ?? opts.outputTokenParameter ?? 'max_tokens'
-    const response = await post(sent)
-    if (response.status !== 400) return response
-
-    let responseBody: string
-    try { responseBody = await response.text() } catch { return response }
-    if (!upstreamRejectsOutputTokenField(responseBody, sent)) return new Response(responseBody, { status: 400 })
-
-    opts.signal?.throwIfAborted()
-    const otherField = sent === 'max_tokens' ? 'max_completion_tokens' : 'max_tokens'
-    const retried = await post(otherField)
-    if (retried.ok) acceptedOutputTokenFields.set(endpointModel, otherField)
-    return retried
+    return postOpenAIChatCompletion(model, messages, opts, stream, resolveModelProfileReasoningMapping(model))
   }
 
   async generate(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMGenerateOptions): Promise<LLMResponse> {

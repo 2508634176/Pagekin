@@ -135,4 +135,41 @@ describe('model configuration corruption boundary', () => {
     expect(JSON.parse(fs.readFileSync(path.join(velaHome, 'config.json'), 'utf8')))
       .toMatchObject({ defaultModelId: 'model-1' })
   })
+
+  it('validates reasoningMappingProvenance, strips orphan provenance, and loads legacy profiles without provenance', async () => {
+    const legacy = {
+      id: 'legacy-manual',
+      protocol: 'openai',
+      provider: 'custom',
+      baseUrl: 'https://relay.example/v1',
+      modelName: 'legacy-model',
+      reasoningMapping: { adapter: 'openai-reasoning-effort', supportedEfforts: ['low'], providerValues: { low: 'low' } },
+    }
+    const file = path.join(velaHome, 'models.json')
+    fs.writeFileSync(file, JSON.stringify([legacy]))
+    const loaded = await handler('llm:list-models')({}) as Array<Record<string, unknown>>
+    expect(loaded[0].reasoningMappingProvenance).toBeUndefined()
+
+    await expect(handler('llm:save-model')({}, {
+      ...legacy,
+      reasoningMappingProvenance: { source: 'probed', probedFor: { protocol: 'openai', requestUrl: '', modelName: 'x' }, probedAt: 'not-a-date' },
+    })).resolves.toMatchObject({ success: false, failure: { code: 'IPC_HANDLER_FAILED' } })
+
+    const validProvenance = {
+      source: 'probed',
+      probedFor: {
+        protocol: 'openai',
+        requestUrl: 'https://relay.example/v1/chat/completions',
+        modelName: 'legacy-model',
+      },
+      probedAt: '2026-12-19T12:00:00.000Z',
+    }
+    await expect(handler('llm:save-model')({}, {
+      ...legacy,
+      reasoningMapping: undefined,
+      reasoningMappingProvenance: validProvenance,
+    })).resolves.toEqual({ success: true })
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as Array<Record<string, unknown>>
+    expect(saved[0].reasoningMappingProvenance).toBeUndefined()
+  })
 })

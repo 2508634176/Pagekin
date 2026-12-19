@@ -6,7 +6,9 @@ import {
   resolveModelProfileBudgetCapabilities,
   resolveModelProfileCapabilities,
   resolveModelProfileReasoningMapping,
+  resolveModelProfileReasoningSource,
 } from '../provider-presets'
+import { resolveReasoningRequestFingerprint } from '../openai-compatible-endpoint'
 
 describe('provider catalog', () => {
   it('admits only documented GLM 5.3 capacity and reasoning on the official endpoint', () => {
@@ -334,5 +336,83 @@ describe('provider catalog', () => {
     [{ provider: 'custom', baseUrl: 'ws://localhost:1234' }, false],
   ])('treats %o as a local model endpoint: %s', (endpoint, local) => {
     expect(isLocalModelEndpoint(endpoint)).toBe(local)
+  })
+
+  it('enforces manual > preset > probed precedence and read-time fingerprint checks', () => {
+    const probedMapping = {
+      adapter: 'openai-reasoning-effort' as const,
+      supportedEfforts: ['low'] as const,
+      providerValues: { low: 'low' },
+    }
+    const presetProfile = {
+      provider: 'xai',
+      protocol: 'openai',
+      baseUrl: 'https://api.x.ai/v1',
+      modelName: 'grok-4.5',
+    }
+    const presetProbed = {
+      ...presetProfile,
+      reasoningMapping: probedMapping,
+      reasoningMappingProvenance: {
+        source: 'probed' as const,
+        probedFor: {
+          protocol: 'openai',
+          requestUrl: resolveReasoningRequestFingerprint(presetProfile)!,
+          modelName: 'grok-4.5',
+        },
+        probedAt: '2026-12-19T12:00:00.000Z',
+      },
+    }
+    expect(resolveModelProfileReasoningSource(presetProbed)).toBe('preset')
+    expect(resolveModelProfileReasoningMapping(presetProbed)?.supportedEfforts).toEqual(['low', 'medium', 'high'])
+
+    const presetManual = {
+      ...presetProfile,
+      reasoningMapping: probedMapping,
+      reasoningMappingProvenance: { source: 'manual' as const },
+    }
+    expect(resolveModelProfileReasoningSource(presetManual)).toBe('manual')
+    expect(resolveModelProfileReasoningMapping(presetManual)?.supportedEfforts).toEqual(['low'])
+
+    const legacyManual = { ...presetProfile, reasoningMapping: probedMapping }
+    expect(resolveModelProfileReasoningSource(legacyManual)).toBe('manual')
+    expect(resolveModelProfileReasoningMapping(legacyManual)?.supportedEfforts).toEqual(['low'])
+
+    const customBase = {
+      provider: 'custom',
+      protocol: 'openai',
+      baseUrl: 'https://relay.example.test/v1',
+      modelName: 'unlisted-model',
+    }
+    const customProbed = {
+      ...customBase,
+      reasoningMapping: probedMapping,
+      reasoningMappingProvenance: {
+        source: 'probed' as const,
+        probedFor: {
+          protocol: 'openai',
+          requestUrl: resolveReasoningRequestFingerprint(customBase)!,
+          modelName: 'unlisted-model',
+        },
+        probedAt: '2026-12-19T12:00:00.000Z',
+      },
+    }
+    expect(resolveModelProfileReasoningSource(customProbed)).toBe('probed')
+    expect(resolveModelProfileReasoningSource({ ...customProbed, baseUrl: 'https://relay.example.test/v1/' })).toBe('probed')
+    expect(resolveModelProfileReasoningMapping(customProbed)).toEqual(probedMapping)
+
+    expect(resolveModelProfileReasoningSource({ ...customProbed, baseUrl: 'https://relay.example.test/v1?tenant=b' })).toBe('none')
+    expect(resolveModelProfileReasoningSource({ ...customProbed, baseUrl: 'https://other.example.test/v1' })).toBe('none')
+    expect(resolveModelProfileReasoningMapping({ ...customProbed, baseUrl: 'https://other.example.test/v1' })).toBeUndefined()
+    expect(resolveModelProfileReasoningSource({ ...customProbed, modelName: 'other-model' })).toBe('none')
+    expect(resolveModelProfileReasoningSource({ ...customProbed, protocol: 'gemini' })).toBe('none')
+
+    const nullProvenance = {
+      ...customBase,
+      reasoningMapping: probedMapping,
+      reasoningMappingProvenance: null as never,
+    }
+    expect(resolveModelProfileReasoningSource(nullProvenance)).toBe('none')
+    expect(resolveModelProfileReasoningMapping(nullProvenance)).toBeUndefined()
   })
 })

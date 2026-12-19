@@ -1,21 +1,26 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import type { ModelProfile } from '../../shared/ipc-channels'
 import { projectSessionContextFromProject } from '../../shared/project-session-context'
 import { resolveReasoningPolicy } from '../../shared/reasoning-policy'
-import { MODEL_VALUE_SOURCE_LABELS, modelCapabilitySource } from '../../shared/model-profile-draft'
-import { resolveModelProfileReasoningMapping } from '../../shared/provider-presets'
+import { MODEL_VALUE_SOURCE_LABELS, modelCapabilitySource, sameModelIdentity } from '../../shared/model-profile-draft'
+import { hasRequiredApiKey, parseHttpEndpoint, resolveModelProfileReasoningMapping, resolveModelProfileReasoningSource } from '../../shared/provider-presets'
 import { isReasoningMapping, reasoningAdapterFitsProtocol } from '../../shared/reasoning-types'
 import type {
   CreativeStrategy,
   EffectiveReasoningEffort,
   ReasoningEffort,
   ReasoningOverride,
+  ReasoningProbeOutcome,
+  ReasoningProbeResult,
+  ReasoningProbeStatus,
   ReasoningResolutionStatus,
 } from '../../shared/reasoning-types'
+import { useLLMStore } from '../../stores/llm-store'
 import { useLocaleStore } from '../../stores/locale-store'
 import { useProjectStore } from '../../stores/project-store'
 import ProjectSettingsLock from './ProjectSettingsLock'
+import { Button } from '../ui/Button'
 import { Label } from '../ui/Label'
 import { NativeSelect } from '../ui/NativeSelect'
 import { SETTINGS_AREA, SETTINGS_FIELD } from './settings-field'
@@ -89,23 +94,145 @@ export function ModelReasoningOverrideSettings({
   onModelChange: (model: ModelProfile) => void
 }) {
   const text = useLocaleStore(state => state.text)
+  const probeReasoning = useLLMStore(state => state.probeReasoning)
   const creativeStrategy = useProjectStore(state => state.currentProject?.novelConfig.creativeStrategy ?? 'auto')
+  const mappingSource = resolveModelProfileReasoningSource(model)
   const mapping = resolveModelProfileReasoningMapping(model)
   const switchOnly = mapping?.adapter === 'deepseek-v4-thinking'
     && Object.values(mapping.providerValues).every(value => value === 'enabled' || value === 'disabled')
   const [mappingDraft, setMappingDraft] = useState<string | null>(null)
   const [mappingError, setMappingError] = useState(false)
+  const [probing, setProbing] = useState(false)
+  const [probeReceipt, setProbeReceipt] = useState<{
+    identity: Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'>
+    result: ReasoningProbeResult
+  } | null>(null)
+  const probeRunRef = useRef(0)
+  const latestIdentityRef = useRef<Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'>>({
+    provider: model.provider,
+    protocol: model.protocol,
+    baseUrl: model.baseUrl,
+    modelName: model.modelName,
+  })
+  useLayoutEffect(() => {
+    latestIdentityRef.current = {
+      provider: model.provider,
+      protocol: model.protocol,
+      baseUrl: model.baseUrl,
+      modelName: model.modelName,
+    }
+  }, [model.baseUrl, model.modelName, model.protocol, model.provider])
+  useEffect(() => () => { probeRunRef.current += 1 }, [])
+
+  const activeReceipt = probeReceipt && sameModelIdentity(probeReceipt.identity, model)
+    ? probeReceipt.result
+    : null
+  const canProbe = model.protocol === 'openai'
+    && parseHttpEndpoint(model.baseUrl) !== null
+    && model.modelName.trim().length > 0
+    && hasRequiredApiKey(model)
+
+  const runProbe = async () => {
+    if (!canProbe || probing) return
+    const run = probeRunRef.current + 1
+    probeRunRef.current = run
+    const identity = {
+      provider: model.provider,
+      protocol: model.protocol,
+      baseUrl: model.baseUrl,
+      modelName: model.modelName,
+    }
+    setProbing(true)
+    setProbeReceipt(null)
+    try {
+      const result = await probeReasoning(model)
+      if (probeRunRef.current !== run || !sameModelIdentity(identity, latestIdentityRef.current)) return
+      setProbeReceipt({ identity, result })
+    } catch (error) {
+      if (probeRunRef.current !== run || !sameModelIdentity(identity, latestIdentityRef.current)) return
+      setProbeReceipt({
+        identity,
+        result: {
+          status: 'error',
+          attempts: [],
+          error: error instanceof Error ? error.message.slice(0, 120) : 'PROBE_FAILED',
+        },
+      })
+    } finally {
+      if (probeRunRef.current === run) setProbing(false)
+    }
+  }
+
+  const applyProbeResult = () => {
+    if (!activeReceipt || activeReceipt.status !== 'probed' || !activeReceipt.mapping || !activeReceipt.provenance) return
+    if (!sameModelIdentity(probeReceipt!.identity, model)) return
+    onModelChange({
+      ...model,
+      reasoningMapping: activeReceipt.mapping,
+      reasoningMappingProvenance: activeReceipt.provenance,
+    })
+    setProbeReceipt(null)
+    setMappingDraft(null)
+    setMappingError(false)
+  }
+
+  const canonicalJson = (value: unknown): string => {
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+    if (value && typeof value === 'object') {
+      const entries = Object.entries(value as Record<string, unknown>)
+        .filter(([, v]) => v !== undefined)
+        .sort(([a], [b]) => a.localeCompare(b))
+      return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`
+    }
+    return JSON.stringify(value)
+  }
+
   const applyMapping = () => {
     try {
       const raw = mappingDraft ?? JSON.stringify(model.reasoningMapping ?? null, null, 2)
       const value: unknown = raw.trim() ? JSON.parse(raw) : undefined
       if (value !== undefined && value !== null && (!isReasoningMapping(value)
         || !reasoningAdapterFitsProtocol(model.protocol, value.adapter))) throw new Error('mapping')
-      onModelChange({ ...model, reasoningMapping: value == null ? undefined : value as ModelProfile['reasoningMapping'] })
+      const nextMapping = value == null ? undefined : value as ModelProfile['reasoningMapping']
+      const unchanged = nextMapping !== undefined
+        && model.reasoningMapping !== undefined
+        && canonicalJson(model.reasoningMapping) === canonicalJson(nextMapping)
+      onModelChange({
+        ...model,
+        reasoningMapping: nextMapping,
+        reasoningMappingProvenance: nextMapping === undefined
+          ? undefined
+          : unchanged ? model.reasoningMappingProvenance : { source: 'manual' },
+      })
       setMappingDraft(null)
       setMappingError(false)
     } catch { setMappingError(true) }
   }
+
+  const probeStatusLabel = (status: ReasoningProbeStatus) => ({
+    probed: text('已探测到可控参数', 'Controllable parameters found', '制御可能なパラメーターを検出'),
+    'non-reasoning': text('未检测到思考输出', 'No reasoning output detected', '思考出力は検出されませんでした'),
+    inconclusive: text('思考量较少，结果不确定', 'Too little reasoning to conclude', '思考量が少なく判定できません'),
+    unobservable: text('端点未上报思考用量', 'Endpoint hides reasoning usage', '思考使用量が取得できません'),
+    uncontrollable: text('未找到有效的控制参数', 'No working control parameter found', '有効な制御パラメーターが見つかりません'),
+    'unsupported-protocol': text('当前协议暂不支持探测', 'Probe unsupported for this protocol', 'このプロトコルは計測非対応です'),
+    error: text('探测失败', 'Probe failed', '計測に失敗しました'),
+  }[status])
+
+  const attemptOutcomeLabel = (outcome: ReasoningProbeOutcome) => ({
+    passed: text('通过', 'Passed', '有効'),
+    'silent-ignore': text('忽略未生效', 'Ignored', '無視'),
+    rejected: text('被拒收', 'Rejected', '拒否'),
+    error: text('错误', 'Error', 'エラー'),
+    'invalid-output': text('输出异常', 'Invalid output', '出力異常'),
+  }[outcome])
+
+  const mappingSourceLabel = {
+    manual: text('手动设置', 'Manual setting', '手動設定'),
+    preset: text('资料匹配', 'Catalog match', '資料に基づく判定'),
+    probed: text('实测匹配', 'Probed match', '実測に基づく判定'),
+    none: text('未识别 / 服务默认', 'Unknown / provider default', '未認識 / サービスのデフォルト'),
+  }[mappingSource]
   const effortLabel = (value: ReasoningEffort | EffectiveReasoningEffort | null): string => {
     if (value === null) return '—'
     return {
@@ -215,8 +342,76 @@ export function ModelReasoningOverrideSettings({
       </details>
 
       <div className="space-y-1.5 rounded-md bg-[var(--surface)] p-2" aria-label={text('实际生效推理强度', 'Effective reasoning effort', '実際に適用される推論強度')}>
-        <p className="text-xs">{model.reasoningMapping ? text('手动设置', 'Manual setting', '手動設定')
-          : mapping ? text('资料匹配', 'Catalog match', '資料に基づく判定') : text('未识别 / 服务默认', 'Unknown / provider default', '未認識 / サービスのデフォルト')}</p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs" data-reasoning-mapping-source={mappingSource}>{mappingSourceLabel}</p>
+          {model.protocol === 'openai' && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={!canProbe || probing}
+              aria-busy={probing || undefined}
+              onClick={() => { void runProbe() }}
+            >
+              {probing
+                ? text('探测中…', 'Probing…', '計測中…')
+                : text('探测思考控制', 'Probe reasoning control', '思考制御を計測')}
+            </Button>
+          )}
+        </div>
+        {model.protocol === 'openai' && mappingSource === 'preset' && (
+          <p className="text-[0.7rem] text-[var(--ink-3)]">
+            {text(
+              '已有内置资料匹配，探测结果仅供参考。',
+              'A built-in catalog match already applies. Probe results are for reference.',
+              '組み込み資料と一致済みです。計測結果は参考として表示します。',
+            )}
+          </p>
+        )}
+        {activeReceipt && (
+          <div className="space-y-2 rounded-md border border-[var(--rule-strong)] bg-[var(--paper)] p-2 text-xs" data-reasoning-probe-receipt={activeReceipt.status}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-[var(--ink)]">{probeStatusLabel(activeReceipt.status)}</span>
+              {activeReceipt.baseline && (
+                <span className="text-[0.7rem] text-[var(--ink-3)]">
+                  {text('基线', 'Baseline', '基準')}{text('：', ': ', '：')}
+                  {activeReceipt.baseline.reasoningTokens !== null
+                    ? `${activeReceipt.baseline.reasoningTokens} tok / `
+                    : ''}
+                  {activeReceipt.baseline.reasoningChars} ch / {activeReceipt.baseline.elapsedMs}ms
+                </span>
+              )}
+            </div>
+            {activeReceipt.error && (
+              <p className="text-[0.7rem] text-[var(--ink-2)]">{activeReceipt.error}</p>
+            )}
+            {activeReceipt.attempts.length > 0 && (
+              <ul className="space-y-1">
+                {activeReceipt.attempts.map((attempt, idx) => (
+                  <li key={`${attempt.axis}-${attempt.adapter}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 text-[0.7rem] text-[var(--ink-2)]">
+                    <span className="font-mono text-[var(--ink)]">{attempt.axis}: {attempt.wireSummary}</span>
+                    <span className="text-[var(--ink-3)]">
+                      {attemptOutcomeLabel(attempt.outcome)}
+                      {attempt.httpStatus !== null ? ` · ${attempt.httpStatus}` : ''}
+                      {attempt.reasoningTokens !== null ? ` · ${attempt.reasoningTokens} tok` : ` · ${attempt.reasoningChars} ch`}
+                      {` · ${attempt.elapsedMs}ms`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {activeReceipt.status === 'probed' && activeReceipt.mapping && activeReceipt.provenance && (
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button type="button" variant="text" size="sm" onClick={() => setProbeReceipt(null)}>
+                  {text('忽略', 'Dismiss', '無視')}
+                </Button>
+                <Button type="button" variant="secondary" size="sm" onClick={applyProbeResult}>
+                  {text('应用实测映射', 'Apply probed mapping', '実測マッピングを適用')}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
         {switchOnly && <p className="text-xs">{text('仅支持思考开关', 'Thinking toggle only', '思考のオン・オフのみ対応')}</p>}
         {mapping?.adapter === 'openai-thinking-budget' && <p className="text-xs">{text(
           '数字预算是应用映射，不是服务对同名档位的定义。思考预算与最终回答上限分别发送。',

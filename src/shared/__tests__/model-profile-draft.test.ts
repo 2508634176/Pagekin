@@ -37,11 +37,24 @@ describe('model profile drafts', () => {
     expect(refreshed.capabilities?.contextWindowTokens).toBe(32000)
     expect(refreshed.capabilitySources?.contextWindowTokens).toBe('manual')
     for (const selection of [{ baseUrl: 'https://other.test/v1' }, { protocol: 'gemini' as const }]) {
-      const changed = applyModelProfileSelection({ ...refreshed, reasoningMapping: {
-        adapter: 'openai-reasoning-effort', supportedEfforts: ['high'], providerValues: { high: 'high' },
-      } }, selection)
+      const changed = applyModelProfileSelection({
+        ...refreshed,
+        reasoningMapping: {
+          adapter: 'openai-reasoning-effort', supportedEfforts: ['high'], providerValues: { high: 'high' },
+        },
+        reasoningMappingProvenance: {
+          source: 'probed',
+          probedFor: {
+            protocol: 'openai',
+            requestUrl: 'https://new.test/v1/chat/completions',
+            modelName: 'new',
+          },
+          probedAt: '2026-12-19T12:00:00.000Z',
+        },
+      }, selection)
       expect(changed.capabilities).toBeUndefined()
       expect(changed.reasoningMapping).toBeUndefined()
+      expect(changed.reasoningMappingProvenance).toBeUndefined()
       expect(changed.capabilitySources?.contextWindowTokens).toBe('unknown')
     }
   })
