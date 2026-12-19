@@ -89,9 +89,11 @@ export function ProjectCreativeStrategySettings() {
 export function ModelReasoningOverrideSettings({
   model,
   onModelChange,
+  onClearReasoningMapping,
 }: {
   model: ModelProfile
   onModelChange: (model: ModelProfile) => void
+  onClearReasoningMapping?: () => void
 }) {
   const text = useLocaleStore(state => state.text)
   const probeReasoning = useLLMStore(state => state.probeReasoning)
@@ -233,7 +235,9 @@ export function ModelReasoningOverrideSettings({
         reasoningMappingProvenance: nextMapping === undefined
           ? undefined
           : unchanged ? model.reasoningMappingProvenance : { source: 'manual' },
+        ...(nextMapping === undefined ? { reasoningAutoProbe: undefined } : {}),
       })
+      if (nextMapping === undefined) onClearReasoningMapping?.()
       setMappingDraft(null)
       setMappingError(false)
     } catch { setMappingError(true) }
@@ -456,6 +460,15 @@ export function ModelReasoningOverrideSettings({
         {outcome(text('故事规划', 'Story planning', '物語の計画'), planning)}
         {outcome(text('审稿与修订', 'Review and revision', 'レビューと改稿'), review)}
         {outcome(text('定稿提取', 'Post-finalization extraction', '定稿後の抽出'), extraction)}
+        {mappingSource === 'probed' && (planning.status === 'unsupported' || review.status === 'unsupported') && (
+          <p className="text-[0.7rem] text-[var(--ink-3)]" data-reasoning-probed-partial>
+            {text(
+              '部分高档位仍使用服务商默认；如需限制，可手动切换模型推理覆盖。',
+              'Some higher stages still use provider default. Switch Model reasoning override manually if you need to limit them.',
+              '一部の高レベル工程はプロバイダーのデフォルトのままです。制限したい場合はモデルの推論設定を手動で切り替えてください。',
+            )}
+          </p>
+        )}
       </div>
       <p className="text-[0.7rem] text-[var(--ink-3)]">
         {text(
@@ -471,6 +484,7 @@ export function ModelReasoningOverrideSettings({
 export default function ReasoningPolicySettings(props: {
   model: ModelProfile
   onModelChange: (model: ModelProfile) => void
+  onClearReasoningMapping?: () => void
 }) {
   return (
     <div className="space-y-3 rounded-lg border border-[var(--rule)] p-3" data-reasoning-policy-settings>

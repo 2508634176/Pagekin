@@ -46,7 +46,7 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
           model={section.editingModel}
           onChange={section.setEditingModel}
           confirmSave={section.confirmSave}
-          onSave={(model, connected) => void section.save(model, connected)}
+          onSave={(model, connected, options) => void section.save(model, connected, options)}
           onCancel={section.cancelEdit}
           saving={section.saving}
           purposeOptions={purposes}

@@ -6,6 +6,7 @@ import { displayedErrorMessage } from '../../i18n/app-errors'
 import { useWorkflowStore } from '../../stores/workflow-store'
 import type { ModelProfile } from '../../shared/ipc-channels'
 import { createModelProfileDraft } from '../../shared/model-profile-draft'
+import { isAutoReasoningProbeEligible } from '../../shared/reasoning-auto-probe'
 import { randomUUID } from '../../utils/id'
 import { alertError } from '../ui/AlertDialog'
 import { confirm } from '../ui/Confirm'
@@ -67,15 +68,21 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
     setEditingOriginal(JSON.stringify(model))
   }
 
-  const save = async (model: ModelProfile, connected: boolean) => {
+  const save = async (model: ModelProfile, connected: boolean, options?: { clearReasoningMapping?: boolean }) => {
     if (saveInFlight.current) return
     saveInFlight.current = true
     setSaving(true)
     try {
-      if (!await saveModel(model)) return
+      const savedOk = options?.clearReasoningMapping === true
+        ? await saveModel(model, { clearReasoningMapping: true })
+        : await saveModel(model)
+      if (!savedOk) return
       if (filtered.length === 0 && !await setDefault(model.id)) return
       setEditingModel(null)
       setSaved({ modelId: model.id, connected })
+      if (connected && options?.clearReasoningMapping !== true && isAutoReasoningProbeEligible(model)) {
+        void useLLMStore.getState().startAutoReasoningProbe(model.id)
+      }
     } catch (error) {
       const { text } = useLocaleStore.getState()
       void alertError(displayedErrorMessage(currentInterfaceLocale(), error), { title: text('模型设置保存失败', 'Model settings could not be saved', 'モデル設定を保存できませんでした。') })

@@ -1,6 +1,7 @@
 import { Cpu, MoreHorizontal } from 'lucide-react'
 import type { ModelProfile } from '../../../shared/ipc-channels'
 import { BUILTIN_PRESETS } from '../../../shared/provider-presets'
+import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { Button } from '../../ui/Button'
 import { Menu } from '../../ui/Menu'
@@ -26,6 +27,7 @@ export default function ModelProfileList({ models, defaultId, label, onEdit, onS
   onDelete: (model: ModelProfile) => void
 }) {
   const text = useLocaleStore(s => s.text)
+  const autoProbeStates = useLLMStore(s => s.autoProbeStates)
   const unpicked = !models.some(model => model.id === defaultId)
   return (
     <ul className="stage-set-models" aria-label={label}>
@@ -40,7 +42,12 @@ export default function ModelProfileList({ models, defaultId, label, onEdit, onS
                 <span>{name}</span>
                 {isDefault && <span className="stage-badge">{text('默认', 'Default', 'デフォルト')}</span>}
               </div>
-              <p className="stage-set-model-meta">{providerName(model)} · {model.modelName}</p>
+              <p className="stage-set-model-meta">
+                {providerName(model)} · {model.modelName}
+                {autoProbeStates[model.id]?.phase === 'running' && (
+                  <span data-auto-probe-running> · {text('自动适配思考控制中…', 'Adapting reasoning control…', '思考制御を自動調整中…')}</span>
+                )}
+              </p>
             </div>
             {unpicked && <Button ref={passFocusOnRemoval} variant="secondary" size="sm" onClick={() => onSetDefault(model.id)} aria-label={text(`将「${name}」设为默认`, `Make default: “${name}”`, `「${name}」をデフォルトに設定`)}>{text('设为默认', 'Make default', 'デフォルトに設定')}</Button>}
             <Button variant="text" size="sm" onClick={() => onEdit(model)} aria-label={text(`编辑「${name}」`, `Edit “${name}”`, `「${name}」を編集`)}>{text('编辑', 'Edit', '編集')}</Button>

@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { useThemeStore } from './stores/theme-store'
 import { useLayoutStore } from './stores/layout-store'
 import { navigate } from './stores/navigation/navigation-intents'
-import { useLLMStore } from './stores/llm-store'
+import { followAutoReasoningProbe, useLLMStore } from './stores/llm-store'
 import { followKnowledgeRebuild } from './stores/knowledge-rebuild-store'
 import { followKnowledgeTidy } from './stores/knowledge-tidy-store'
 import { useProjectStore } from './stores/project-store'
@@ -43,6 +43,7 @@ export default function App() {
 
   useEffect(followKnowledgeTidy, [])
   useEffect(followKnowledgeRebuild, [])
+  useEffect(followAutoReasoningProbe, [])
 
   useEffect(() => {
     initLocale()

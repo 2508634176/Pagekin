@@ -9,7 +9,7 @@ import type { ConnectionTestResult, DiscoveredModel, ModelDiscoveryErrorCode, Mo
 import { LOW_VRAM_EMBEDDING_OPTIONS, normalizeEmbeddingOptions } from '../../shared/embedding-options'
 import type { ModelCapabilities, ProviderPreset } from '../../shared/provider-presets'
 import { hasRequiredApiKey, isLocalModelEndpoint, isLocalProvider, parseHttpEndpoint, resolveModelProfileBudgetCapabilities } from '../../shared/provider-presets'
-import { applyModelProfileSelection, clearContextWindowOverride, DEFAULT_GENERATION_OUTPUT_TOKENS, MODEL_VALUE_SOURCE_LABELS, modelCapabilitySource, resolveContextWindow } from '../../shared/model-profile-draft'
+import { applyModelProfileSelection, clearContextWindowOverride, DEFAULT_GENERATION_OUTPUT_TOKENS, MODEL_VALUE_SOURCE_LABELS, modelCapabilitySource, resolveContextWindow, sameModelIdentity } from '../../shared/model-profile-draft'
 import { modelProtocolTraits } from '../../shared/model-protocols'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
@@ -156,7 +156,7 @@ export function ModelForm({
   model: ModelProfile
   onChange: (m: ModelProfile) => void
   confirmSave: (model: ModelProfile) => Promise<boolean>
-  onSave: (model: ModelProfile, connected: boolean) => void
+  onSave: (model: ModelProfile, connected: boolean, options?: { clearReasoningMapping?: boolean }) => void
   onCancel: () => void
   saving: boolean
   purposeOptions: ModelProfile['purposes']
@@ -173,6 +173,7 @@ export function ModelForm({
   const testRun = useRef(0)
   const testFlight = useRef<Promise<ConnectionTestResult | null> | null>(null)
   const testPassed = useRef(false)
+  const reasoningCleared = useRef(false)
   const baseUrlInput = useRef<HTMLInputElement>(null)
   const apiKeyInput = useRef<HTMLInputElement>(null)
   const modelNameInput = useRef<HTMLInputElement>(null)
@@ -229,6 +230,9 @@ export function ModelForm({
   }
 
   const onChange = (next: ModelProfile) => {
+    if (!sameModelIdentity(model, next) || next.reasoningMapping !== undefined) {
+      reasoningCleared.current = false
+    }
     clearTest()
     applyChange(next)
   }
@@ -306,6 +310,7 @@ export function ModelForm({
     for (const key of Object.keys(currentCapabilities) as Array<keyof ModelCapabilities>) {
       capabilitySources[key] = modelCapabilitySource(model, key)
     }
+    reasoningCleared.current = true
     onChange({
       ...model,
       temperature: 0.7,
@@ -315,6 +320,7 @@ export function ModelForm({
       reasoningOverride: 'auto',
       reasoningMapping: undefined,
       reasoningMappingProvenance: undefined,
+      reasoningAutoProbe: undefined,
     })
   }
 
@@ -446,7 +452,10 @@ export function ModelForm({
     }
     setSaveStep(null)
     const tested = latestModel.current
-    if (tested && !useSettingsLeave.getState().pending) onSave(tested, true)
+    if (tested && !useSettingsLeave.getState().pending) {
+      if (reasoningCleared.current) onSave(tested, true, { clearReasoningMapping: true })
+      else onSave(tested, true)
+    }
   }
 
   const handleDiscoverModels = async () => {
@@ -747,7 +756,11 @@ export function ModelForm({
                     `Effective output allowance: ${effectiveOutputLimit.toLocaleString()}. It is the lowest of your setting, the model output capacity, and a known provider limit. New generations send at most this much per request; runs started by an older version may be capped at 32,768.`,
                     `現在の出力上限は${effectiveOutputLimit.toLocaleString()}で、設定値、モデルの出力容量、既知のプロバイダー上限の最小値です。新しい生成ではリクエストごとにこの上限を使い、旧バージョンで開始した生成では上限が32,768の場合があります。`)}
               </p>
-              <ModelReasoningOverrideSettings model={model} onModelChange={onChange} />
+              <ModelReasoningOverrideSettings
+                model={model}
+                onModelChange={onChange}
+                onClearReasoningMapping={() => { reasoningCleared.current = true }}
+              />
             </div>
           )}
         </div>
@@ -820,7 +833,7 @@ export function ModelForm({
           actions={saveStep === 'blocked' && !test.success && (
             <>
               {failedAction(test)}
-              <Button variant="text" size="sm" disabled={saving} onClick={() => onSave(model, false)}>{text('仍然保存', 'Save anyway', 'このまま保存')}</Button>
+              <Button variant="text" size="sm" disabled={saving} onClick={() => reasoningCleared.current ? onSave(model, false, { clearReasoningMapping: true }) : onSave(model, false)}>{text('仍然保存', 'Save anyway', 'このまま保存')}</Button>
             </>
           )}
         />
