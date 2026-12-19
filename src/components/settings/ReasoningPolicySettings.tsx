@@ -99,6 +99,11 @@ export function ModelReasoningOverrideSettings({
   const creativeStrategy = useProjectStore(state => state.currentProject?.novelConfig.creativeStrategy ?? 'auto')
   const mappingSource = resolveModelProfileReasoningSource(model)
   const mapping = resolveModelProfileReasoningMapping(model)
+  const hasPresetMapping = resolveModelProfileReasoningMapping({
+    ...model,
+    reasoningMapping: undefined,
+    reasoningMappingProvenance: undefined,
+  }) !== undefined
   const switchOnly = mapping?.adapter === 'deepseek-v4-thinking'
     && Object.values(mapping.providerValues).every(value => value === 'enabled' || value === 'disabled')
   const [mappingDraft, setMappingDraft] = useState<string | null>(null)
@@ -237,7 +242,7 @@ export function ModelReasoningOverrideSettings({
   const probeStatusLabel = (status: ReasoningProbeStatus) => ({
     probed: text('已探测到可控参数', 'Controllable parameters found', '制御可能なパラメーターを検出'),
     'non-reasoning': text('未检测到思考输出', 'No reasoning output detected', '思考出力は検出されませんでした'),
-    inconclusive: text('思考量较少，结果不确定', 'Too little reasoning to conclude', '思考量が少なく判定できません'),
+    inconclusive: text('本次探测未能得出结论', 'Probe was inconclusive', '今回の検証では判断できませんでした'),
     unobservable: text('端点未上报思考用量', 'Endpoint hides reasoning usage', '思考使用量が取得できません'),
     uncontrollable: text('未找到有效的控制参数', 'No working control parameter found', '有効な制御パラメーターが見つかりません'),
     'unsupported-protocol': text('当前协议暂不支持探测', 'Probe unsupported for this protocol', 'このプロトコルは計測非対応です'),
@@ -432,7 +437,7 @@ export function ModelReasoningOverrideSettings({
                 <Button type="button" variant="text" size="sm" onClick={() => setProbeReceipt(null)}>
                   {text('忽略', 'Dismiss', '無視')}
                 </Button>
-                {mappingSource !== 'preset' && (
+                {!hasPresetMapping && (
                   <Button type="button" variant="secondary" size="sm" onClick={applyProbeResult}>
                     {text('应用实测映射', 'Apply probed mapping', '実測マッピングを適用')}
                   </Button>

@@ -426,8 +426,8 @@ function classifyOffOutcome(call: ProbeStreamOutcome, baseline: ReasoningProbeBa
   if (call.abortedEarly || call.reasoningChars > 64 || (call.reasoningTokens !== null && call.reasoningTokens > 16)) {
     return 'silent-ignore'
   }
-  const hiddenTokenBaseline = baseline.reasoningTokens !== null && baseline.reasoningTokens > 0 && baseline.reasoningChars === 0
-  if (hiddenTokenBaseline && call.reasoningTokens === null) return 'silent-ignore'
+  const tokenBaseline = baseline.reasoningTokens !== null && baseline.reasoningTokens > 0
+  if (tokenBaseline && call.reasoningTokens === null) return 'silent-ignore'
   if (call.finishReason !== 'stop' || !hasValidConflictJson(call.visibleText)) return 'invalid-output'
   return 'passed'
 }

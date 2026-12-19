@@ -38,7 +38,7 @@ import { createHumanConfirmedReviewSnapshot, renderHumanConfirmedReviewBrief } f
 import { composeVisibleContinuation } from '../../src/shared/visible-continuation'
 import { buildMainGenerationPlan, MAIN_GENERATION_POLICY } from '../../electron/services/main-generation-plan'
 import { resolveModelExecutionCapabilityEvidence } from '../../electron/services/model-execution-lease'
-import { OpenAIProvider } from '../../electron/llm/openai-provider'
+import { serializeOpenAIChatRequestBody } from '../../electron/llm/openai-provider'
 vi.mock('../../electron/database', () => ({ getProjectDb: () => null, getCurrentProjectPath: () => null }))
 
 vi.mock('node:fs', async importOriginal => {
@@ -1190,12 +1190,11 @@ test('separated-review diagnostic runs six zero-model owner slots and preserves 
     const currentCapabilityEvidence = resolveModelExecutionCapabilityEvidence(model)
     assert.equal(currentCapabilityEvidence.structuredOutput, true)
     const capabilityEvidence = { ...currentCapabilityEvidence, structuredOutput: null }
-    const provider = new OpenAIProvider()
     for (const [index, slot] of operations.entries()) {
       const plan = buildMainGenerationPlan(model, { capabilityEvidence },
         { purpose: `separated-review-${slot.role}`, output: 'structured-data', messages: slot.messages, reasoningStage: 'review' },
         { policy: MAIN_GENERATION_POLICY.budget, attempts: [] }, 'auto')
-      const body = provider.buildRequestBody(model, slot.messages, plan.options, true)
+      const body = serializeOpenAIChatRequestBody(model, slot.messages, plan.options, true)
       assert.equal(Object.hasOwn(plan.options, 'responseFormat'), false)
       assert.equal(Object.hasOwn(body, 'response_format'), false)
       assert.equal(plan.requestedOutputTokens, body.max_tokens)
@@ -1207,7 +1206,7 @@ test('separated-review diagnostic runs six zero-model owner slots and preserves 
         const currentPlan = buildMainGenerationPlan(model, { capabilityEvidence: currentCapabilityEvidence },
           { purpose: `separated-review-${slot.role}`, output: 'structured-data', messages: slot.messages, reasoningStage: 'review' },
           { policy: MAIN_GENERATION_POLICY.budget, attempts: [] }, 'auto')
-        const currentBody = provider.buildRequestBody(model, slot.messages, currentPlan.options, true)
+        const currentBody = serializeOpenAIChatRequestBody(model, slot.messages, currentPlan.options, true)
         assert.deepEqual(currentBody.response_format, { type: 'json_object' })
         assert.throws(() => assertSharedInputDiagnostic(registration, input, { ...options, body: currentBody }),
           /SEPARATED_REVIEW_DIAGNOSTIC_WIRE_MISMATCH/)

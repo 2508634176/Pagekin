@@ -427,4 +427,17 @@ describe('probeOpenAIReasoning', () => {
     expect(result.attempts.find(a => a.adapter === 'openai-thinking-budget')).toMatchObject({ outcome: 'passed', selected: false })
     expect(result.attempts.find(a => a.adapter === 'openai-reasoning-effort' && a.axis === 'low')).toMatchObject({ outcome: 'passed', selected: true })
   })
+
+  it.each([undefined, 32])('does not pass off when mixed tokens+chars baseline sees reasoningTokens=%s on candidate', async candidateTokens => {
+    const baseUrl = await startServer(async (body, _req, res) => {
+      if (body.reasoning_effort === 'none' || body.enable_thinking === false || (body.thinking as { type?: string } | undefined)?.type === 'disabled') {
+        await sseChunks(res, normalEvents(candidateTokens === undefined ? {} : { reasoningTokens: candidateTokens }))
+        return
+      }
+      await sseChunks(res, normalEvents({ reasoning: '思'.repeat(240), reasoningTokens: 300 }))
+    })
+    const result = await probeOpenAIReasoning(makeModel(baseUrl))
+    expect(result.attempts.filter(a => a.axis === 'off').every(a => a.outcome === 'silent-ignore')).toBe(true)
+    expect(result.status).toBe('uncontrollable')
+  })
 })

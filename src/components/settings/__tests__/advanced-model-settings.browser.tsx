@@ -368,3 +368,39 @@ it('hides apply button for probed results on a built-in preset model', async () 
   expect(container?.textContent).not.toContain('应用实测映射')
   expect(container?.textContent).toContain('忽略')
 })
+
+it('hides apply button for probed results when a manual mapping overrides an underlying preset', async () => {
+  await renderSettings()
+  const overridden: ModelProfile = {
+    ...model(),
+    reasoningMapping: {
+      adapter: 'openai-reasoning-effort',
+      supportedEfforts: ['low'],
+      providerValues: { low: 'low' },
+    },
+    reasoningMappingProvenance: { source: 'manual' },
+  }
+  const probeReasoning = vi.fn(async () => ({
+    status: 'probed' as const,
+    attempts: [],
+    mapping: { adapter: 'openai-reasoning-effort' as const, supportedEfforts: ['low'] as const, providerValues: { low: 'low' } },
+    provenance: {
+      source: 'probed' as const,
+      probedFor: {
+        protocol: 'openai',
+        requestUrl: resolveReasoningRequestFingerprint(overridden)!,
+        modelName: overridden.modelName,
+      },
+      probedAt: '2026-12-19T12:00:00.000Z',
+    },
+  }))
+  await act(async () => useLLMStore.setState({ models: [overridden], probeReasoning }))
+  await clickEdit()
+  await act(async () => page.getByRole('button', { name: '高级设置', exact: true }).click())
+  expect(container?.querySelector('[data-reasoning-mapping-source="manual"]')).not.toBeNull()
+  await act(async () => page.getByRole('button', { name: '探测思考控制', exact: true }).click())
+  await vi.waitFor(() => expect(probeReasoning).toHaveBeenCalledTimes(1))
+  await expect.element(page.getByText('已探测到可控参数')).toBeVisible()
+  expect(container?.textContent).not.toContain('应用实测映射')
+  expect(container?.textContent).toContain('忽略')
+})
