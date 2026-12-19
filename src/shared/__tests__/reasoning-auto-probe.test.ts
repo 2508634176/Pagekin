@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelProfile } from '../ipc-channels'
 import { applyModelProfileSelection } from '../model-profile-draft'
+import { normalizeModelProfiles } from '../../../electron/utils/model-profiles'
 import {
   applyAutoProbeResultToStoredModel,
+  isAutoProbeCoverageComplete,
   isAutoReasoningProbeEligible,
   isMatchingAutoProbeRecord,
   resolveAutoProbeFingerprint,
@@ -207,5 +209,38 @@ describe('applyModelProfileSelection identity change', () => {
     }
     const changed = applyModelProfileSelection(withRecord, { modelName: 'acme/flash-v2' })
     expect(changed.reasoningAutoProbe).toBeUndefined()
+  })
+})
+
+describe('isAutoProbeCoverageComplete and normalizeModelProfiles', () => {
+  it('checks all four default-strategy stages when computing coverage completeness', () => {
+    const lowOnly = customModel({
+      reasoningMapping: VALID_LOW_MAPPING,
+      reasoningMappingProvenance: probedProvenance(customModel()),
+    })
+    expect(isAutoProbeCoverageComplete(lowOnly)).toBe(false)
+
+    const fullEfforts = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+    const full = customModel({
+      reasoningMapping: {
+        adapter: 'openai-reasoning-effort',
+        supportedEfforts: [...fullEfforts],
+        providerValues: Object.fromEntries(fullEfforts.map(effort => [effort, effort === 'off' ? 'none' : effort])),
+      },
+      reasoningMappingProvenance: probedProvenance(customModel()),
+    })
+    expect(isAutoProbeCoverageComplete(full)).toBe(true)
+  })
+
+  it('strips expired reasoningAutoProbe records in normalizeModelProfiles while keeping matching ones', () => {
+    const current = customModel()
+    const stale = autoProbeRecord(customModel({ modelName: 'acme/old-model' }), 'uncontrollable')
+    const matching = autoProbeRecord(current, 'non-reasoning')
+    const normalized = normalizeModelProfiles([
+      { ...current, reasoningAutoProbe: stale },
+      { ...current, id: 'm2', reasoningAutoProbe: matching },
+    ])
+    expect(normalized[0].reasoningAutoProbe).toBeUndefined()
+    expect(normalized[1].reasoningAutoProbe).toEqual(matching)
   })
 })

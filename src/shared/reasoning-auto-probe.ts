@@ -5,6 +5,7 @@ import {
   hasRequiredApiKey,
   resolveModelProfileReasoningMapping,
 } from './provider-presets'
+import { resolveReasoningPolicy } from './reasoning-policy'
 import {
   isReasoningAutoProbeRecord,
   isReasoningMapping,
@@ -15,14 +16,30 @@ import {
   type ReasoningProbeResult,
 } from './reasoning-types'
 
-function sameFingerprint(a: ReasoningMappingFingerprint, b: ReasoningMappingFingerprint): boolean {
+const AUTO_PROBE_COVERAGE_STAGES = ['drafting', 'planning', 'review', 'extraction'] as const
+
+export function sameReasoningFingerprint(a: ReasoningMappingFingerprint, b: ReasoningMappingFingerprint): boolean {
   return a.protocol === b.protocol
     && a.requestUrl === b.requestUrl
     && a.modelName === b.modelName
 }
 
-function isTerminalAutoProbeStatus(status: ReasoningProbeResult['status']): status is ReasoningAutoProbeTerminalStatus {
+export function isTerminalAutoProbeStatus(status: ReasoningProbeResult['status']): status is ReasoningAutoProbeTerminalStatus {
   return status === 'non-reasoning' || status === 'uncontrollable' || status === 'unobservable'
+}
+
+export function hasPresetReasoningMapping(model: ModelProfile): boolean {
+  return resolveModelProfileReasoningMapping({
+    ...model,
+    reasoningMapping: undefined,
+    reasoningMappingProvenance: undefined,
+  }) !== undefined
+}
+
+export function isAutoProbeCoverageComplete(model: ModelProfile): boolean {
+  return AUTO_PROBE_COVERAGE_STAGES.every(
+    stage => resolveReasoningPolicy({ model, creativeStrategy: 'auto', stage }).status !== 'unsupported',
+  )
 }
 
 export function resolveAutoProbeFingerprint(model: ModelProfile): ReasoningMappingFingerprint | null {
@@ -41,7 +58,7 @@ export function isMatchingAutoProbeRecord(profile: ModelProfile): boolean {
   if (!isReasoningAutoProbeRecord(profile.reasoningAutoProbe)) return false
   const fingerprint = resolveAutoProbeFingerprint(profile)
   if (fingerprint === null) return false
-  return sameFingerprint(profile.reasoningAutoProbe.probedFor, fingerprint)
+  return sameReasoningFingerprint(profile.reasoningAutoProbe.probedFor, fingerprint)
 }
 
 export function isAutoReasoningProbeEligible(model: ModelProfile): boolean {
@@ -51,12 +68,7 @@ export function isAutoReasoningProbeEligible(model: ModelProfile): boolean {
   if (!hasRequiredApiKey(model)) return false
   if (resolveAutoProbeFingerprint(model) === null) return false
   if (model.reasoningMapping !== undefined || model.reasoningMappingProvenance !== undefined) return false
-  const presetMapping = resolveModelProfileReasoningMapping({
-    ...model,
-    reasoningMapping: undefined,
-    reasoningMappingProvenance: undefined,
-  })
-  if (presetMapping !== undefined) return false
+  if (hasPresetReasoningMapping(model)) return false
   if (isMatchingAutoProbeRecord(model)) return false
   return true
 }
@@ -69,7 +81,7 @@ export function applyAutoProbeResultToStoredModel(
 ): ModelProfile | null {
   if (!isAutoReasoningProbeEligible(stored)) return null
   const currentFingerprint = resolveAutoProbeFingerprint(stored)
-  if (currentFingerprint === null || !sameFingerprint(currentFingerprint, expectedFingerprint)) return null
+  if (currentFingerprint === null || !sameReasoningFingerprint(currentFingerprint, expectedFingerprint)) return null
 
   if (result.status === 'probed') {
     if (
@@ -79,7 +91,7 @@ export function applyAutoProbeResultToStoredModel(
       || result.provenance === undefined
       || !isReasoningMappingProvenance(result.provenance)
       || result.provenance.source !== 'probed'
-      || !sameFingerprint(result.provenance.probedFor, expectedFingerprint)
+      || !sameReasoningFingerprint(result.provenance.probedFor, expectedFingerprint)
     ) {
       return null
     }

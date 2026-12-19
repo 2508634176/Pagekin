@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import type { ModelProfile } from '../../shared/ipc-channels'
 import { projectSessionContextFromProject } from '../../shared/project-session-context'
+import { hasPresetReasoningMapping, isAutoProbeCoverageComplete } from '../../shared/reasoning-auto-probe'
 import { resolveReasoningPolicy } from '../../shared/reasoning-policy'
 import { MODEL_VALUE_SOURCE_LABELS, modelCapabilitySource, sameModelIdentity } from '../../shared/model-profile-draft'
 import { hasRequiredApiKey, parseHttpEndpoint, resolveModelProfileReasoningMapping, resolveModelProfileReasoningSource } from '../../shared/provider-presets'
@@ -101,11 +102,7 @@ export function ModelReasoningOverrideSettings({
   const creativeStrategy = useProjectStore(state => state.currentProject?.novelConfig.creativeStrategy ?? 'auto')
   const mappingSource = resolveModelProfileReasoningSource(model)
   const mapping = resolveModelProfileReasoningMapping(model)
-  const hasPresetMapping = resolveModelProfileReasoningMapping({
-    ...model,
-    reasoningMapping: undefined,
-    reasoningMappingProvenance: undefined,
-  }) !== undefined
+  const hasPresetMapping = hasPresetReasoningMapping(model)
   const switchOnly = mapping?.adapter === 'deepseek-v4-thinking'
     && Object.values(mapping.providerValues).every(value => value === 'enabled' || value === 'disabled')
   const [mappingDraft, setMappingDraft] = useState<string | null>(null)
@@ -460,7 +457,7 @@ export function ModelReasoningOverrideSettings({
         {outcome(text('故事规划', 'Story planning', '物語の計画'), planning)}
         {outcome(text('审稿与修订', 'Review and revision', 'レビューと改稿'), review)}
         {outcome(text('定稿提取', 'Post-finalization extraction', '定稿後の抽出'), extraction)}
-        {mappingSource === 'probed' && (planning.status === 'unsupported' || review.status === 'unsupported') && (
+        {mappingSource === 'probed' && !isAutoProbeCoverageComplete(model) && (
           <p className="text-[0.7rem] text-[var(--ink-3)]" data-reasoning-probed-partial>
             {text(
               '部分高档位仍使用服务商默认；如需限制，可手动切换模型推理覆盖。',

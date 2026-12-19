@@ -185,6 +185,35 @@ describe('createAutoReasoningProbeCoordinator', () => {
     }
   })
 
+  it('emits settled and releases active on safety timeout even when probe ignores AbortSignal', async () => {
+    vi.useFakeTimers()
+    try {
+      const models = [modelProfile()]
+      const events: ReasoningAutoProbeEvent[] = []
+      const probe = vi.fn(() => new Promise<ReasoningProbeResult>(() => {}))
+      const coordinator = createAutoReasoningProbeCoordinator({
+        loadModelsForUpdate: () => structuredClone(models),
+        saveModels: vi.fn(),
+        probe,
+        emit: event => events.push(event),
+        timeoutMs: 50,
+        reportError: vi.fn(),
+      })
+
+      expect(coordinator.schedule('m1')).toEqual({ started: true })
+      await vi.advanceTimersByTimeAsync(60)
+      expect(events).toEqual([
+        { modelId: 'm1', phase: 'running', runId: 1 },
+        { modelId: 'm1', phase: 'settled', runId: 1 },
+      ])
+      expect(coordinator.schedule('m1')).toEqual({ started: true })
+      expect(probe).toHaveBeenCalledTimes(2)
+      coordinator.cancelAll()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('cancels all active probes on cancelAll', async () => {
     const models = [modelProfile({ id: 'm1' }), modelProfile({ id: 'm2' })]
     const events: ReasoningAutoProbeEvent[] = []

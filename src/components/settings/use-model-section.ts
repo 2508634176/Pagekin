@@ -5,7 +5,8 @@ import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-stor
 import { displayedErrorMessage } from '../../i18n/app-errors'
 import { useWorkflowStore } from '../../stores/workflow-store'
 import type { ModelProfile } from '../../shared/ipc-channels'
-import { createModelProfileDraft } from '../../shared/model-profile-draft'
+import { createModelProfileDraft, sameModelIdentity } from '../../shared/model-profile-draft'
+import { resolveModelProfileReasoningSource } from '../../shared/provider-presets'
 import { isAutoReasoningProbeEligible } from '../../shared/reasoning-auto-probe'
 import { randomUUID } from '../../utils/id'
 import { alertError } from '../ui/AlertDialog'
@@ -73,15 +74,28 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
     saveInFlight.current = true
     setSaving(true)
     try {
-      const savedOk = options?.clearReasoningMapping === true
-        ? await saveModel(model, { clearReasoningMapping: true })
-        : await saveModel(model)
+      const previous = models.find(item => item.id === model.id)
+      const savedOk = await saveModel(model, options)
       if (!savedOk) return
       if (filtered.length === 0 && !await setDefault(model.id)) return
       setEditingModel(null)
       setSaved({ modelId: model.id, connected })
-      if (connected && options?.clearReasoningMapping !== true && isAutoReasoningProbeEligible(model)) {
+      const willAutoProbe = connected && options?.clearReasoningMapping !== true && isAutoReasoningProbeEligible(model)
+      if (willAutoProbe) {
         void useLLMStore.getState().startAutoReasoningProbe(model.id)
+      } else {
+        const latestSaved = useLLMStore.getState().models.find(item => item.id === model.id)
+        const identityChanged = previous !== undefined && !sameModelIdentity(previous, model)
+        const noLongerProbed = latestSaved !== undefined && resolveModelProfileReasoningSource(latestSaved) !== 'probed'
+        if (identityChanged || noLongerProbed) {
+          useLLMStore.setState(state => {
+            const current = state.autoProbeStates[model.id]
+            if (!current || current.phase === 'running') return state
+            const next = { ...state.autoProbeStates }
+            delete next[model.id]
+            return { autoProbeStates: next }
+          })
+        }
       }
     } catch (error) {
       const { text } = useLocaleStore.getState()

@@ -2,7 +2,9 @@ import type { ModelProfile } from '../../src/shared/ipc-channels'
 import {
   applyAutoProbeResultToStoredModel,
   isAutoReasoningProbeEligible,
+  isTerminalAutoProbeStatus,
   resolveAutoProbeFingerprint,
+  sameReasoningFingerprint,
 } from '../../src/shared/reasoning-auto-probe'
 import type {
   ReasoningAutoProbeEvent,
@@ -11,8 +13,9 @@ import type {
   ReasoningProbeResult,
 } from '../../src/shared/reasoning-types'
 import { withoutKeys } from './provider-http-failure'
+import { REASONING_PROBE_TOTAL_DEADLINE_MS } from './reasoning-probe'
 
-const DEFAULT_SAFETY_TIMEOUT_MS = 100_000
+const DEFAULT_SAFETY_TIMEOUT_MS = REASONING_PROBE_TOTAL_DEADLINE_MS + 10_000
 
 export interface AutoReasoningProbeCoordinatorOptions {
   loadModelsForUpdate: () => ModelProfile[]
@@ -35,12 +38,6 @@ interface ActiveRun {
   fingerprint: ReasoningMappingFingerprint
   runId: number
   finished: boolean
-}
-
-function sameFingerprint(a: ReasoningMappingFingerprint, b: ReasoningMappingFingerprint): boolean {
-  return a.protocol === b.protocol
-    && a.requestUrl === b.requestUrl
-    && a.modelName === b.modelName
 }
 
 function sanitizeErrorSummary(error: unknown, model?: ModelProfile): string {
@@ -123,8 +120,16 @@ export function createAutoReasoningProbeCoordinator(
     }
     const existing = active.get(modelId)
     if (existing) {
-      if (sameFingerprint(existing.fingerprint, fingerprint)) return { started: false }
+      if (sameReasoningFingerprint(existing.fingerprint, fingerprint)) return { started: false }
       cancel(modelId)
+    }
+
+    let snapshot: ModelProfile
+    try {
+      snapshot = structuredClone(stored)
+    } catch (error) {
+      logError(error, stored)
+      return { started: false }
     }
 
     const runId = nextRunId++
@@ -134,8 +139,10 @@ export function createAutoReasoningProbeCoordinator(
     emitSafely({ modelId, phase: 'running', runId })
     if (run.finished) return { started: false }
 
-    const snapshot = structuredClone(stored)
-    const timer = setTimeout(() => { controller.abort() }, timeoutMs)
+    const timer = setTimeout(() => {
+      controller.abort()
+      finish(modelId, run, 'settled')
+    }, timeoutMs)
     timer.unref?.()
 
     void (async () => {
@@ -150,12 +157,7 @@ export function createAutoReasoningProbeCoordinator(
         if (!updated) return
         models[idx] = updated
         saveModels(models)
-        if (
-          result.status === 'probed'
-          || result.status === 'non-reasoning'
-          || result.status === 'uncontrollable'
-          || result.status === 'unobservable'
-        ) {
+        if (result.status === 'probed' || isTerminalAutoProbeStatus(result.status)) {
           phase = result.status
         }
       } catch (error) {

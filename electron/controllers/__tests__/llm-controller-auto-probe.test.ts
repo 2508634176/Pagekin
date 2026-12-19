@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, IpcHandler>(),
   models: { current: [] as unknown[] },
   globalConfig: { current: {} as Record<string, unknown> },
+  failModelsWrite: { current: false },
 }))
 
 vi.mock('electron', () => ({
@@ -42,7 +43,10 @@ vi.mock('../../utils/config-utils', () => ({
     value: structuredClone(filePath === 'models.json' ? mocks.models.current : mocks.globalConfig.current),
   })),
   writeJsonFile: vi.fn((filePath: string, value: unknown) => {
-    if (filePath === 'models.json') mocks.models.current = structuredClone(value) as unknown[]
+    if (filePath === 'models.json') {
+      if (mocks.failModelsWrite.current) throw new Error('DISK_WRITE_FAILED')
+      mocks.models.current = structuredClone(value) as unknown[]
+    }
     if (filePath === 'config.json') mocks.globalConfig.current = structuredClone(value) as Record<string, unknown>
   }),
 }))
@@ -86,6 +90,7 @@ beforeEach(() => {
   mocks.handlers.clear()
   mocks.models.current = [modelProfile()]
   mocks.globalConfig.current = {}
+  mocks.failModelsWrite.current = false
 })
 
 describe('llm-controller auto reasoning probe', () => {
@@ -181,16 +186,21 @@ describe('llm-controller auto reasoning probe', () => {
     const gate = deferred<ReasoningProbeResult>()
     const events: ReasoningAutoProbeEvent[] = []
     let aborted = false
-    registerLLMController({
-      emitAutoProbe: e => events.push(e),
-      probe: (_model, signal) => {
+    const probe = vi.fn(async (_model: ModelProfile, signal?: AbortSignal) => {
+      if (probe.mock.calls.length === 1) {
         signal?.addEventListener('abort', () => { aborted = true })
         return gate.promise
-      },
+      }
+      return { status: 'non-reasoning' as const, attempts: [] }
+    })
+    registerLLMController({
+      emitAutoProbe: e => events.push(e),
+      probe,
     })
 
     expect(await call('llm:auto-probe-reasoning', 'm1')).toEqual({ started: true })
-    await call('llm:probe-reasoning', modelProfile())
+    expect(await call('llm:probe-reasoning', modelProfile())).toEqual({ status: 'non-reasoning', attempts: [] })
+    expect(probe).toHaveBeenCalledTimes(2)
     expect(aborted).toBe(true)
     expect(events.map(e => e.phase)).toEqual(['running', 'settled'])
 
@@ -213,6 +223,90 @@ describe('llm-controller auto reasoning probe', () => {
     await Promise.resolve()
     expect(mocks.models.current).toEqual([])
     expect(events2.map(e => e.phase)).toEqual(['running', 'settled'])
+  })
+
+  it('does not cancel in-flight auto probe when save-model or delete-model fails to write disk', async () => {
+    const gate = deferred<ReasoningProbeResult>()
+    const events: ReasoningAutoProbeEvent[] = []
+    let aborted = false
+    registerLLMController({
+      emitAutoProbe: e => events.push(e),
+      probe: (_model, signal) => {
+        signal?.addEventListener('abort', () => { aborted = true })
+        return gate.promise
+      },
+    })
+
+    expect(await call('llm:auto-probe-reasoning', 'm1')).toEqual({ started: true })
+    mocks.failModelsWrite.current = true
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await call('llm:save-model', modelProfile(), { clearReasoningMapping: true })).toMatchObject({ success: false })
+      expect(aborted).toBe(false)
+      expect(await call('llm:delete-model', 'm1')).toMatchObject({ success: false })
+      expect(aborted).toBe(false)
+    } finally {
+      errorSpy.mockRestore()
+    }
+    expect(events.map(e => e.phase)).toEqual(['running'])
+  })
+
+  it('cancels in-flight auto probe when apiKey or purposes change', async () => {
+    for (const patch of [{ apiKey: 'sk-replaced-key-999999' }, { purposes: ['generation', 'embedding'] }] as Partial<ModelProfile>[]) {
+      mocks.handlers.clear()
+      mocks.models.current = [modelProfile()]
+      const gate = deferred<ReasoningProbeResult>()
+      const events: ReasoningAutoProbeEvent[] = []
+      let aborted = false
+      registerLLMController({
+        emitAutoProbe: e => events.push(e),
+        probe: (_model, signal) => {
+          signal?.addEventListener('abort', () => { aborted = true })
+          return gate.promise
+        },
+      })
+
+      expect(await call('llm:auto-probe-reasoning', 'm1')).toEqual({ started: true })
+      expect(await call('llm:save-model', modelProfile(patch))).toEqual({ success: true })
+      expect(aborted).toBe(true)
+      expect(events.map(e => e.phase)).toEqual(['running', 'settled'])
+    }
+  })
+
+  it('rejects non-string incoming identity fields instead of silently saving corrupted profile', async () => {
+    registerLLMController({ emitAutoProbe: vi.fn() })
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const result = await call('llm:save-model', { ...modelProfile(), baseUrl: 123 })
+      expect(result).toMatchObject({ success: false })
+    } finally {
+      errorSpy.mockRestore()
+    }
+    expect(stored().baseUrl).toBe('https://compatible.example/v1')
+  })
+
+  it('strips stale probed mapping on identity change while allowing explicit manual mapping', async () => {
+    const base = modelProfile()
+    const oldFp = resolveAutoProbeFingerprint(base)!
+    registerLLMController({ emitAutoProbe: vi.fn() })
+
+    expect(await call('llm:save-model', modelProfile({
+      modelName: 'acme/flash-v2',
+      reasoningMapping: LOW_MAPPING,
+      reasoningMappingProvenance: { source: 'probed', probedFor: oldFp, probedAt: '2026-12-19T00:00:00.000Z' },
+    }))).toEqual({ success: true })
+    expect(stored().modelName).toBe('acme/flash-v2')
+    expect(stored().reasoningMapping).toBeUndefined()
+    expect(stored().reasoningMappingProvenance).toBeUndefined()
+
+    expect(await call('llm:save-model', modelProfile({
+      modelName: 'acme/flash-v3',
+      reasoningMapping: LOW_MAPPING,
+      reasoningMappingProvenance: { source: 'manual' },
+    }))).toEqual({ success: true })
+    expect(stored().modelName).toBe('acme/flash-v3')
+    expect(stored().reasoningMapping).toEqual(LOW_MAPPING)
+    expect(stored().reasoningMappingProvenance).toEqual({ source: 'manual' })
   })
 
   it('silently strips malformed reasoningAutoProbe on load and save without throwing', async () => {

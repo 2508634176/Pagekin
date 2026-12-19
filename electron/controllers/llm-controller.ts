@@ -12,8 +12,8 @@ import type { ConnectionTestRequest, GlobalConfig, LLMRequest, LLMResponse, Loca
 import { failureKey, IPC_HANDLER_FAILED, registeredErrorCode, wireNote } from '../../src/i18n/app-errors'
 import type { MessageKey } from '../../src/i18n/messages/en-US'
 import { authorOwned, failureCode, type FailureCode, type WireFailure, type WireNote } from '../../src/shared/failure'
-import { isReasoningMapping, isReasoningMappingProvenance, reasoningAdapterFitsProtocol, type ReasoningAutoProbeEvent } from '../../src/shared/reasoning-types'
-import { isMatchingAutoProbeRecord, resolveAutoProbeFingerprint } from '../../src/shared/reasoning-auto-probe'
+import { isReasoningAutoProbeRecord, isReasoningMapping, isReasoningMappingProvenance, reasoningAdapterFitsProtocol, type ReasoningAutoProbeEvent } from '../../src/shared/reasoning-types'
+import { isAutoReasoningProbeEligible, resolveAutoProbeFingerprint, sameReasoningFingerprint } from '../../src/shared/reasoning-auto-probe'
 import { isLocalModelEndpoint, modelHost, resolveModelProfileReasoningSource } from '../../src/shared/provider-presets'
 import { modelProtocolTraits } from '../../src/shared/model-protocols'
 import { MODEL_ENDPOINT_INVALID } from '../../src/shared/model-url'
@@ -118,28 +118,56 @@ function withStoredLearnedWindow(incoming: ModelProfile, stored: ModelProfile | 
   return { ...incoming, learnedContextWindow: learned && sameModelIdentity(learned, incoming) ? learned : undefined }
 }
 
-function hasSameIdentity(a: ModelProfile | undefined, b: ModelProfile): boolean {
-  if (!a) return false
-  if (typeof a.provider !== 'string' || typeof b.provider !== 'string') return false
-  if (typeof a.protocol !== 'string' || typeof b.protocol !== 'string') return false
-  if (typeof a.baseUrl !== 'string' || typeof b.baseUrl !== 'string') return false
-  if (typeof a.modelName !== 'string' || typeof b.modelName !== 'string') return false
-  return sameModelIdentity(a, b)
+function hasValidIdentityStrings(model: ModelProfile): boolean {
+  return typeof model.provider === 'string'
+    && typeof model.protocol === 'string'
+    && typeof model.baseUrl === 'string'
+    && typeof model.modelName === 'string'
 }
 
-function hasSameAutoProbeFingerprint(a: ModelProfile | undefined, b: ModelProfile): boolean {
-  if (!a) return false
-  const fpA = resolveAutoProbeFingerprint(a)
-  const fpB = resolveAutoProbeFingerprint(b)
-  return fpA !== null && fpB !== null
-    && fpA.protocol === fpB.protocol
-    && fpA.requestUrl === fpB.requestUrl
-    && fpA.modelName === fpB.modelName
+function hasInvalidIdentityFieldType(model: ModelProfile): boolean {
+  return (model.provider !== undefined && typeof model.provider !== 'string')
+    || (model.protocol !== undefined && typeof model.protocol !== 'string')
+    || (model.baseUrl !== undefined && typeof model.baseUrl !== 'string')
+    || (model.modelName !== undefined && typeof model.modelName !== 'string')
+}
+
+function isStoredSameIdentity(stored: ModelProfile, incoming: ModelProfile): boolean {
+  return hasValidIdentityStrings(stored) && sameModelIdentity(stored, incoming)
+}
+
+function samePurposeSet(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const setA = new Set(a ?? [])
+  const setB = new Set(b ?? [])
+  if (setA.size !== setB.size) return false
+  for (const item of setA) {
+    if (!setB.has(item)) return false
+  }
+  return true
 }
 
 function stripAutoProbe(model: ModelProfile): ModelProfile {
-  const rest = { ...model }
-  delete rest.reasoningAutoProbe
+  const { reasoningAutoProbe: removed, ...rest } = model
+  void removed
+  return rest
+}
+
+function stripProvenance(model: ModelProfile): ModelProfile {
+  const { reasoningMappingProvenance: removed, ...rest } = model
+  void removed
+  return rest
+}
+
+function stripReasoningFields(model: ModelProfile): ModelProfile {
+  const {
+    reasoningAutoProbe: removedAutoProbe,
+    reasoningMapping: removedMapping,
+    reasoningMappingProvenance: removedProvenance,
+    ...rest
+  } = model
+  void removedAutoProbe
+  void removedMapping
+  void removedProvenance
   return rest
 }
 
@@ -151,57 +179,71 @@ function mergeReasoningForSave(
   const base = stripAutoProbe(incoming)
   const clearReasoning = options?.clearReasoningMapping === true
   const writingNewMapping = base.reasoningMapping !== undefined
-  const sameIdentity = hasSameIdentity(stored, base)
-  const fingerprintChanged = stored !== undefined && (!sameIdentity || !hasSameAutoProbeFingerprint(stored, base))
 
   if (clearReasoning) {
     return {
-      merged: {
-        ...base,
-        reasoningMapping: undefined,
-        reasoningMappingProvenance: undefined,
-      },
-      shouldCancelAutoProbe: true,
-    }
-  }
-
-  if (writingNewMapping) {
-    return {
-      merged: base,
-      shouldCancelAutoProbe: true,
-    }
-  }
-
-  const normalizedBase: ModelProfile = base.reasoningMappingProvenance !== undefined
-    ? { ...base, reasoningMappingProvenance: undefined }
-    : base
-
-  if (!sameIdentity) {
-    return {
-      merged: {
-        ...normalizedBase,
-        reasoningMapping: undefined,
-        reasoningMappingProvenance: undefined,
-      },
+      merged: stripReasoningFields(base),
       shouldCancelAutoProbe: stored !== undefined,
     }
   }
 
-  const preserveProbed = stored !== undefined && resolveModelProfileReasoningSource(stored) === 'probed'
-  const preserveAutoProbe = stored !== undefined && isMatchingAutoProbeRecord(stored)
+  if (stored === undefined) {
+    return {
+      merged: writingNewMapping ? base : stripReasoningFields(base),
+      shouldCancelAutoProbe: false,
+    }
+  }
+
+  const sameIdentity = isStoredSameIdentity(stored, base)
+  const incomingFp = resolveAutoProbeFingerprint(base)
+
+  if (writingNewMapping) {
+    const isStaleProbed = !sameIdentity
+      && base.reasoningMappingProvenance?.source === 'probed'
+      && (incomingFp === null || !sameReasoningFingerprint(base.reasoningMappingProvenance.probedFor, incomingFp))
+    return {
+      merged: isStaleProbed ? stripReasoningFields(base) : base,
+      shouldCancelAutoProbe: true,
+    }
+  }
+
+  const normalizedBase = base.reasoningMappingProvenance !== undefined
+    ? stripProvenance(base)
+    : base
+
+  if (!sameIdentity) {
+    return {
+      merged: stripReasoningFields(normalizedBase),
+      shouldCancelAutoProbe: true,
+    }
+  }
+
+  const storedFp = resolveAutoProbeFingerprint(stored)
+  const fingerprintChanged = storedFp !== incomingFp
+    && (storedFp === null || incomingFp === null || !sameReasoningFingerprint(storedFp, incomingFp))
+  const requestConfigChanged = fingerprintChanged
+    || stored.apiKey !== base.apiKey
+    || !samePurposeSet(stored.purposes, base.purposes)
+  const storedMatchesProbed = stored.reasoningMapping !== undefined
+    && stored.reasoningMappingProvenance?.source === 'probed'
+    && resolveModelProfileReasoningSource(stored) === 'probed'
+  const storedMatchesAutoProbe = !storedMatchesProbed
+    && storedFp !== null
+    && isReasoningAutoProbeRecord(stored.reasoningAutoProbe)
+    && sameReasoningFingerprint(stored.reasoningAutoProbe.probedFor, storedFp)
   const merged: ModelProfile = {
     ...normalizedBase,
-    ...(preserveProbed
+    ...(storedMatchesProbed
       ? {
           reasoningMapping: stored.reasoningMapping,
           reasoningMappingProvenance: stored.reasoningMappingProvenance,
         }
       : {}),
-    ...(preserveAutoProbe ? { reasoningAutoProbe: stored.reasoningAutoProbe } : {}),
+    ...(storedMatchesAutoProbe ? { reasoningAutoProbe: stored.reasoningAutoProbe } : {}),
   }
   return {
     merged,
-    shouldCancelAutoProbe: fingerprintChanged,
+    shouldCancelAutoProbe: requestConfigChanged || !isAutoReasoningProbeEligible(merged),
   }
 }
 
@@ -273,10 +315,11 @@ export function registerLLMController(options?: LLMControllerOptions) {
   const modelExecutionLeases = new ModelExecutionLeaseRegistry({ loadModel: getModelConfig })
   const modelDiscovery = new ModelDiscoveryService()
   const activeProbes = new Map<number, AbortController>()
+  const probe = options?.probe ?? probeOpenAIReasoning
   const autoProbe = createAutoReasoningProbeCoordinator({
     loadModelsForUpdate: loadModelConfigsForUpdate,
     saveModels: saveModelConfigs,
-    probe: options?.probe ?? probeOpenAIReasoning,
+    probe,
     emit: options?.emitAutoProbe ?? defaultEmitAutoProbe,
   })
 
@@ -300,6 +343,9 @@ export function registerLLMController(options?: LLMControllerOptions) {
 
   handle('llm:save-model', async (_event, model: ModelProfile, saveOptions?: { clearReasoningMapping?: boolean }) => {
     try {
+      if (!model || typeof model !== 'object' || hasInvalidIdentityFieldType(model)) {
+        throw new TypeError('Invalid model identity fields')
+      }
       if (model.reasoningMapping !== undefined && (!isReasoningMapping(model.reasoningMapping)
         || !reasoningAdapterFitsProtocol(model.protocol, model.reasoningMapping.adapter))) {
         throw new Error('INVALID_REASONING_MAPPING')
@@ -312,11 +358,11 @@ export function registerLLMController(options?: LLMControllerOptions) {
       const idx = models.findIndex((m) => m.id === model.id)
       const stored = idx >= 0 ? models[idx] : undefined
       const { merged, shouldCancelAutoProbe } = mergeReasoningForSave(model, stored, saveOptions)
-      if (shouldCancelAutoProbe) autoProbe.cancel(merged.id)
       const next = withStoredLearnedWindow(merged, stored)
       if (idx >= 0) models[idx] = next
       else models.push(next)
       saveModelConfigs(models)
+      if (shouldCancelAutoProbe) autoProbe.cancel(merged.id)
       return { success: true }
     } catch (error) {
       return settingsFailure(error)
@@ -324,7 +370,6 @@ export function registerLLMController(options?: LLMControllerOptions) {
   })
 
   handle('llm:delete-model', async (_event, modelId: string) => {
-    autoProbe.cancel(modelId)
     let originalConfig: GlobalConfig | undefined
     let configChanged = false
     try {
@@ -370,6 +415,7 @@ export function registerLLMController(options?: LLMControllerOptions) {
         }
         throw error
       }
+      autoProbe.cancel(modelId)
       return {
         success: true,
         defaultModelId: nextConfig.defaultModelId,
@@ -512,7 +558,7 @@ export function registerLLMController(options?: LLMControllerOptions) {
       sender?.once?.('destroyed', onDestroyed)
     }
     try {
-      return await probeOpenAIReasoning(model, controller.signal)
+      return await probe(model, controller.signal)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       return {

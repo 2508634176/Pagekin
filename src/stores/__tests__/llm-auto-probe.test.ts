@@ -96,7 +96,12 @@ describe('useLLMStore auto reasoning probe', () => {
     })
   })
 
-  it('passes only one argument to llm:save-model unless clearReasoningMapping is true', async () => {
+  it('forwards clearReasoningMapping only when requested and clears stale probed state', async () => {
+    useLLMStore.setState({
+      autoProbeStates: {
+        m1: { runId: 1, phase: 'probed' },
+      },
+    })
     mocks.invoke.mockImplementation(async (channel: string) => {
       if (channel === 'llm:save-model') return { success: true }
       if (channel === 'llm:list-models') return [customModel('m1')]
@@ -104,10 +109,22 @@ describe('useLLMStore auto reasoning probe', () => {
     })
     const model = customModel('m1')
     expect(await useLLMStore.getState().saveModel(model)).toBe(true)
-    expect(mocks.invoke).toHaveBeenNthCalledWith(1, 'llm:save-model', model)
+    expect(mocks.invoke).toHaveBeenCalledWith('llm:save-model', model)
+    expect(useLLMStore.getState().autoProbeStates.m1).toEqual({ runId: 1, phase: 'probed' })
 
     expect(await useLLMStore.getState().saveModel(model, { clearReasoningMapping: true })).toBe(true)
-    expect(mocks.invoke).toHaveBeenNthCalledWith(3, 'llm:save-model', model, { clearReasoningMapping: true })
+    expect(mocks.invoke).toHaveBeenCalledWith('llm:save-model', model, { clearReasoningMapping: true })
+    expect(useLLMStore.getState().autoProbeStates.m1).toBeUndefined()
+  })
+
+  it('swallows loadModels rejection triggered by a terminal auto-probe event', async () => {
+    mocks.invoke.mockRejectedValueOnce(new Error('list failed'))
+    const stop = followAutoReasoningProbe()
+    mocks.listener!({ modelId: 'm1', phase: 'probed', runId: 1 })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(useLLMStore.getState().autoProbeStates.m1).toEqual({ runId: 1, phase: 'probed' })
+    stop()
   })
 
   it('does not optimistically enter running and swallows startAutoReasoningProbe errors', async () => {

@@ -1,24 +1,18 @@
 import type { ModelProfile } from '../../../shared/ipc-channels'
 import { resolveModelProfileReasoningSource } from '../../../shared/provider-presets'
-import { resolveReasoningPolicy } from '../../../shared/reasoning-policy'
+import { isAutoProbeCoverageComplete } from '../../../shared/reasoning-auto-probe'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
-import { useProjectStore } from '../../../stores/project-store'
 import { Notice } from '../../ui/Notice'
-
-const AUTO_PROBE_STAGES = ['drafting', 'planning', 'review', 'extraction'] as const
 
 export default function ModelConnectedNotice({ model }: { model: ModelProfile }) {
   const text = useLocaleStore(s => s.text)
   const autoProbePhase = useLLMStore(s => s.autoProbeStates[model.id]?.phase)
-  const creativeStrategy = useProjectStore(s => s.currentProject?.novelConfig.creativeStrategy ?? 'auto')
   const name = model.name || model.modelName
 
   const isRunning = autoProbePhase === 'running'
   const showProbed = autoProbePhase === 'probed' && resolveModelProfileReasoningSource(model) === 'probed'
-  const fullCoverage = showProbed && AUTO_PROBE_STAGES.every(
-    stage => resolveReasoningPolicy({ model, creativeStrategy, stage }).status !== 'unsupported',
-  )
+  const fullCoverage = showProbed && isAutoProbeCoverageComplete(model)
 
   return (
     <Notice tone="ok" title={text(`「${name}」已连通`, `“${name}” is connected`, `「${name}」に接続できました`)}>

@@ -112,6 +112,14 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
       : await ipc.invoke('llm:save-model', model)
     if (result.success) {
       await get().loadModels()
+      if (options?.clearReasoningMapping === true) {
+        set(state => {
+          if (!Object.hasOwn(state.autoProbeStates, model.id)) return state
+          const next = { ...state.autoProbeStates }
+          delete next[model.id]
+          return { autoProbeStates: next }
+        })
+      }
     } else {
       const { text } = useLocaleStore.getState()
       alertError(failureText(currentInterfaceLocale(), titledFallback(note('保存模型失败', 'Could not save the model.', 'モデルを保存できませんでした。'), resultFailure(result))), {
@@ -243,7 +251,7 @@ function applyAutoReasoningProbeEvent(event: ReasoningAutoProbeEvent): void {
     },
   }))
   if (event.phase !== 'running') {
-    void useLLMStore.getState().loadModels()
+    void useLLMStore.getState().loadModels().catch(() => {})
   }
 }
 

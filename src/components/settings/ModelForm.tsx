@@ -438,6 +438,17 @@ export function ModelForm({
     return flight
   }
 
+  const saveDraft = (draft: ModelProfile | null, connected: boolean) => {
+    if (!draft) return
+    onSave(
+      draft,
+      connected,
+      reasoningCleared.current && draft.reasoningMapping === undefined
+        ? { clearReasoningMapping: true }
+        : undefined,
+    )
+  }
+
   const handleSave = async () => {
     if (!await confirmSave(model)) return
     if (!testPassed.current) {
@@ -451,10 +462,8 @@ export function ModelForm({
       }
     }
     setSaveStep(null)
-    const tested = latestModel.current
-    if (tested && !useSettingsLeave.getState().pending) {
-      if (reasoningCleared.current) onSave(tested, true, { clearReasoningMapping: true })
-      else onSave(tested, true)
+    if (!useSettingsLeave.getState().pending) {
+      saveDraft(latestModel.current, true)
     }
   }
 
@@ -833,7 +842,7 @@ export function ModelForm({
           actions={saveStep === 'blocked' && !test.success && (
             <>
               {failedAction(test)}
-              <Button variant="text" size="sm" disabled={saving} onClick={() => reasoningCleared.current ? onSave(model, false, { clearReasoningMapping: true }) : onSave(model, false)}>{text('仍然保存', 'Save anyway', 'このまま保存')}</Button>
+              <Button variant="text" size="sm" disabled={saving} onClick={() => saveDraft(latestModel.current, false)}>{text('仍然保存', 'Save anyway', 'このまま保存')}</Button>
             </>
           )}
         />

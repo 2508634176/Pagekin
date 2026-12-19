@@ -18,7 +18,7 @@ import { VisibleStreamFilter } from './visible-stream'
 const PROBE_MAX_TOKENS = 512
 const CLOUD_CALL_TIMEOUT_MS = 25_000
 const LOCAL_CALL_TIMEOUT_MS = 45_000
-const TOTAL_DEADLINE_MS = 90_000
+export const REASONING_PROBE_TOTAL_DEADLINE_MS = 90_000
 const BASELINE_EARLY_ABORT_CHARS = 1_200
 const OFF_EARLY_ABORT_CHARS = 200
 const UNOBSERVABLE_TTFT_MS = 8_000
@@ -517,7 +517,7 @@ export async function probeOpenAIReasoning(
   )
 
   const callTimeoutMs = isLocalModelEndpoint(model) ? LOCAL_CALL_TIMEOUT_MS : CLOUD_CALL_TIMEOUT_MS
-  const deadlineAt = Date.now() + TOTAL_DEADLINE_MS
+  const deadlineAt = Date.now() + REASONING_PROBE_TOTAL_DEADLINE_MS
 
   const baselineCall = await runProbeCall(
     model,
