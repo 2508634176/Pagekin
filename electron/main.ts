@@ -256,7 +256,8 @@ app.whenReady().then(async () => {
     return
   }
   applySavedNetworkProxy()
-  registerIPCHandlers()
+  const { cancelAllAutoProbes } = registerIPCHandlers()
+  app.on('before-quit', cancelAllAutoProbes)
   registerMCPHandlers()
   startupHasSettled = true
   createWindow()

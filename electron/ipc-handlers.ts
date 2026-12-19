@@ -50,7 +50,8 @@ export function registerIPCHandlers() {
   registerCloudBackupController()
   registerFSController()
   registerExternalFileGrantController()
-  registerGenerationController(registerLLMController())
+  const llm = registerLLMController()
+  registerGenerationController(llm)
   registerDatabaseController()
   registerCharacterAvatarController({
     resolveService(_event, context) {
@@ -72,4 +73,5 @@ export function registerIPCHandlers() {
   registerImportController()
 
   console.log('[AI Novel IPC] 所有 Controller 已注册完成')
+  return { cancelAllAutoProbes: () => { llm?.cancelAllAutoProbes() } }
 }

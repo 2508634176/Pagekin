@@ -1,0 +1,173 @@
+import type { ModelProfile } from '../../src/shared/ipc-channels'
+import {
+  applyAutoProbeResultToStoredModel,
+  isAutoReasoningProbeEligible,
+  resolveAutoProbeFingerprint,
+} from '../../src/shared/reasoning-auto-probe'
+import type {
+  ReasoningAutoProbeEvent,
+  ReasoningAutoProbePhase,
+  ReasoningMappingFingerprint,
+  ReasoningProbeResult,
+} from '../../src/shared/reasoning-types'
+import { withoutKeys } from './provider-http-failure'
+
+const DEFAULT_SAFETY_TIMEOUT_MS = 100_000
+
+export interface AutoReasoningProbeCoordinatorOptions {
+  loadModelsForUpdate: () => ModelProfile[]
+  saveModels: (models: ModelProfile[]) => void
+  probe: (model: ModelProfile, signal: AbortSignal) => Promise<ReasoningProbeResult>
+  emit: (event: ReasoningAutoProbeEvent) => void
+  now?: () => string
+  timeoutMs?: number
+  reportError?: (message: string) => void
+}
+
+export interface AutoReasoningProbeCoordinator {
+  schedule: (modelId: string) => { started: boolean }
+  cancel: (modelId: string) => void
+  cancelAll: () => void
+}
+
+interface ActiveRun {
+  controller: AbortController
+  fingerprint: ReasoningMappingFingerprint
+  runId: number
+  finished: boolean
+}
+
+function sameFingerprint(a: ReasoningMappingFingerprint, b: ReasoningMappingFingerprint): boolean {
+  return a.protocol === b.protocol
+    && a.requestUrl === b.requestUrl
+    && a.modelName === b.modelName
+}
+
+function sanitizeErrorSummary(error: unknown, model?: ModelProfile): string {
+  const name = error instanceof Error && error.name ? error.name : 'Error'
+  const rawCode = (error as { code?: unknown } | null)?.code
+  const summary = typeof rawCode === 'string' && /^[A-Z0-9_]+$/u.test(rawCode) ? `${name}:${rawCode}` : name
+  return model ? withoutKeys(summary, model) : summary
+}
+
+export function createAutoReasoningProbeCoordinator(
+  options: AutoReasoningProbeCoordinatorOptions,
+): AutoReasoningProbeCoordinator {
+  const {
+    loadModelsForUpdate,
+    saveModels,
+    probe,
+    emit,
+    now,
+    timeoutMs = DEFAULT_SAFETY_TIMEOUT_MS,
+    reportError = message => console.error(message),
+  } = options
+  const active = new Map<string, ActiveRun>()
+  let nextRunId = 1
+
+  const emitSafely = (event: ReasoningAutoProbeEvent) => {
+    try {
+      emit(event)
+    } catch {
+      return
+    }
+  }
+
+  const logError = (error: unknown, model?: ModelProfile) => {
+    try {
+      reportError(`[AI Novel Writer] 自动思考控制探测未完成: ${sanitizeErrorSummary(error, model)}`)
+    } catch {
+      return
+    }
+  }
+
+  const finish = (modelId: string, run: ActiveRun, phase: ReasoningAutoProbePhase) => {
+    if (run.finished) return
+    run.finished = true
+    if (active.get(modelId)?.runId === run.runId) {
+      active.delete(modelId)
+      emitSafely({ modelId, phase, runId: run.runId })
+    }
+  }
+
+  const cancel = (modelId: string) => {
+    const existing = active.get(modelId)
+    if (!existing) return
+    existing.controller.abort()
+    finish(modelId, existing, 'settled')
+  }
+
+  const cancelAll = () => {
+    for (const modelId of [...active.keys()]) {
+      cancel(modelId)
+    }
+  }
+
+  const schedule = (modelId: string): { started: boolean } => {
+    if (typeof modelId !== 'string' || modelId.trim().length === 0) return { started: false }
+    let stored: ModelProfile | undefined
+    try {
+      stored = loadModelsForUpdate().find(model => model.id === modelId)
+    } catch (error) {
+      logError(error)
+      return { started: false }
+    }
+    if (!stored || !isAutoReasoningProbeEligible(stored)) {
+      cancel(modelId)
+      return { started: false }
+    }
+    const fingerprint = resolveAutoProbeFingerprint(stored)
+    if (!fingerprint) {
+      cancel(modelId)
+      return { started: false }
+    }
+    const existing = active.get(modelId)
+    if (existing) {
+      if (sameFingerprint(existing.fingerprint, fingerprint)) return { started: false }
+      cancel(modelId)
+    }
+
+    const runId = nextRunId++
+    const controller = new AbortController()
+    const run: ActiveRun = { controller, fingerprint, runId, finished: false }
+    active.set(modelId, run)
+    emitSafely({ modelId, phase: 'running', runId })
+    if (run.finished) return { started: false }
+
+    const snapshot = structuredClone(stored)
+    const timer = setTimeout(() => { controller.abort() }, timeoutMs)
+    timer.unref?.()
+
+    void (async () => {
+      let phase: ReasoningAutoProbePhase = 'settled'
+      try {
+        const result = await probe(snapshot, controller.signal)
+        if (run.finished || controller.signal.aborted || active.get(modelId)?.runId !== runId) return
+        const models = loadModelsForUpdate()
+        const idx = models.findIndex(model => model.id === modelId)
+        if (idx < 0) return
+        const updated = applyAutoProbeResultToStoredModel(models[idx], fingerprint, result, now)
+        if (!updated) return
+        models[idx] = updated
+        saveModels(models)
+        if (
+          result.status === 'probed'
+          || result.status === 'non-reasoning'
+          || result.status === 'uncontrollable'
+          || result.status === 'unobservable'
+        ) {
+          phase = result.status
+        }
+      } catch (error) {
+        if (!run.finished) logError(error, snapshot)
+      } finally {
+        clearTimeout(timer)
+        finish(modelId, run, phase)
+      }
+    })()
+
+    return { started: true }
+  }
+
+  return { schedule, cancel, cancelAll }
+}
