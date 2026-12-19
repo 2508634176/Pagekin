@@ -13,7 +13,6 @@ interface AiNovelInvokeApi {
 function getAiNovelApi(): AiNovelInvokeApi {
   const api = (window as unknown as { aiNovelAPI?: AiNovelInvokeApi }).aiNovelAPI
   // i18n-exempt: 只在 Electron 以外（单元测试、纯浏览器调试）出现，作者用的桌面应用总有 aiNovelAPI
-  // i18n-exempt: 只在 Electron 以外（单元测试、纯浏览器调试）出现，作者用的桌面应用总有 aiNovelAPI
   if (!api) throw new Error('不在 Electron 环境中，无法提交定稿')
   return api
 }

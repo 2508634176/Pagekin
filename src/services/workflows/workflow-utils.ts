@@ -1,6 +1,6 @@
 import type { StepCallbacks, WorkflowContext } from '../../stores/workflow-store'
-import type { AllInvokeChannels, InvokeChannel, ProjectSessionContext } from '../../shared/ipc-channels'
-import { ipc } from '../ipc-client'
+import type { AllInvokeChannels, ProjectSessionContext } from '../../shared/ipc-channels'
+import { ipc, type ProjectScopedInvokeChannel } from '../ipc-client'
 import { copyLocale, errorLocaleForRun, localize } from '../../i18n/core'
 import { authorError, displayedErrorMessage, errorCodeOf, failureText, reasonOf, resultFailure, titledFallback } from '../../i18n/app-errors'
 import { authorOwned, note, type Failure } from '../../shared/failure'
@@ -20,7 +20,7 @@ export function finalizationStepErrorMessage(
     || displayedErrorMessage(locale, error)
 }
 
-function invokeForProjectSession<C extends InvokeChannel>(
+function invokeForProjectSession<C extends ProjectScopedInvokeChannel>(
   projectSession: ProjectSessionContext | undefined,
   channel: C,
   ...args: AllInvokeChannels[C]['args']
