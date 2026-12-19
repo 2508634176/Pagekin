@@ -6,6 +6,7 @@ import { resolveAutoProbeFingerprint } from '../../../../shared/reasoning-auto-p
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useProjectStore } from '../../../../stores/project-store'
+import { useModelSection } from '../../../settings/use-model-section'
 import ModelConnectedNotice from '../ModelConnectedNotice'
 import ModelProfileList from '../ModelProfileList'
 import ModelsSection from '../ModelsSection'
@@ -158,5 +159,41 @@ describe('auto reasoning probe UI', () => {
     const saveCall = calls.find(call => call.channel === 'llm:save-model')!
     expect(saveCall.args[1]).toEqual({ clearReasoningMapping: true })
     expect(calls.some(call => call.channel === 'llm:auto-probe-reasoning')).toBe(false)
+  })
+
+  it('starts auto probe after save succeeds even when setting the first model as default fails', async () => {
+    const previous = useLLMStore.getState()
+    const startAutoReasoningProbe = vi.fn(async () => {})
+    const saveModel = vi.fn(async (model: ModelProfile) => {
+      useLLMStore.setState({ models: [model] })
+      return true
+    })
+    const setDefaultModel = vi.fn(async () => false)
+    useLLMStore.setState({
+      models: [],
+      defaultModelId: null,
+      saveModel,
+      setDefaultModel,
+      startAutoReasoningProbe,
+    })
+    let saveRef: ((model: ModelProfile, connected: boolean) => Promise<void>) | undefined
+    const Harness = () => {
+      const section = useModelSection(['generation'])
+      saveRef = section.save
+      return null
+    }
+    try {
+      await render(<Harness />)
+      await act(async () => { await saveRef!(customModel(), true) })
+      expect(saveModel).toHaveBeenCalledTimes(1)
+      expect(setDefaultModel).toHaveBeenCalledWith('m1')
+      expect(startAutoReasoningProbe).toHaveBeenCalledWith('m1')
+    } finally {
+      useLLMStore.setState({
+        saveModel: previous.saveModel,
+        setDefaultModel: previous.setDefaultModel,
+        startAutoReasoningProbe: previous.startAutoReasoningProbe,
+      })
+    }
   })
 })

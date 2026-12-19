@@ -319,4 +319,34 @@ describe('llm-controller auto reasoning probe', () => {
     expect(stored().name).toBe('Clean')
     expect(stored().reasoningAutoProbe).toBeUndefined()
   })
+
+  it('forwards isModelInGeneration and exposes flushDeferredAutoProbes', async () => {
+    const base = modelProfile()
+    const fp = resolveAutoProbeFingerprint(base)!
+    const events: ReasoningAutoProbeEvent[] = []
+    let inGeneration = true
+    const controller = registerLLMController({
+      emitAutoProbe: e => events.push(e),
+      isModelInGeneration: modelId => modelId === 'm1' && inGeneration,
+      probe: async () => ({
+        status: 'probed',
+        attempts: [],
+        mapping: LOW_MAPPING,
+        provenance: { source: 'probed', probedFor: fp, probedAt: '2026-12-19T00:00:00.000Z' },
+      }),
+    })
+
+    expect(await call('llm:auto-probe-reasoning', 'm1')).toEqual({ started: true })
+    await vi.waitFor(() => expect(events).toHaveLength(2))
+    expect(events.map(e => e.phase)).toEqual(['running', 'settled'])
+    expect(stored().reasoningMapping).toBeUndefined()
+
+    controller.flushDeferredAutoProbes()
+    expect(stored().reasoningMapping).toBeUndefined()
+
+    inGeneration = false
+    controller.flushDeferredAutoProbes()
+    expect(stored().reasoningMapping).toEqual(LOW_MAPPING)
+    expect(events.at(-1)?.phase).toBe('probed')
+  })
 })

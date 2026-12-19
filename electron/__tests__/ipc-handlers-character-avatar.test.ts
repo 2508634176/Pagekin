@@ -44,7 +44,7 @@ vi.mock('../controllers/project-archive-controller', () => ({ registerProjectArc
 vi.mock('../controllers/cloud-backup-controller', () => ({ registerCloudBackupController: vi.fn() }))
 vi.mock('../controllers/fs-controller', () => ({ registerFSController: vi.fn() }))
 vi.mock('../controllers/llm-controller', () => ({ registerLLMController: vi.fn() }))
-vi.mock('../controllers/generation-controller', () => ({ registerGenerationController: vi.fn() }))
+vi.mock('../controllers/generation-controller', () => ({ registerGenerationController: vi.fn(), hasActiveGenerationForModel: vi.fn(() => false) }))
 vi.mock('../controllers/db-controller', () => ({ registerDatabaseController: vi.fn() }))
 vi.mock('../controllers/kb-controller', () => ({ registerKBController: vi.fn() }))
 vi.mock('../controllers/import-controller', () => ({ registerImportController: vi.fn() }))

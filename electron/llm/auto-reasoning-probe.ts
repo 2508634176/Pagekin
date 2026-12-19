@@ -22,6 +22,7 @@ export interface AutoReasoningProbeCoordinatorOptions {
   saveModels: (models: ModelProfile[]) => void
   probe: (model: ModelProfile, signal: AbortSignal) => Promise<ReasoningProbeResult>
   emit: (event: ReasoningAutoProbeEvent) => void
+  isModelInGeneration?: (modelId: string) => boolean
   now?: () => string
   timeoutMs?: number
   reportError?: (message: string) => void
@@ -31,6 +32,7 @@ export interface AutoReasoningProbeCoordinator {
   schedule: (modelId: string) => { started: boolean }
   cancel: (modelId: string) => void
   cancelAll: () => void
+  flushDeferred: () => void
 }
 
 interface ActiveRun {
@@ -55,11 +57,13 @@ export function createAutoReasoningProbeCoordinator(
     saveModels,
     probe,
     emit,
+    isModelInGeneration = () => false,
     now,
     timeoutMs = DEFAULT_SAFETY_TIMEOUT_MS,
     reportError = message => console.error(message),
   } = options
   const active = new Map<string, ActiveRun>()
+  const deferred = new Map<string, { fingerprint: ReasoningMappingFingerprint; result: ReasoningProbeResult }>()
   let nextRunId = 1
 
   const emitSafely = (event: ReasoningAutoProbeEvent) => {
@@ -87,7 +91,23 @@ export function createAutoReasoningProbeCoordinator(
     }
   }
 
+  const persistProbeResult = (
+    modelId: string,
+    fingerprint: ReasoningMappingFingerprint,
+    result: ReasoningProbeResult,
+  ): boolean => {
+    const models = loadModelsForUpdate()
+    const idx = models.findIndex(model => model.id === modelId)
+    if (idx < 0) return false
+    const updated = applyAutoProbeResultToStoredModel(models[idx], fingerprint, result, now)
+    if (!updated) return false
+    models[idx] = updated
+    saveModels(models)
+    return true
+  }
+
   const cancel = (modelId: string) => {
+    deferred.delete(modelId)
     const existing = active.get(modelId)
     if (!existing) return
     existing.controller.abort()
@@ -95,8 +115,23 @@ export function createAutoReasoningProbeCoordinator(
   }
 
   const cancelAll = () => {
+    deferred.clear()
     for (const modelId of [...active.keys()]) {
       cancel(modelId)
+    }
+  }
+
+  const flushDeferred = () => {
+    for (const [modelId, entry] of [...deferred.entries()]) {
+      if (isModelInGeneration(modelId)) continue
+      deferred.delete(modelId)
+      try {
+        if (persistProbeResult(modelId, entry.fingerprint, entry.result)) {
+          emitSafely({ modelId, phase: 'probed', runId: nextRunId++ })
+        }
+      } catch (error) {
+        logError(error)
+      }
     }
   }
 
@@ -117,6 +152,11 @@ export function createAutoReasoningProbeCoordinator(
     if (!fingerprint) {
       cancel(modelId)
       return { started: false }
+    }
+    const deferredEntry = deferred.get(modelId)
+    if (deferredEntry) {
+      if (sameReasoningFingerprint(deferredEntry.fingerprint, fingerprint)) return { started: false }
+      deferred.delete(modelId)
     }
     const existing = active.get(modelId)
     if (existing) {
@@ -150,13 +190,12 @@ export function createAutoReasoningProbeCoordinator(
       try {
         const result = await probe(snapshot, controller.signal)
         if (run.finished || controller.signal.aborted || active.get(modelId)?.runId !== runId) return
-        const models = loadModelsForUpdate()
-        const idx = models.findIndex(model => model.id === modelId)
-        if (idx < 0) return
-        const updated = applyAutoProbeResultToStoredModel(models[idx], fingerprint, result, now)
-        if (!updated) return
-        models[idx] = updated
-        saveModels(models)
+        if (result.status === 'probed' && isModelInGeneration(modelId)) {
+          deferred.set(modelId, { fingerprint, result })
+          phase = 'settled'
+          return
+        }
+        if (!persistProbeResult(modelId, fingerprint, result)) return
         if (result.status === 'probed' || isTerminalAutoProbeStatus(result.status)) {
           phase = result.status
         }
@@ -171,5 +210,5 @@ export function createAutoReasoningProbeCoordinator(
     return { started: true }
   }
 
-  return { schedule, cancel, cancelAll }
+  return { schedule, cancel, cancelAll, flushDeferred }
 }

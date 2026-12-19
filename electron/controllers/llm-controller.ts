@@ -258,6 +258,7 @@ function defaultEmitAutoProbe(event: ReasoningAutoProbeEvent): void {
 export interface LLMControllerOptions {
   emitAutoProbe?: (event: ReasoningAutoProbeEvent) => void
   probe?: typeof probeOpenAIReasoning
+  isModelInGeneration?: (modelId: string) => boolean
 }
 
 function rememberContextWindow(snapshot: ModelProfile, windowTokens: number): void {
@@ -321,6 +322,7 @@ export function registerLLMController(options?: LLMControllerOptions) {
     saveModels: saveModelConfigs,
     probe,
     emit: options?.emitAutoProbe ?? defaultEmitAutoProbe,
+    isModelInGeneration: options?.isModelInGeneration,
   })
 
   handle('llm:list-models', async () => loadModelConfigs())
@@ -588,5 +590,11 @@ export function registerLLMController(options?: LLMControllerOptions) {
     return autoProbe.schedule(modelId)
   })
 
-  return { modelExecutionLeases, loadModel: getModelConfig, rememberContextWindow, cancelAllAutoProbes: autoProbe.cancelAll }
+  return {
+    modelExecutionLeases,
+    loadModel: getModelConfig,
+    rememberContextWindow,
+    cancelAllAutoProbes: autoProbe.cancelAll,
+    flushDeferredAutoProbes: () => autoProbe.flushDeferred(),
+  }
 }

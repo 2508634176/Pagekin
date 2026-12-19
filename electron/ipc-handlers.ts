@@ -7,7 +7,7 @@ import { registerProjectArchiveController } from './controllers/project-archive-
 import { registerCloudBackupController } from './controllers/cloud-backup-controller'
 import { registerFSController } from './controllers/fs-controller'
 import { registerLLMController } from './controllers/llm-controller'
-import { registerGenerationController } from './controllers/generation-controller'
+import { hasActiveGenerationForModel, registerGenerationController } from './controllers/generation-controller'
 import { registerDatabaseController } from './controllers/db-controller'
 import { registerKBController } from './controllers/kb-controller'
 import { registerImportController } from './controllers/import-controller'
@@ -50,7 +50,7 @@ export function registerIPCHandlers() {
   registerCloudBackupController()
   registerFSController()
   registerExternalFileGrantController()
-  const llm = registerLLMController()
+  const llm = registerLLMController({ isModelInGeneration: hasActiveGenerationForModel })
   registerGenerationController(llm)
   registerDatabaseController()
   registerCharacterAvatarController({

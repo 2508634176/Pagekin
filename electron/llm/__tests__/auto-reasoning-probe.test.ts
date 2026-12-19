@@ -235,4 +235,101 @@ describe('createAutoReasoningProbeCoordinator', () => {
     expect(signals.every(signal => signal.aborted)).toBe(true)
     expect(events.filter(event => event.phase === 'settled')).toHaveLength(2)
   })
+
+  it('defers probed write while model is in generation, deduplicates schedule, and flushes via CAS when idle', async () => {
+    let models = [modelProfile()]
+    let inGeneration = true
+    const events: ReasoningAutoProbeEvent[] = []
+    const fp = resolveAutoProbeFingerprint(models[0])!
+    const probe = vi.fn(async (): Promise<ReasoningProbeResult> => ({
+      status: 'probed',
+      attempts: [],
+      mapping: LOW_MAPPING,
+      provenance: { source: 'probed', probedFor: fp, probedAt: '2026-12-19T00:00:00.000Z' },
+    }))
+    const saveModels = vi.fn((next: ModelProfile[]) => { models = structuredClone(next) })
+    const coordinator = createAutoReasoningProbeCoordinator({
+      loadModelsForUpdate: () => structuredClone(models),
+      saveModels,
+      probe,
+      emit: event => events.push(event),
+      isModelInGeneration: modelId => modelId === 'm1' && inGeneration,
+      reportError: vi.fn(),
+    })
+
+    expect(coordinator.schedule('m1')).toEqual({ started: true })
+    await vi.waitFor(() => expect(events).toHaveLength(2))
+    expect(events).toEqual([
+      { modelId: 'm1', phase: 'running', runId: 1 },
+      { modelId: 'm1', phase: 'settled', runId: 1 },
+    ])
+    expect(saveModels).not.toHaveBeenCalled()
+    expect(models[0].reasoningMapping).toBeUndefined()
+    expect(coordinator.schedule('m1')).toEqual({ started: false })
+    expect(probe).toHaveBeenCalledTimes(1)
+
+    coordinator.flushDeferred()
+    expect(saveModels).not.toHaveBeenCalled()
+
+    inGeneration = false
+    coordinator.flushDeferred()
+    expect(saveModels).toHaveBeenCalledTimes(1)
+    expect(models[0].reasoningMapping).toEqual(LOW_MAPPING)
+    expect(events[2]).toEqual({ modelId: 'm1', phase: 'probed', runId: 2 })
+
+    coordinator.flushDeferred()
+    expect(saveModels).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops deferred probed result on cancel so flushDeferred does not write it', async () => {
+    let models = [modelProfile()]
+    let inGeneration = true
+    const events: ReasoningAutoProbeEvent[] = []
+    const fp = resolveAutoProbeFingerprint(models[0])!
+    const saveModels = vi.fn((next: ModelProfile[]) => { models = structuredClone(next) })
+    const coordinator = createAutoReasoningProbeCoordinator({
+      loadModelsForUpdate: () => structuredClone(models),
+      saveModels,
+      probe: async () => ({
+        status: 'probed',
+        attempts: [],
+        mapping: LOW_MAPPING,
+        provenance: { source: 'probed', probedFor: fp, probedAt: '2026-12-19T00:00:00.000Z' },
+      }),
+      emit: event => events.push(event),
+      isModelInGeneration: () => inGeneration,
+      reportError: vi.fn(),
+    })
+
+    expect(coordinator.schedule('m1')).toEqual({ started: true })
+    await vi.waitFor(() => expect(events).toHaveLength(2))
+    coordinator.cancel('m1')
+    inGeneration = false
+    coordinator.flushDeferred()
+    expect(saveModels).not.toHaveBeenCalled()
+    expect(models[0].reasoningMapping).toBeUndefined()
+  })
+
+  it('persists negative terminal status immediately even while model is in generation', async () => {
+    let models = [modelProfile()]
+    const events: ReasoningAutoProbeEvent[] = []
+    const saveModels = vi.fn((next: ModelProfile[]) => { models = structuredClone(next) })
+    const coordinator = createAutoReasoningProbeCoordinator({
+      loadModelsForUpdate: () => structuredClone(models),
+      saveModels,
+      probe: async () => ({ status: 'uncontrollable', attempts: [] }),
+      emit: event => events.push(event),
+      isModelInGeneration: () => true,
+      reportError: vi.fn(),
+    })
+
+    expect(coordinator.schedule('m1')).toEqual({ started: true })
+    await vi.waitFor(() => expect(events).toHaveLength(2))
+    expect(events).toEqual([
+      { modelId: 'm1', phase: 'running', runId: 1 },
+      { modelId: 'm1', phase: 'uncontrollable', runId: 1 },
+    ])
+    expect(saveModels).toHaveBeenCalledTimes(1)
+    expect(models[0].reasoningAutoProbe?.status).toBe('uncontrollable')
+  })
 })

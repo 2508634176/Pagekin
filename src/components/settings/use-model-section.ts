@@ -75,11 +75,8 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
     setSaving(true)
     try {
       const previous = models.find(item => item.id === model.id)
-      const savedOk = await saveModel(model, options)
+      const savedOk = options ? await saveModel(model, options) : await saveModel(model)
       if (!savedOk) return
-      if (filtered.length === 0 && !await setDefault(model.id)) return
-      setEditingModel(null)
-      setSaved({ modelId: model.id, connected })
       const willAutoProbe = connected && options?.clearReasoningMapping !== true && isAutoReasoningProbeEligible(model)
       if (willAutoProbe) {
         void useLLMStore.getState().startAutoReasoningProbe(model.id)
@@ -97,6 +94,9 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
           })
         }
       }
+      if (filtered.length === 0 && !await setDefault(model.id)) return
+      setEditingModel(null)
+      setSaved({ modelId: model.id, connected })
     } catch (error) {
       const { text } = useLocaleStore.getState()
       void alertError(displayedErrorMessage(currentInterfaceLocale(), error), { title: text('模型设置保存失败', 'Model settings could not be saved', 'モデル設定を保存できませんでした。') })

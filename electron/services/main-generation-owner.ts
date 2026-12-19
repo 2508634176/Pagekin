@@ -1895,6 +1895,27 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       volatileReceipts.delete(artifact.attemptId)
       return viewOf(run)
     },
+    hasActiveRunForModel: (modelId: string): boolean => {
+      if (closed || !deps.database.open) return false
+      const activeRow = deps.database.prepare(
+        "SELECT 1 FROM generation_runs r JOIN generation_roots g ON g.root_action_id=r.root_action_id WHERE r.status = 'running' AND json_valid(g.action_json) = 1 AND json_extract(g.action_json, '$.status') = 'active' AND json_valid(r.binding_json) = 1 AND json_extract(r.binding_json, '$.sourceManifest.modelReceipt.modelId') = ? LIMIT 1",
+      ).get(modelId)
+      if (activeRow) return true
+      for (const key of pending.keys()) {
+        try {
+          const parsed = JSON.parse(key) as unknown
+          const runId = Array.isArray(parsed) && typeof parsed[0] === 'string' ? parsed[0] : undefined
+          if (!runId) continue
+          const row = deps.database.prepare(
+            "SELECT 1 FROM generation_runs WHERE run_id = ? AND json_valid(binding_json) = 1 AND json_extract(binding_json, '$.sourceManifest.modelReceipt.modelId') = ? LIMIT 1",
+          ).get(runId, modelId)
+          if (row) return true
+        } catch {
+          continue
+        }
+      }
+      return false
+    },
     suspendForProjectClose: () => {
       preparations.clear()
       finalizedCharacters.close()
