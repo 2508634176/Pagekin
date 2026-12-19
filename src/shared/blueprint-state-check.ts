@@ -7,6 +7,7 @@ import {
   knownBeforeWriting, latestNodesBefore,
   type CharacterRelationNode, type CharacterStateNode, type ContinuityNode,
 } from './character-continuity'
+import { isDeathState } from './character-death-state'
 import { characterRosterIdentityKey } from './character-roster'
 import { deathFindingCharacterId, deathFindingKey, exemptedFactKeys, type ConsistencyExemption } from './consistency-preflight'
 import { estimateMaterialTokens } from './generation-owner-contract'
@@ -347,13 +348,13 @@ function coveredByFixedRules(
       const physicalNodes = finding.eventIds
         .map(id => nodeById.get(id))
         .filter((node): node is CharacterStateNode => node !== undefined && node.aspect === 'physicalState' && node.subjectId === subject.subjectId)
-      if (physicalNodes.length > 0) {
-        return physicalNodes.every(node => {
-          const basis = continuityBasis(node)
-          const chapter = basis ? basis.sourceChapter : node.effectiveChapter
-          return exempted.has(deathFindingKey(node.subjectId, chapter)) || exempted.has(deathFindingKey(node.subjectId, node.effectiveChapter))
-        })
-      }
+      if (physicalNodes.length === 0) return false
+      return physicalNodes.every(node => {
+        if (!isDeathState(node.value, node.subjectName)) return false
+        const basis = continuityBasis(node)
+        const chapter = basis ? basis.sourceChapter : node.effectiveChapter
+        return exempted.has(deathFindingKey(node.subjectId, chapter)) || exempted.has(deathFindingKey(node.subjectId, node.effectiveChapter))
+      })
     }
     return exempted.has(deathFindingKey(subject.subjectId, finding.sourceChapter)) || exemptedDeathSubjects.has(subject.subjectId)
   })

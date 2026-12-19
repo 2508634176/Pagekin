@@ -345,6 +345,63 @@ describe('定稿后自动状态检查的蓝图与写章前界面', () => {
     await act(async () => { releaseNextRead([]) })
   })
 
+  it('豁免期间若并发状态刷新被作废，豁免后会补发一次刷新把新到的状态提醒读回来', async () => {
+    const NEW_FINDING: StateFinding = {
+      chapterNumber: 2,
+      eventIds: ['ev-power-1'],
+      subjects: [{ subjectId: 'luzhao', aspect: 'powerLevel' }],
+      sourceChapter: 1,
+      issue: '陆昭在第 1 章已内力全失，第 2 章蓝图仍写他运功破门。',
+      stableFactKeys: ['state:luzhao:powerLevel'],
+    }
+    await renderBlueprint(2)
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).toBeVisible()
+
+    let releaseConcurrent!: (findings: StateFinding[]) => void
+    pendingStateFindings = new Promise<StateFinding[]>(resolve => { releaseConcurrent = resolve })
+    globalEventBus.emit('STATE_CHECK_UPDATED', { projectSession: SESSION })
+    stateFindings = [ITEM_FINDING_CH2, NEW_FINDING]
+    pendingStateFindings = null
+
+    await act(async () => page.getByRole('button', { name: '这是有意安排' }).click())
+    await act(async () => { releaseConcurrent([ITEM_FINDING_CH2]) })
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+    await expect.element(page.getByText(NEW_FINDING.issue)).toBeVisible()
+  })
+
+  it('未保存改动章节的状态提醒被隐藏后，不再在 AI 检查汇总里冒充已有状态覆盖', async () => {
+    latestContinuity = {
+      view: { handle: { projectId: SESSION.projectId, epoch: SESSION.leaseId, rootActionId: 'r-manual', runId: 'ai-manual-1' }, status: 'completed', budgetDiagnostics: [], artifacts: [], candidates: [] },
+      modelId: 'm1',
+      attemptCount: 1,
+      effects: [],
+      sourceStatus: 'current',
+      context: {
+        projectId: SESSION.projectId,
+        kind: 'continuity',
+        input: { kind: 'continuity' },
+        chapters: stored.slice(1).map(continuityCheckChapter),
+        nodes: [continuityCheckNode(ITEM_NODE), continuityCheckNode(OTHER_NODE)],
+      },
+      result: {
+        kind: 'continuity',
+        checkedThroughChapter: 3,
+        droppedFindings: 0,
+        findings: [
+          { chapterNumber: 2, eventIds: ['ev-item-1'], points: [{ issue: '手动查到的重复残纸矛盾。', suggestion: '删掉残纸。' }] },
+        ],
+      },
+    }
+    await renderBlueprint(2)
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).toBeVisible()
+    await act(async () => page.getByRole('button', { name: 'AI 检查' }).click())
+    await expect.element(page.getByText('AI 检查到第 3 章，未发现新的时间线矛盾；已有矛盾已在对应章的状态提醒里显示。')).toBeVisible()
+
+    await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill('临时改写'))
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+    await expect.element(page.getByText('AI 检查到第 3 章，未发现新的时间线矛盾；已有矛盾已在对应章的状态提醒里显示。')).not.toBeInTheDocument()
+  })
+
   it('豁免固定规则死亡提醒后，对应状态检查提醒不会反手弹出', async () => {
     const deadNode: ContinuityNode = {
       eventId: 'ev-dead-1',

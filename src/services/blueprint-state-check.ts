@@ -5,8 +5,10 @@ import { createGraphGeneration } from './graph-generation'
 import { ipc } from './ipc-client'
 import { routeModelId } from './model-routing'
 
-export const readBlueprintStateFindings = (session: ProjectSessionContext): Promise<StateFinding[]> =>
-  ipc.invokeWithProjectSession(session, 'graph-generation:state-findings')
+export async function readBlueprintStateFindings(session: ProjectSessionContext): Promise<StateFinding[]> {
+  const findings = await ipc.invokeWithProjectSession(session, 'graph-generation:state-findings')
+  return Array.isArray(findings) ? findings : []
+}
 
 export async function triggerBlueprintStateCheck(session: ProjectSessionContext, finalizationId: string): Promise<void> {
   const modelId = routeModelId('blueprint-state-check')

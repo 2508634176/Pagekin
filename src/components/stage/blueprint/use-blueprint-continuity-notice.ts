@@ -65,8 +65,12 @@ export function useBlueprintContinuityNotice(projectKey: string) {
 
   const loadStateFindings = useCallback(async (session: ProjectSessionContext) => {
     const request = stateReads.current.begin()
-    const rawFindings = await readBlueprintStateFindings(session).catch((): StateFinding[] => [])
+    const findingsResult = await readBlueprintStateFindings(session)
+      .then(list => ({ ok: true as const, list }))
+      .catch(() => ({ ok: false as const }))
     if (!stateReads.current.isLatest(request) || !isProjectSessionCurrent(session)) return
+    if (!findingsResult.ok) return
+    const rawFindings = findingsResult.list
     if (rawFindings.length === 0) {
       setStateStore(current => current && current.exemptionsLoaded && sameProjectSessionContext(current.session, session)
         ? { ...current, rawFindings: [] }
@@ -75,9 +79,11 @@ export function useBlueprintContinuityNotice(projectKey: string) {
     }
     const [exemptionsResult, nodes] = await Promise.all([
       ipc.invokeWithProjectSession(session, 'db:consistency-exemption-list', session.projectPath)
-        .then(list => ({ ok: true as const, list }))
+        .then(list => (Array.isArray(list) ? { ok: true as const, list } : { ok: false as const }))
         .catch(() => ({ ok: false as const })),
-      ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath).catch((): ContinuityNode[] => []),
+      ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath)
+        .then(list => (Array.isArray(list) ? list : []))
+        .catch((): ContinuityNode[] => []),
     ])
     if (!stateReads.current.isLatest(request) || !isProjectSessionCurrent(session)) return
     setStateStore(current => {
@@ -207,6 +213,7 @@ export function useBlueprintContinuityNotice(projectKey: string) {
             ? { ...entry, findings: entry.findings.filter(item => item.stableFactKey !== finding.stableFactKey) }
             : entry])) })
       }
+      void loadStateFindings(session)
     } finally {
       setBusy(false)
     }
@@ -239,7 +246,10 @@ export function useBlueprintContinuityNotice(projectKey: string) {
         await loadStateFindings(session)
       } else {
         const latest = [...latestChecks.current.values()].filter(entry => sameProjectSessionContext(entry.session, session))
-        await check(session, latest.map(entry => entry.blueprint).filter(blueprint => scope === 'book' || blueprint.chapterNumber === chapterNumber))
+        await Promise.all([
+          loadStateFindings(session),
+          check(session, latest.map(entry => entry.blueprint).filter(blueprint => scope === 'book' || blueprint.chapterNumber === chapterNumber)),
+        ])
       }
     } finally {
       setBusy(false)

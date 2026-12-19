@@ -30,7 +30,7 @@ vi.mock('../../components/ui/Toast', () => ({
   },
 }))
 
-import { triggerBlueprintStateCheck } from '../blueprint-state-check'
+import { readBlueprintStateFindings, triggerBlueprintStateCheck } from '../blueprint-state-check'
 import {
   readConsistencyPreflight,
   revokeFindingExemption,
@@ -759,5 +759,12 @@ describe('状态提醒去重、豁免与重定稿保留', () => {
     await revokeFindingExemption(SESSION, preflightFinding, 'chapter', batchSave.savedKeys)
     expect(store.every(item => item.revoked)).toBe(true)
     expect(filterStateFindingsForPreflight([multi], [], store)).toEqual([multi])
+  })
+
+  it('IPC 返回 undefined 或非数组时安全归空，不抛未捕获异常', async () => {
+    invokeWithProjectSession.mockResolvedValue(undefined)
+    expect(await readBlueprintStateFindings(SESSION)).toEqual([])
+    const preflight = await readConsistencyPreflight(SESSION, [BLUEPRINT_CH2])
+    expect(preflight).toEqual({ findings: [], exemptions: [], statesUnread: true })
   })
 })

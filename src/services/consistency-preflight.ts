@@ -197,7 +197,7 @@ export async function readConsistencyPreflight(
   options: ReadConsistencyPreflightOptions = {},
 ): Promise<ConsistencyPreflightResult> {
   const includeStateFindings = options.includeStateFindings ?? true
-  const [exemptions, hints, storedNodes, pendingRelations, rawStateFindings] = await Promise.all([
+  const [rawExemptions, rawHints, rawStoredNodes, rawPendingRelations, rawStateFindings] = await Promise.all([
     ipc.invokeWithProjectSession(session, 'db:consistency-exemption-list', session.projectPath),
     ipc.invokeWithProjectSession(session, 'db:blueprint-relationship-hints', [...blueprints], session.projectPath)
       .catch((): Record<number, unknown> => ({})),
@@ -209,15 +209,23 @@ export async function readConsistencyPreflight(
       ? readBlueprintStateFindings(session).catch((): StateFinding[] => [])
       : Promise.resolve<StateFinding[]>([]),
   ])
+  const exemptions = Array.isArray(rawExemptions) ? rawExemptions : []
+  const hints = rawHints ?? {}
+  const storedNodes = Array.isArray(rawStoredNodes) ? rawStoredNodes : null
   const nodes = storedNodes ?? []
+  const pendingRelations = Array.isArray(rawPendingRelations) ? rawPendingRelations : []
+  const stateFindingsInput = Array.isArray(rawStateFindings) ? rawStateFindings : []
   const subjects = new Map([
     ...nodes.map(node => [`relation:${node.eventId}`, node.subjectId] as const),
     ...pendingRelations.map(candidate => [pendingRelationFactKey(candidate.candidateKey), candidate.sourceId] as const),
   ])
+  let projectionsUnread = false
   const fixedGroups = await Promise.all(blueprints.map(async blueprint => {
-    const projections = await ipc.invokeWithProjectSession(
+    const rawProjections = await ipc.invokeWithProjectSession(
       session, 'db:continuity-list-before', blueprint.chapterNumber, session.projectPath,
     )
+    const projections = Array.isArray(rawProjections) ? rawProjections : []
+    if (!Array.isArray(rawProjections)) projectionsUnread = true
     const blueprintWithHints = { ...blueprint, relationshipHints: hints[blueprint.chapterNumber] }
     const decorate = (finding: ConsistencyFinding): PreflightFinding => ({
       ...finding,
@@ -225,14 +233,14 @@ export async function readConsistencyPreflight(
       characterId: deathFindingCharacterId(finding.stableFactKey) ?? subjects.get(finding.stableFactKey),
     })
     const visible = findBlueprintContinuityRisks(projections, blueprintWithHints, exemptions, nodes, pendingRelations).map(decorate)
-    const raw = rawStateFindings.length > 0
+    const raw = stateFindingsInput.length > 0
       ? findBlueprintContinuityRisks(projections, blueprintWithHints, [], nodes, pendingRelations).map(decorate)
       : visible
     return { visible, raw }
   }))
   const fixedFindings = fixedGroups.flatMap(group => group.visible)
   const rawFixedFindings = fixedGroups.flatMap(group => group.raw)
-  const stateChapters = new Set(rawStateFindings.map(finding => finding.chapterNumber))
+  const stateChapters = new Set(stateFindingsInput.map(finding => finding.chapterNumber))
   const eligibleChapters = new Set<number>()
   if (stateChapters.size > 0) {
     await Promise.all(blueprints.map(async blueprint => {
@@ -246,10 +254,10 @@ export async function readConsistencyPreflight(
       }
     }))
   }
-  const stateFindings = filterStateFindingsForPreflight(rawStateFindings, rawFixedFindings, exemptions, {
+  const stateFindings = filterStateFindingsForPreflight(stateFindingsInput, rawFixedFindings, exemptions, {
     chapters: eligibleChapters,
     nodes,
   }).map(finding => toPreflightStateFinding(finding, nodes))
   const findings = [...fixedFindings, ...stateFindings].sort((left, right) => left.chapterNumber - right.chapterNumber)
-  return { findings, exemptions, statesUnread: storedNodes === null }
+  return { findings, exemptions, statesUnread: storedNodes === null || projectionsUnread }
 }
