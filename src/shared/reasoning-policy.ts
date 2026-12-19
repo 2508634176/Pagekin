@@ -66,9 +66,11 @@ function providerDirective(
 function closestEffectiveEffort(
   requested: ReasoningEffort,
   mapping: VerifiedReasoningMapping,
+  stage?: GenerationReasoningStage,
 ): { effective: EffectiveReasoningEffort; status: 'mapped' | 'capped' | 'forced' } | null {
   const documentedAlias = mapping.requestAliases?.[requested]
-  if (documentedAlias && mapping.supportedEfforts.includes(documentedAlias)) {
+  if (documentedAlias && mapping.supportedEfforts.includes(documentedAlias)
+    && (stage !== 'extraction' || EFFORT_RANK[documentedAlias] <= EFFORT_RANK.low)) {
     return { effective: documentedAlias, status: 'mapped' }
   }
   if (mapping.supportedEfforts.includes(requested)) {
@@ -77,13 +79,17 @@ function closestEffectiveEffort(
   const supported = [...mapping.supportedEfforts]
     .sort((left, right) => EFFORT_RANK[left] - EFFORT_RANK[right])
   if (supported.length === 0) return null
-  if (requested === 'off') return mapping.adapter === 'gemini-thinking-level' ? { effective: supported[0], status: 'forced' } : null
+  if (requested === 'off') {
+    return (stage === 'extraction' || mapping.adapter === 'gemini-thinking-level')
+      && EFFORT_RANK[supported[0]] <= EFFORT_RANK.low
+      ? { effective: supported[0], status: 'forced' }
+      : null
+  }
 
   const lowerOrEqual = supported.filter(effort => EFFORT_RANK[effort] <= EFFORT_RANK[requested])
-  return {
-    effective: lowerOrEqual.at(-1) ?? supported[0],
-    status: 'capped',
-  }
+  return lowerOrEqual.length > 0
+    ? { effective: lowerOrEqual.at(-1)!, status: 'capped' }
+    : null
 }
 
 export function resolveReasoningPolicy(input: {
@@ -91,13 +97,6 @@ export function resolveReasoningPolicy(input: {
   creativeStrategy?: CreativeStrategy
   stage?: GenerationReasoningStage
 }): ReasoningPolicyResolution {
-  const resolution = resolveStageReasoning(input)
-  return input.stage === 'extraction' && (resolution.status === 'unsupported' || resolution.status === 'forced')
-    ? resolveStageReasoning({ ...input, stage: 'review' })
-    : resolution
-}
-
-function resolveStageReasoning(input: Parameters<typeof resolveReasoningPolicy>[0]): ReasoningPolicyResolution {
   const strategy = CREATIVE_STRATEGIES.includes(input.creativeStrategy as CreativeStrategy)
     ? input.creativeStrategy as CreativeStrategy
     : 'auto'
@@ -112,7 +111,7 @@ function resolveStageReasoning(input: Parameters<typeof resolveReasoningPolicy>[
     : override
   const mapping = resolveModelProfileReasoningMapping(input.model)
   if (!mapping) return { requested, effective: null, status: 'unsupported', source }
-  if (!input.model.reasoningMapping && input.model.modelName === 'Qwen/Qwen3.8-27B'
+  if (!input.model.reasoningMapping && input.model.modelName.trim() === 'Qwen/Qwen3.8-27B'
     && (source !== 'model-override' || requested !== 'medium' && requested !== 'off')) {
     return { requested, effective: null, status: 'unsupported', source }
   }
@@ -125,7 +124,7 @@ function resolveStageReasoning(input: Parameters<typeof resolveReasoningPolicy>[
     }
   }
 
-  const resolved = closestEffectiveEffort(requested, mapping)
+  const resolved = closestEffectiveEffort(requested, mapping, input.stage)
   if (!resolved) return { requested, effective: null, status: 'unsupported', source }
   const directive = providerDirective(mapping, resolved.effective)
   if (!directive) return { requested, effective: null, status: 'unsupported', source }
