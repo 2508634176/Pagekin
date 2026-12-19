@@ -328,4 +328,41 @@ describe('reasoning policy settings', () => {
     )
     expect(novelAiMarkup).not.toContain('探测思考控制')
   })
+
+  it('shows a restrained note when a probed mapping leaves planning or review at provider default', () => {
+    useLocaleStore.setState({ locale: 'zh-CN' })
+    const probedPartial: ModelProfile = {
+      ...grok,
+      provider: 'custom',
+      protocol: 'openai',
+      baseUrl: 'https://custom.example.test/v1',
+      modelName: 'flash-low-only',
+      reasoningOverride: 'auto',
+      reasoningMapping: {
+        adapter: 'openai-reasoning-effort',
+        supportedEfforts: ['low'],
+        providerValues: { low: 'low' },
+      },
+      reasoningMappingProvenance: {
+        source: 'probed',
+        probedFor: {
+          protocol: 'openai',
+          requestUrl: resolveReasoningRequestFingerprint({
+            protocol: 'openai',
+            baseUrl: 'https://custom.example.test/v1',
+            provider: 'custom',
+          })!,
+          modelName: 'flash-low-only',
+        },
+        probedAt: '2026-12-19T00:00:00.000Z',
+      },
+    }
+    const markup = renderToStaticMarkup(
+      <ReasoningPolicySettings model={probedPartial} onModelChange={() => {}} />,
+    )
+    expect(markup).toContain('data-reasoning-mapping-source="probed"')
+    expect(markup).toContain('实测匹配')
+    expect(markup).toContain('data-reasoning-probed-partial')
+    expect(markup).toContain('部分高档位仍使用服务商默认')
+  })
 })

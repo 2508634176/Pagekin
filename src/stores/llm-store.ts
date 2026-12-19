@@ -12,9 +12,18 @@ import type {
   ModelDiscoveryRequest,
   ModelProfile,
 } from '../shared/ipc-channels'
-import type { ReasoningProbeResult } from '../shared/reasoning-types'
+import type {
+  ReasoningAutoProbeEvent,
+  ReasoningAutoProbePhase,
+  ReasoningProbeResult,
+} from '../shared/reasoning-types'
 import { removeModelFromStages, type ModelStage, type StageModelIds } from '../shared/model-stage-routing'
 import { useProjectStore } from './project-store'
+
+export interface AutoProbeState {
+  runId: number
+  phase: ReasoningAutoProbePhase
+}
 
 interface LLMState {
   models: ModelProfile[]
@@ -22,11 +31,12 @@ interface LLMState {
   defaultEmbeddingModelId: string | null
   defaultRerankModelId: string | null
   stageModelIds: StageModelIds
+  autoProbeStates: Record<string, AutoProbeState>
   loaded: boolean
 
   init: () => Promise<void>
   loadModels: () => Promise<void>
-  saveModel: (model: ModelProfile) => Promise<boolean>
+  saveModel: (model: ModelProfile, options?: { clearReasoningMapping?: boolean }) => Promise<boolean>
   deleteModel: (modelId: string) => Promise<boolean>
   setDefaultModel: (modelId: string) => Promise<boolean>
   setDefaultEmbeddingModel: (modelId: string) => Promise<boolean>
@@ -35,6 +45,7 @@ interface LLMState {
   testConnection: (model: ModelProfile) => Promise<ConnectionTestResult>
   probeReasoning: (model: ModelProfile) => Promise<ReasoningProbeResult>
   cancelProbeReasoning: () => Promise<void>
+  startAutoReasoningProbe: (modelId: string) => Promise<void>
   discoverModels: (request: ModelDiscoveryRequest) => Promise<ModelDiscoveryResult>
   discoverLocalContextWindow: (request: LocalContextWindowRequest) => Promise<number | null>
 }
@@ -49,6 +60,7 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
   defaultEmbeddingModelId: null,
   defaultRerankModelId: null,
   stageModelIds: {},
+  autoProbeStates: {},
   loaded: false,
 
   init: () => {
@@ -85,13 +97,29 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
   loadModels: async () => {
     if (!ipc.isElectron) return
     const models = await ipc.invoke('llm:list-models')
-    set({ models })
+    const validIds = new Set(models.map(model => model.id))
+    set(state => ({
+      models,
+      autoProbeStates: Object.fromEntries(
+        Object.entries(state.autoProbeStates).filter(([id]) => validIds.has(id)),
+      ),
+    }))
   },
 
-  saveModel: async (model) => {
-    const result = await ipc.invoke('llm:save-model', model)
+  saveModel: async (model, options) => {
+    const result = options?.clearReasoningMapping === true
+      ? await ipc.invoke('llm:save-model', model, { clearReasoningMapping: true })
+      : await ipc.invoke('llm:save-model', model)
     if (result.success) {
       await get().loadModels()
+      if (options?.clearReasoningMapping === true) {
+        set(state => {
+          if (!Object.hasOwn(state.autoProbeStates, model.id)) return state
+          const next = { ...state.autoProbeStates }
+          delete next[model.id]
+          return { autoProbeStates: next }
+        })
+      }
     } else {
       const { text } = useLocaleStore.getState()
       alertError(failureText(currentInterfaceLocale(), titledFallback(note('保存模型失败', 'Could not save the model.', 'モデルを保存できませんでした。'), resultFailure(result))), {
@@ -190,7 +218,43 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
 
   probeReasoning: async (model) => ipc.invoke('llm:probe-reasoning', model),
   cancelProbeReasoning: async () => { await ipc.invoke('llm:cancel-probe-reasoning') },
+  startAutoReasoningProbe: async (modelId) => {
+    if (!ipc.isElectron) return
+    try {
+      await ipc.invoke('llm:auto-probe-reasoning', modelId)
+    } catch {
+      return
+    }
+  },
 
   discoverModels: async (request) => ipc.invoke('llm:discover-models', request),
   discoverLocalContextWindow: async (request) => ipc.invoke('llm:discover-local-context-window', request),
 }))
+
+function applyAutoReasoningProbeEvent(event: ReasoningAutoProbeEvent): void {
+  const current = useLLMStore.getState().autoProbeStates[event.modelId]
+  if (current && event.runId < current.runId) return
+  if (current && event.runId === current.runId && current.phase !== 'running' && event.phase === 'running') return
+  if (event.phase === 'settled') {
+    useLLMStore.setState(state => {
+      if (!Object.hasOwn(state.autoProbeStates, event.modelId)) return state
+      const next = { ...state.autoProbeStates }
+      delete next[event.modelId]
+      return { autoProbeStates: next }
+    })
+    return
+  }
+  useLLMStore.setState(state => ({
+    autoProbeStates: {
+      ...state.autoProbeStates,
+      [event.modelId]: { runId: event.runId, phase: event.phase },
+    },
+  }))
+  if (event.phase !== 'running') {
+    void useLLMStore.getState().loadModels().catch(() => {})
+  }
+}
+
+export function followAutoReasoningProbe(): () => void {
+  return ipc.on('llm:reasoning-auto-probe-updated', applyAutoReasoningProbeEvent)
+}

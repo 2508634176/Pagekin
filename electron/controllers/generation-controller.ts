@@ -41,6 +41,12 @@ type Owner = ReturnType<typeof createMainGenerationOwner>
 type OwnerChannels = LegacyRosterGenerationChannels & GraphGenerationChannels & GenerationOwnerChannels & CharacterProposalChannels & FinalizedCharacterGenerationChannels & ReviewRevisionGenerationInvokeChannels & ImportGenerationChannels & EditorInlineGenerationChannels & FinalizationGenerationChannels
 const owners = new Map<Database.Database, { owner: Owner; session: ProjectSessionContext; subscribers: Set<WebContents> }>()
 const ownerSessions = new WeakMap<Owner, ProjectSessionContext>()
+export function hasActiveGenerationForModel(modelId: string): boolean {
+  for (const entry of owners.values()) {
+    if (entry.owner.hasActiveRunForModel(modelId)) return true
+  }
+  return false
+}
 export function assertGenerationSourcesCurrent(handle: MainGenerationRunHandle, blueprintRange?: { startChapter: number; endChapter: number }): void {
   const database = getProjectDb()
   const entry = database && owners.get(database)
@@ -113,10 +119,18 @@ export function registerGenerationController(options: {
   modelExecutionLeases: ModelExecutionLeaseRegistry
   loadModel: (id: string) => ModelProfile | null
   rememberContextWindow: (model: ModelProfile, windowTokens: number) => void
+  flushDeferredAutoProbes?: () => void
 }) {
+  const flushDeferred = () => {
+    try {
+      options.flushDeferredAutoProbes?.()
+    } catch {
+      return
+    }
+  }
   onProjectDatabaseBeforeClose(({ database }) => {
     const entry = owners.get(database)
-    if (entry) { entry.owner.suspendForProjectClose(); owners.delete(database) }
+    if (entry) { entry.owner.suspendForProjectClose(); owners.delete(database); flushDeferred() }
   })
   const sessionOwner = (session: ProjectSessionContext) => {
     projectAccess.assertCurrentProjectContext(session, getCurrentProjectPath())
@@ -148,10 +162,14 @@ export function registerGenerationController(options: {
           projectId: captured.projectId, epoch: captured.leaseId, modelReceipt, policy, outputContract: generationOutputContract(selection) }).binding,
         rebuildBinding: (previous, modelReceipt) => rebuildGenerationSourceBinding(sourceDependencies, previous, captured.leaseId,
           modelReceipt, readMainGenerationPolicy(previous.sourceManifest.policy)).binding,
-        onSnapshot: snapshot => { for (const subscriber of subscribers) {
-          if (subscriber.isDestroyed()) subscribers.delete(subscriber)
-          else subscriber.send('generation:snapshot', snapshot)
-        } },
+        onSnapshot: snapshot => {
+          for (const subscriber of subscribers) {
+            if (subscriber.isDestroyed()) subscribers.delete(subscriber)
+            else subscriber.send('generation:snapshot', snapshot)
+          }
+          if (snapshot.status !== 'running') flushDeferred()
+        },
+        onRunIdle: flushDeferred,
         onReasoning: reasoning => { for (const subscriber of subscribers) {
           if (subscriber.isDestroyed()) subscribers.delete(subscriber)
           else subscriber.send('generation:reasoning', reasoning)

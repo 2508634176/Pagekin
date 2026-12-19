@@ -5,7 +5,9 @@ import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-stor
 import { displayedErrorMessage } from '../../i18n/app-errors'
 import { useWorkflowStore } from '../../stores/workflow-store'
 import type { ModelProfile } from '../../shared/ipc-channels'
-import { createModelProfileDraft } from '../../shared/model-profile-draft'
+import { createModelProfileDraft, sameModelIdentity } from '../../shared/model-profile-draft'
+import { resolveModelProfileReasoningSource } from '../../shared/provider-presets'
+import { isAutoReasoningProbeEligible } from '../../shared/reasoning-auto-probe'
 import { randomUUID } from '../../utils/id'
 import { alertError } from '../ui/AlertDialog'
 import { confirm } from '../ui/Confirm'
@@ -67,12 +69,31 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
     setEditingOriginal(JSON.stringify(model))
   }
 
-  const save = async (model: ModelProfile, connected: boolean) => {
+  const save = async (model: ModelProfile, connected: boolean, options?: { clearReasoningMapping?: boolean }) => {
     if (saveInFlight.current) return
     saveInFlight.current = true
     setSaving(true)
     try {
-      if (!await saveModel(model)) return
+      const previous = models.find(item => item.id === model.id)
+      const savedOk = options ? await saveModel(model, options) : await saveModel(model)
+      if (!savedOk) return
+      const willAutoProbe = connected && options?.clearReasoningMapping !== true && isAutoReasoningProbeEligible(model)
+      if (willAutoProbe) {
+        void useLLMStore.getState().startAutoReasoningProbe(model.id)
+      } else {
+        const latestSaved = useLLMStore.getState().models.find(item => item.id === model.id)
+        const identityChanged = previous !== undefined && !sameModelIdentity(previous, model)
+        const noLongerProbed = latestSaved !== undefined && resolveModelProfileReasoningSource(latestSaved) !== 'probed'
+        if (identityChanged || noLongerProbed) {
+          useLLMStore.setState(state => {
+            const current = state.autoProbeStates[model.id]
+            if (!current || current.phase === 'running') return state
+            const next = { ...state.autoProbeStates }
+            delete next[model.id]
+            return { autoProbeStates: next }
+          })
+        }
+      }
       if (filtered.length === 0 && !await setDefault(model.id)) return
       setEditingModel(null)
       setSaved({ modelId: model.id, connected })

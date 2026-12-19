@@ -105,6 +105,7 @@ export interface MainGenerationOwnerDependencies {
   buildBinding: (selection: BeginGenerationRequest & { knowledgeSnapshot?: GenerationKnowledgeSnapshot; finalizedCharacterContextHash?: string; reviewRevisionContext?: ReviewRevisionContext; editorInlineInput?: EditorInlineInput; editorInlineInputTokens?: number; finalizationGenerationSlot?: FinalizationGenerationSlot; graphGenerationInput?: GraphGenerationInput; graphGenerationKey?: string; legacyRosterKey?: string }, model: SafeGenerationModelReceipt, policy: MainGenerationPolicy) => RunBinding
   rebuildBinding: (previous: RunBinding, model: SafeGenerationModelReceipt) => RunBinding
   onSnapshot?: (snapshot: MainGenerationSnapshot) => void
+  onRunIdle?: () => void
   onReasoning?: (event: { projectId: string; epoch: string; rootActionId: string; runId: string; attemptId: string; text: string }) => void
   dispatch?: GenerationRunServiceDependencies['dispatch']
   transferOrigin?: () => string | undefined
@@ -739,7 +740,10 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     return outcomeOf(receipt, task)
     })()
     pending.set(key, { hash: requestHash, operation: run.binding.sourceManifest.operation, promise: operation })
-    try { return await operation } finally { pending.delete(key) }
+    try { return await operation } finally {
+      pending.delete(key)
+      try { deps.onRunIdle?.() } catch { void 0 }
+    }
   }
   const retryDraftShortOutline = async (request: GenerationOwnerChannels['generation:retry-draft-short-outline']['args'][0]) => {
     const run = requireRun(request.handle, true)
@@ -1894,6 +1898,20 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       service.discardCandidate(artifactId)
       volatileReceipts.delete(artifact.attemptId)
       return viewOf(run)
+    },
+    hasActiveRunForModel: (modelId: string): boolean => {
+      if (closed || !deps.database.open) return false
+      const pendingRunIds: string[] = []
+      for (const key of pending.keys()) {
+        try {
+          const parsed = JSON.parse(key) as unknown
+          const runId = Array.isArray(parsed) && typeof parsed[0] === 'string' ? parsed[0] : undefined
+          if (runId) pendingRunIds.push(runId)
+        } catch {
+          continue
+        }
+      }
+      return repository.hasActiveRunForModel(modelId, pendingRunIds)
     },
     suspendForProjectClose: () => {
       preparations.clear()

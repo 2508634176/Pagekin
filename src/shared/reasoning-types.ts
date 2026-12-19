@@ -166,6 +166,22 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
 }
 
+export function isIsoDateTime(value: unknown): value is string {
+  return typeof value === 'string' && ISO_DATE_TIME.test(value) && !Number.isNaN(Date.parse(value))
+}
+
+export function isReasoningMappingFingerprint(value: unknown): value is ReasoningMappingFingerprint {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const fpRecord = value as Record<string, unknown>
+  const fpKeys = Object.keys(fpRecord)
+  if (fpKeys.length !== 3 || fpKeys.some(key => !['protocol', 'requestUrl', 'modelName'].includes(key))) {
+    return false
+  }
+  return isNonEmptyString(fpRecord.protocol)
+    && typeof fpRecord.requestUrl === 'string' && SHA256_FINGERPRINT.test(fpRecord.requestUrl)
+    && isNonEmptyString(fpRecord.modelName)
+}
+
 export function isReasoningMappingProvenance(value: unknown): value is ReasoningMappingProvenance {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
@@ -175,19 +191,44 @@ export function isReasoningMappingProvenance(value: unknown): value is Reasoning
   }
   if (record.source !== 'probed') return false
   if (keys.length !== 3 || keys.some(key => !['source', 'probedFor', 'probedAt'].includes(key))) return false
-  if (typeof record.probedAt !== 'string' || !ISO_DATE_TIME.test(record.probedAt) || Number.isNaN(Date.parse(record.probedAt))) {
-    return false
-  }
-  const fp = record.probedFor
-  if (!fp || typeof fp !== 'object' || Array.isArray(fp)) return false
-  const fpRecord = fp as Record<string, unknown>
-  const fpKeys = Object.keys(fpRecord)
-  if (fpKeys.length !== 3 || fpKeys.some(key => !['protocol', 'requestUrl', 'modelName'].includes(key))) {
-    return false
-  }
-  return isNonEmptyString(fpRecord.protocol)
-    && typeof fpRecord.requestUrl === 'string' && SHA256_FINGERPRINT.test(fpRecord.requestUrl)
-    && isNonEmptyString(fpRecord.modelName)
+  return isIsoDateTime(record.probedAt) && isReasoningMappingFingerprint(record.probedFor)
+}
+
+export const REASONING_AUTO_PROBE_TERMINAL_STATUSES = [
+  'non-reasoning',
+  'uncontrollable',
+  'unobservable',
+] as const
+
+export type ReasoningAutoProbeTerminalStatus = typeof REASONING_AUTO_PROBE_TERMINAL_STATUSES[number]
+
+export interface ReasoningAutoProbeRecord {
+  status: ReasoningAutoProbeTerminalStatus
+  probedFor: ReasoningMappingFingerprint
+  probedAt: string
+}
+
+export function isReasoningAutoProbeRecord(value: unknown): value is ReasoningAutoProbeRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record)
+  if (keys.length !== 3 || keys.some(key => !['status', 'probedFor', 'probedAt'].includes(key))) return false
+  return typeof record.status === 'string'
+    && (REASONING_AUTO_PROBE_TERMINAL_STATUSES as readonly string[]).includes(record.status)
+    && isIsoDateTime(record.probedAt)
+    && isReasoningMappingFingerprint(record.probedFor)
+}
+
+export type ReasoningAutoProbePhase =
+  | 'running'
+  | 'probed'
+  | ReasoningAutoProbeTerminalStatus
+  | 'settled'
+
+export interface ReasoningAutoProbeEvent {
+  modelId: string
+  phase: ReasoningAutoProbePhase
+  runId: number
 }
 
 export interface ReasoningPolicyResolution {

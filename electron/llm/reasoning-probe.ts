@@ -18,7 +18,7 @@ import { VisibleStreamFilter } from './visible-stream'
 const PROBE_MAX_TOKENS = 512
 const CLOUD_CALL_TIMEOUT_MS = 25_000
 const LOCAL_CALL_TIMEOUT_MS = 45_000
-const TOTAL_DEADLINE_MS = 90_000
+export const REASONING_PROBE_TOTAL_DEADLINE_MS = 90_000
 const BASELINE_EARLY_ABORT_CHARS = 1_200
 const OFF_EARLY_ABORT_CHARS = 200
 const UNOBSERVABLE_TTFT_MS = 8_000
@@ -109,6 +109,7 @@ interface ProbeStreamOutcome {
   reasoningChars: number
   visibleText: string
   finishReason: string | null
+  sawDone: boolean
   abortedEarly: boolean
   error?: string
 }
@@ -172,6 +173,7 @@ async function runProbeCall(
       reasoningChars: 0,
       visibleText: '',
       finishReason: null,
+      sawDone: false,
       abortedEarly: false,
       error: callerSignal?.aborted ? 'PROBE_CANCELLED' : 'PROBE_TIMEOUT',
     }
@@ -193,6 +195,7 @@ async function runProbeCall(
   let reasoningTokens: number | null = null
   let reasoningChars = 0
   let finishReason: string | null = null
+  let sawDone = false
   let streamError: string | undefined
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
 
@@ -237,6 +240,7 @@ async function runProbeCall(
         reasoningChars: 0,
         visibleText: '',
         finishReason: null,
+        sawDone: false,
         abortedEarly: false,
         error: masked || `HTTP ${httpStatus}`,
       }
@@ -252,6 +256,7 @@ async function runProbeCall(
         reasoningChars: 0,
         visibleText: '',
         finishReason: null,
+        sawDone: false,
         abortedEarly: false,
         error: 'STREAM_UNREADABLE',
       }
@@ -260,7 +265,6 @@ async function runProbeCall(
     const decoder = new TextDecoder()
     let lineBuffer = ''
     let dataLines: string[] = []
-    let sawDone = false
 
     const processEvent = (data: string) => {
       if (abortedEarly || sawDone || streamError) return
@@ -380,6 +384,7 @@ async function runProbeCall(
       reasoningChars,
       visibleText: visible.text,
       finishReason,
+      sawDone,
       abortedEarly,
       ...(streamError ? { error: streamError } : {}),
     }
@@ -393,6 +398,7 @@ async function runProbeCall(
         reasoningChars,
         visibleText: visible.text,
         finishReason,
+        sawDone,
         abortedEarly: true,
       }
     }
@@ -404,6 +410,7 @@ async function runProbeCall(
       reasoningChars,
       visibleText: visible.text,
       finishReason,
+      sawDone,
       abortedEarly: false,
       error: timedOut
         ? 'PROBE_TIMEOUT'
@@ -517,7 +524,7 @@ export async function probeOpenAIReasoning(
   )
 
   const callTimeoutMs = isLocalModelEndpoint(model) ? LOCAL_CALL_TIMEOUT_MS : CLOUD_CALL_TIMEOUT_MS
-  const deadlineAt = Date.now() + TOTAL_DEADLINE_MS
+  const deadlineAt = Date.now() + REASONING_PROBE_TOTAL_DEADLINE_MS
 
   const baselineCall = await runProbeCall(
     model,
@@ -550,11 +557,11 @@ export async function probeOpenAIReasoning(
     && baseline.reasoningChars === 0
   if (noObservedReasoning) {
     const latency = baseline.firstVisibleMs ?? baseline.elapsedMs
+    if (baseline.visibleChars === 0 || baselineCall.finishReason === 'length' || (!baselineCall.sawDone && baselineCall.finishReason === null)) {
+      return { status: 'inconclusive', baseline, attempts: [] }
+    }
     if (baseline.reasoningTokens === null && latency >= UNOBSERVABLE_TTFT_MS) {
       return { status: 'unobservable', baseline, attempts: [] }
-    }
-    if (baseline.visibleChars === 0) {
-      return { status: 'inconclusive', baseline, attempts: [] }
     }
     return { status: 'non-reasoning', baseline, attempts: [] }
   }
