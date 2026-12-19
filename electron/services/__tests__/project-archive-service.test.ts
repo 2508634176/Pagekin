@@ -317,7 +317,7 @@ function seedMergedCycle(f: Fixture, config: Record<string, unknown> = {}, reche
     db.prepare('INSERT INTO generation_runs(run_id,root_action_id,binding_json,status,created_at_ms,open_key) VALUES(?,?,?,?,?,?)')
       .run(runId, root, JSON.stringify({ projectId: f.projectId, epoch: 'epoch', fingerprint,
         sourceManifest: { operation, secretRef: 'private-credential-sentinel',
-          machinePath: 'C:\\Users\\EthanQ\\private-machine-sentinel',
+          machinePath: 'C:\\Users\\Example\\private-machine-sentinel',
           reviewRevisionContext: context, reviewRevisionContextHash: effect.contextHash,
           authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(context) }] } }),
       'completed', 1, `open-${label}`)
@@ -1463,7 +1463,7 @@ describe('portable project export service', () => {
 
   const configSecrets = [
     ['secretRef', 'private-credential-sentinel'],
-    ['machinePath', 'C:\\Users\\EthanQ\\private-machine-sentinel'],
+    ['machinePath', 'C:\\Users\\Example\\private-machine-sentinel'],
     ['text', 'private-credential-sentinel'],
   ] as const
 
@@ -1493,7 +1493,7 @@ describe('portable project export service', () => {
     const f = fixture()
     seedMergedCycle(f, {}, { version: 2, cycleId: 'cycle-merge', comparisonVersion: 1,
       mergedHash: hash('甲推开门，作者手工合并了新正文。'), findingSetHash: canonicalM03FindingSetHash([]),
-      findings: [], text: 'C:\\Users\\EthanQ\\private-machine-sentinel' })
+      findings: [], text: 'C:\\Users\\Example\\private-machine-sentinel' })
     await expect(exportPortableProject(input(f))).rejects.toMatchObject({ code: 'PORTABLE_UNSAFE_PROJECTION' })
     expect(fs.existsSync(f.target)).toBe(false)
   })
