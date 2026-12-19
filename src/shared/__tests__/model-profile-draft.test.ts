@@ -45,6 +45,52 @@ describe('model profile drafts', () => {
       expect(changed.capabilitySources?.contextWindowTokens).toBe('unknown')
     }
   })
+  it('treats provider changes as different identity and trailing-slash baseUrl differences as the same identity', () => {
+    const mapping = {
+      adapter: 'openai-reasoning-effort' as const,
+      supportedEfforts: ['high'] as const,
+      providerValues: { high: 'high' },
+    }
+    const base: ModelProfile = {
+      ...createModelProfileDraft({ id: 'identity', purposes: ['generation'], locale: 'en-US' }),
+      provider: 'openai',
+      protocol: 'openai',
+      baseUrl: 'https://relay.example/v1',
+      modelName: 'gpt-5',
+      reasoningOverride: 'high',
+      reasoningMapping: mapping,
+      capabilities: {
+        contextWindowTokens: 128_000,
+        maxOutputTokens: 16_384,
+        reasoning: true,
+        structuredOutput: true,
+        usage: true,
+      },
+      capabilitySources: {
+        contextWindowTokens: 'manual',
+        maxOutputTokens: 'manual',
+        reasoning: 'manual',
+        structuredOutput: 'manual',
+        usage: 'manual',
+      },
+    }
+    const providerChanged = applyModelProfileSelection(base, { provider: 'custom' })
+    expect(providerChanged.reasoningOverride).toBe('auto')
+    expect(providerChanged.reasoningMapping).toBeUndefined()
+
+    const slashChanged = applyModelProfileSelection(base, { baseUrl: 'https://relay.example/v1/' })
+    expect(slashChanged.reasoningOverride).toBe('high')
+    expect(slashChanged.reasoningMapping).toEqual(mapping)
+
+    const slashChangedWithDeclared = applyModelProfileSelection(
+      base,
+      { baseUrl: 'https://relay.example/v1/   ', modelName: '  gpt-5  ' },
+      { contextWindowTokens: 64_000 },
+    )
+    expect(slashChangedWithDeclared.reasoningOverride).toBe('high')
+    expect(slashChangedWithDeclared.reasoningMapping).toEqual(mapping)
+    expect(slashChangedWithDeclared.capabilities?.contextWindowTokens).toBe(128_000)
+  })
   it('matches selected models by endpoint while preserving the author output limit', () => {
     const draft = { ...createModelProfileDraft({ id: 'choice', purposes: ['generation'], locale: 'en-US' }),
       provider: 'custom' as const, maxTokens: 2048, reasoningOverride: 'high' as const }

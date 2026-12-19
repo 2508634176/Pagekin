@@ -344,10 +344,25 @@ describe('定稿后整理要点与角色状态（extraction）', () => {
       .toEqual({ adapter: 'deepseek-v4-thinking', thinking: 'disabled' })
   })
 
-  it.each([['grok', grok], ['Qwen', qwen]] as const)('%s 没有关思考的映射：照旧按审稿的档位', (_name, model) => {
+  it.each([['grok', grok], ['Qwen', qwen]] as const)('%s 提取阶段不回退到审稿档位', (name, model) => {
     for (const creativeStrategy of strategies) {
-      expect(resolveReasoningPolicy({ model, creativeStrategy, stage: 'extraction' }))
-        .toEqual(resolveReasoningPolicy({ model, creativeStrategy, stage: 'review' }))
+      const result = resolveReasoningPolicy({ model, creativeStrategy, stage: 'extraction' })
+      if (name === 'grok') {
+        expect(result).toEqual({
+          requested: 'off',
+          effective: 'low',
+          status: 'forced',
+          source: 'project-strategy',
+          providerDirective: { adapter: 'openai-reasoning-effort', reasoningEffort: 'low' },
+        })
+      } else {
+        expect(result).toEqual({
+          requested: 'off',
+          effective: null,
+          status: 'unsupported',
+          source: 'project-strategy',
+        })
+      }
     }
   })
 
@@ -356,19 +371,190 @@ describe('定稿后整理要点与角色状态（extraction）', () => {
       .toEqual({ adapter: 'siliconflow-v4-thinking', reasoningEffort: 'off' })
   })
 
-  it.each(['gemini-3.8-flash', 'gemini-3.1-pro-preview'])('%s 关不掉思考：自动档照旧按审稿的档位', modelName => {
+  it.each(['gemini-3.8-flash', 'gemini-3.1-pro-preview'])('%s 关不掉思考：自动档在提取阶段强制降到最低档 low，不升到 review', modelName => {
     const gemini3: ModelProfile = { ...geminiModel, id: modelName, modelName }
     for (const creativeStrategy of strategies) {
-      expect(resolveReasoningPolicy({ model: gemini3, creativeStrategy, stage: 'extraction' }))
-        .toEqual(resolveReasoningPolicy({ model: gemini3, creativeStrategy, stage: 'review' }))
+      expect(resolveReasoningPolicy({ model: gemini3, creativeStrategy, stage: 'extraction' })).toEqual({
+        requested: 'off',
+        effective: 'low',
+        status: 'forced',
+        source: 'project-strategy',
+        providerDirective: { adapter: 'gemini-thinking-level', thinkingLevel: 'low' },
+      })
     }
   })
 
-  it.each(['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const)('作者选了 %s：与审稿阶段发同样的参数', reasoningOverride => {
-    for (const model of [...reasoningOverride === 'off' ? [] : [silicon('deepseek-ai/DeepSeek-V4-Flash'), silicon('deepseek-ai/DeepSeek-V4.1-Flash')], deepseek, grok, qwen]) {
+  it('Gemini 3.5 Flash Lite 支持 minimal：提取阶段直接映射 off -> minimal，不升到 review', () => {
+    const gemini3Flash: ModelProfile = { ...geminiModel, id: 'gemini-3.5-flash-lite', modelName: 'gemini-3.5-flash-lite' }
+    for (const creativeStrategy of strategies) {
+      expect(resolveReasoningPolicy({ model: gemini3Flash, creativeStrategy, stage: 'extraction' })).toEqual({
+        requested: 'off',
+        effective: 'off',
+        status: 'mapped',
+        source: 'project-strategy',
+        providerDirective: { adapter: 'gemini-thinking-level', thinkingLevel: 'minimal' },
+      })
+    }
+  })
+
+  it.each([
+    {
+      label: 'extraction/off + [off,low,high] -> off (mapped)',
+      model: {
+        ...geminiModel,
+        provider: 'custom' as const,
+        protocol: 'openai' as const,
+        baseUrl: 'https://example.test/v1',
+        reasoningMapping: { adapter: 'openai-reasoning-effort' as const, supportedEfforts: ['off', 'low', 'high'] as const, providerValues: { off: 'none', low: 'low', high: 'high' } },
+      },
+      stage: 'extraction' as const,
+      expected: { requested: 'off', effective: 'off', status: 'mapped', source: 'project-strategy', providerDirective: { adapter: 'openai-reasoning-effort', reasoningEffort: 'none' } },
+    },
+    {
+      label: 'extraction/off + BigModel glm-5.3 [low,high,max] -> low (forced)',
+      model: { ...geminiModel, provider: 'bigmodel' as const, protocol: 'openai' as const, baseUrl: 'https://open.bigmodel.cn/api/paas/v4', modelName: 'glm-5.3' },
+      stage: 'extraction' as const,
+      expected: { requested: 'off', effective: 'low', status: 'forced', source: 'project-strategy', providerDirective: { adapter: 'openai-reasoning-effort', reasoningEffort: 'low' } },
+    },
+    {
+      label: 'extraction/off + Grok 4.5 [low,medium,high] -> low (forced)',
+      model: grok,
+      stage: 'extraction' as const,
+      expected: { requested: 'off', effective: 'low', status: 'forced', source: 'project-strategy', providerDirective: { adapter: 'openai-reasoning-effort', reasoningEffort: 'low' } },
+    },
+    {
+      label: 'extraction/off + [low,medium,high] manual -> low (forced)',
+      model: {
+        ...geminiModel,
+        provider: 'custom' as const,
+        protocol: 'openai' as const,
+        baseUrl: 'https://example.test/v1',
+        reasoningMapping: { adapter: 'openai-reasoning-effort' as const, supportedEfforts: ['low', 'medium', 'high'] as const, providerValues: { low: 'low', medium: 'medium', high: 'high' } },
+      },
+      stage: 'extraction' as const,
+      expected: { requested: 'off', effective: 'low', status: 'forced', source: 'project-strategy', providerDirective: { adapter: 'openai-reasoning-effort', reasoningEffort: 'low' } },
+    },
+    {
+      label: 'extraction/off + [high,max] high-only -> unsupported',
+      model: {
+        ...geminiModel,
+        provider: 'custom' as const,
+        protocol: 'openai' as const,
+        baseUrl: 'https://example.test/v1',
+        reasoningMapping: { adapter: 'openai-reasoning-effort' as const, supportedEfforts: ['high', 'max'] as const, providerValues: { high: 'high', max: 'max' } },
+      },
+      stage: 'extraction' as const,
+      expected: { requested: 'off', effective: null, status: 'unsupported', source: 'project-strategy' },
+    },
+    {
+      label: 'extraction/off + gemini-thinking-level [high] high-only -> unsupported',
+      model: {
+        ...geminiModel,
+        provider: 'custom' as const,
+        protocol: 'gemini' as const,
+        baseUrl: 'https://example.test',
+        reasoningMapping: { adapter: 'gemini-thinking-level' as const, supportedEfforts: ['high'] as const, providerValues: { high: 'high' } },
+      },
+      stage: 'extraction' as const,
+      expected: { requested: 'off', effective: null, status: 'unsupported', source: 'project-strategy' },
+    },
+    {
+      label: 'drafting/off + gemini-thinking-level [high] high-only -> unsupported',
+      model: {
+        ...geminiModel,
+        provider: 'custom' as const,
+        protocol: 'gemini' as const,
+        baseUrl: 'https://example.test',
+        reasoningOverride: 'off' as const,
+        reasoningMapping: { adapter: 'gemini-thinking-level' as const, supportedEfforts: ['high'] as const, providerValues: { high: 'high' } },
+      },
+      stage: 'drafting' as const,
+      expected: { requested: 'off', effective: null, status: 'unsupported', source: 'model-override' },
+    },
+    {
+      label: 'Qwen trailing whitespace cannot bypass explicit-only guard',
+      model: { ...qwen, modelName: 'Qwen/Qwen3.8-27B ', reasoningOverride: 'high' as const },
+      stage: 'extraction' as const,
+      expected: { requested: 'high', effective: null, status: 'unsupported', source: 'model-override' },
+    },
+    {
+      label: 'drafting/low + [high,max] -> unsupported',
+      model: {
+        ...geminiModel,
+        provider: 'custom' as const,
+        protocol: 'openai' as const,
+        baseUrl: 'https://example.test/v1',
+        reasoningMapping: { adapter: 'openai-reasoning-effort' as const, supportedEfforts: ['high', 'max'] as const, providerValues: { high: 'high', max: 'max' } },
+      },
+      stage: 'drafting' as const,
+      expected: { requested: 'low', effective: null, status: 'unsupported', source: 'project-strategy' },
+    },
+    {
+      label: 'review/high + [low,medium] -> medium (capped)',
+      model: {
+        ...geminiModel,
+        provider: 'custom' as const,
+        protocol: 'openai' as const,
+        baseUrl: 'https://example.test/v1',
+        reasoningMapping: { adapter: 'openai-reasoning-effort' as const, supportedEfforts: ['low', 'medium'] as const, providerValues: { low: 'low', medium: 'medium' } },
+      },
+      stage: 'review' as const,
+      expected: { requested: 'high', effective: 'medium', status: 'capped', source: 'project-strategy', providerDirective: { adapter: 'openai-reasoning-effort', reasoningEffort: 'medium' } },
+    },
+    {
+      label: 'extraction explicit high override respected',
+      model: { ...deepseek, reasoningOverride: 'high' as const },
+      stage: 'extraction' as const,
+      expected: { requested: 'high', effective: 'high', status: 'mapped', source: 'model-override', providerDirective: { adapter: 'deepseek-v4-thinking', thinking: 'enabled', reasoningEffort: 'high' } },
+    },
+    {
+      label: 'invalid requestAliases off->high is rejected before policy resolution',
+      model: {
+        ...geminiModel,
+        provider: 'custom' as const,
+        protocol: 'openai' as const,
+        baseUrl: 'https://example.test/v1',
+        reasoningMapping: {
+          adapter: 'openai-reasoning-effort' as const,
+          supportedEfforts: ['low', 'high'] as const,
+          providerValues: { low: 'low', high: 'high' },
+          requestAliases: { off: 'high' as const },
+        },
+      },
+      stage: 'extraction' as const,
+      expected: { requested: 'off', effective: null, status: 'unsupported', source: 'project-strategy' },
+    },
+    {
+      label: 'requestAliases cannot escalate extraction/medium above low',
+      model: { ...deepseek, reasoningOverride: 'medium' as const },
+      stage: 'extraction' as const,
+      expected: { requested: 'medium', effective: 'low', status: 'capped', source: 'model-override', providerDirective: { adapter: 'deepseek-v4-thinking', thinking: 'enabled', reasoningEffort: 'low' } },
+    },
+  ])('$label', ({ model, stage, expected }) => {
+    expect(resolveReasoningPolicy({ model, creativeStrategy: 'auto', stage })).toEqual(expected)
+  })
+
+  it.each(['off', 'low', 'high', 'xhigh', 'max'] as const)('作者选了 %s：与审稿阶段发同样的参数', reasoningOverride => {
+    for (const model of [...reasoningOverride === 'off' ? [] : [silicon('deepseek-ai/DeepSeek-V4-Flash'), silicon('deepseek-ai/DeepSeek-V4.1-Flash'), grok], deepseek, qwen]) {
       expect(resolveReasoningPolicy({ model: { ...model, reasoningOverride }, stage: 'extraction' }))
         .toEqual(resolveReasoningPolicy({ model: { ...model, reasoningOverride }, stage: 'review' }))
     }
+  })
+
+  it('grok 作者选 off：提取阶段强制 low，审稿阶段仍为 unsupported', () => {
+    expect(resolveReasoningPolicy({ model: { ...grok, reasoningOverride: 'off' }, stage: 'extraction' })).toEqual({
+      requested: 'off',
+      effective: 'low',
+      status: 'forced',
+      source: 'model-override',
+      providerDirective: { adapter: 'openai-reasoning-effort', reasoningEffort: 'low' },
+    })
+    expect(resolveReasoningPolicy({ model: { ...grok, reasoningOverride: 'off' }, stage: 'review' })).toEqual({
+      requested: 'off',
+      effective: null,
+      status: 'unsupported',
+      source: 'model-override',
+    })
   })
 
   it.each(['high', 'max'] as const)('硅基 V4.1 Flash 作者选 %s 时照发思考参数', reasoningOverride => {

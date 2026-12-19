@@ -64,7 +64,8 @@ export const R1127_SCENARIOS = {
     await wire.first().evaluate(element => element.scrollIntoView({ block: 'center' }))
     await shoot('r1127-reasoning-preview')
     const previews = await wire.allInnerTexts()
-    assert.ok(previews.length === 3 && previews.every(text => /^reasoning\.effort=(low|medium|high)$/u.test(text)), `推理发送预览显示 reasoning.effort：${previews.join('、')}`)
+    assert.deepEqual(previews, ['reasoning.effort=low', 'reasoning.effort=medium', 'reasoning.effort=high', 'reasoning.effort=low'], `推理发送预览应逐阶段显示 reasoning.effort 且定稿提取强制 low：${previews.join('、')}`)
+    assert.equal(await page.locator('[data-reasoning-status]').nth(3).getAttribute('data-reasoning-status'), 'forced', '定稿提取行应标记为 forced')
     await page.getByRole('button', { name: '取消', exact: true }).click()
     await stage.closeSettings(page)
 

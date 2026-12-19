@@ -65,11 +65,16 @@ export function clearContextWindowOverride(model: ModelProfile, discoveredTokens
   return { ...cleared, maxTokens: model.maxTokens }
 }
 
+const normalizeBaseUrl = (url: string) => url.trim().replace(/\/+$/u, '')
+
 export function applyModelProfileSelection(model: ModelProfile,
   selection: Partial<Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'>>,
   declared?: Partial<NonNullable<ModelProfile['capabilities']>>): ModelProfile {
   const next = { ...model, ...selection }
-  const sameIdentity = next.modelName === model.modelName && next.baseUrl === model.baseUrl && next.protocol === model.protocol
+  const sameIdentity = next.provider === model.provider
+    && next.protocol === model.protocol
+    && next.modelName.trim() === model.modelName.trim()
+    && normalizeBaseUrl(next.baseUrl) === normalizeBaseUrl(model.baseUrl)
   if (!declared && sameIdentity) return next
   const capacity = resolveModelProfileBudgetCapabilities(next)
   const features = resolveModelProfileCapabilities(next)

@@ -128,6 +128,11 @@ export function ModelReasoningOverrideSettings({
     creativeStrategy,
     stage: 'review',
   })
+  const extraction = resolveReasoningPolicy({
+    model,
+    creativeStrategy,
+    stage: 'extraction',
+  })
 
   const statusLabel = (status: ReasoningResolutionStatus) => ({
     mapped: text('已映射', 'Mapped', 'マッピング済み'),
@@ -154,7 +159,9 @@ export function ModelReasoningOverrideSettings({
             ? `thinking_level=${resolution.providerDirective.thinkingLevel}`
             : resolution.providerDirective.adapter === 'deepseek-v4-thinking'
               ? `thinking=${resolution.providerDirective.thinking}${resolution.providerDirective.thinking === 'enabled' && resolution.providerDirective.reasoningEffort ? `; reasoning_effort=${resolution.providerDirective.reasoningEffort}` : ''}`
-              : `${resolution.providerDirective.adapter === 'siliconflow-v4-thinking' ? 'enable_thinking=true; ' : ''}${model.protocol === 'openai-responses' ? 'reasoning.effort' : 'reasoning_effort'}=${resolution.providerDirective.reasoningEffort}`}
+              : resolution.providerDirective.adapter === 'siliconflow-v4-thinking' && resolution.providerDirective.reasoningEffort === 'off'
+                ? 'enable_thinking=false'
+                : `${resolution.providerDirective.adapter === 'siliconflow-v4-thinking' ? 'enable_thinking=true; ' : ''}${model.protocol === 'openai-responses' ? 'reasoning.effort' : 'reasoning_effort'}=${resolution.providerDirective.reasoningEffort}`}
         </span>}
       </span>
     </div>
@@ -219,6 +226,7 @@ export function ModelReasoningOverrideSettings({
         {outcome(text('章节起草', 'Chapter drafting', '章の起草'), drafting)}
         {outcome(text('故事规划', 'Story planning', '物語の計画'), planning)}
         {outcome(text('审稿与修订', 'Review and revision', 'レビューと改稿'), review)}
+        {outcome(text('定稿提取', 'Post-finalization extraction', '定稿後の抽出'), extraction)}
       </div>
       <p className="text-[0.7rem] text-[var(--ink-3)]">
         {text(

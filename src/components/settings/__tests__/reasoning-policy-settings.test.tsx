@@ -147,7 +147,55 @@ describe('reasoning policy settings', () => {
       <ReasoningPolicySettings model={model} onModelChange={() => {}} />,
     ).matchAll(/data-reasoning-wire="[^"]*">([^<]*)</gu)].map(match => match[1])
 
-    expect(wire(responses)).toEqual(['reasoning.effort=high', 'reasoning.effort=high', 'reasoning.effort=high'])
-    expect(wire({ ...responses, protocol: 'openai' })).toEqual(['reasoning_effort=high', 'reasoning_effort=high', 'reasoning_effort=high'])
+    expect(wire(responses)).toEqual(['reasoning.effort=high', 'reasoning.effort=high', 'reasoning.effort=high', 'reasoning.effort=high'])
+    expect(wire({ ...responses, protocol: 'openai' })).toEqual(['reasoning_effort=high', 'reasoning_effort=high', 'reasoning_effort=high', 'reasoning_effort=high'])
+  })
+
+  it('shows post-finalization extraction row with accurate status and enable_thinking=false for SiliconFlow DeepSeek-V4.1-Flash', () => {
+    useLocaleStore.setState({ locale: 'zh-CN' })
+    const siliconV41: ModelProfile = {
+      ...grok,
+      id: 'silicon-v41',
+      name: 'DeepSeek V4.1 Flash',
+      provider: 'siliconflow',
+      protocol: 'openai',
+      modelName: 'deepseek-ai/DeepSeek-V4.1-Flash',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      reasoningOverride: 'auto',
+    }
+    const markup = renderToStaticMarkup(
+      <ReasoningPolicySettings model={siliconV41} onModelChange={() => {}} />,
+    )
+    expect(markup).toContain('定稿提取')
+    expect(markup).toContain('enable_thinking=false')
+    expect(markup).not.toContain('enable_thinking=true; reasoning_effort=off')
+    expect(markup).not.toContain('enable_thinking=true; reasoning.effort=off')
+    const wires = [...markup.matchAll(/data-reasoning-wire="[^"]*">([^<]*)</gu)].map(match => match[1])
+    expect(wires).toEqual(['enable_thinking=false'])
+  })
+
+  it('shows automatic extraction forced to low instead of review high when off is unsupported', () => {
+    useLocaleStore.setState({ locale: 'zh-CN' })
+    const openaiAuto: ModelProfile = {
+      ...grok,
+      id: 'responses-auto',
+      provider: 'custom',
+      protocol: 'openai-responses',
+      modelName: 'gpt-5.5',
+      baseUrl: 'https://relay.example/v1',
+      reasoningOverride: 'auto',
+      reasoningMapping: {
+        adapter: 'openai-reasoning-effort',
+        supportedEfforts: ['low', 'medium', 'high'],
+        providerValues: { low: 'low', medium: 'medium', high: 'high' },
+      },
+    }
+    const markup = renderToStaticMarkup(
+      <ReasoningPolicySettings model={openaiAuto} onModelChange={() => {}} />,
+    )
+    const statuses = [...markup.matchAll(/data-reasoning-status="([^"]*)"/gu)].map(match => match[1])
+    const wires = [...markup.matchAll(/data-reasoning-wire="[^"]*">([^<]*)</gu)].map(match => match[1])
+    expect(statuses).toEqual(['mapped', 'mapped', 'mapped', 'forced'])
+    expect(wires).toEqual(['reasoning.effort=low', 'reasoning.effort=medium', 'reasoning.effort=high', 'reasoning.effort=low'])
   })
 })

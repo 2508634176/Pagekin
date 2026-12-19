@@ -67,7 +67,7 @@
 
 ### `src/shared/model-profile-draft.ts`
 
-- `applyModelProfileSelection`：唯一的显式模型选择接缝，刷新列表从不调用它（原文：One explicit model selection seam; refreshing a list never calls it.）
+- `applyModelProfileSelection`：唯一的显式模型选择接缝，刷新列表从不调用它（原文：One explicit model selection seam; refreshing a list never calls it.）。身份判定（`sameIdentity`）同时比较 `provider`、`protocol`、去首尾空白的 `modelName` 以及去掉末尾斜杠并去首尾空白的 `baseUrl`。
 - `preset`：运行限制与目录的服务商最大值分开持久化，新模型不能覆盖作者设的更小输出上限（原文：Persist operational limits separately from the catalog's provider maxima. In particular, a new model cannot overwrite a smaller author output limit.）
 - `CreateModelProfileDraftOptions`：创建新模型配置时的输入；不会读取或修改已保存的配置。
 - `createModelProfileDraft`：为设置界面创建完整的新模型草稿。 生成模型的起点跟界面语言走：中文是 DeepSeek，预填 `deepseek-v4-flash`；英文、日文是 OpenAI，模型名留空，等作者从端点拉到的列表里选（#1250）。 向量模型默认使用 SiliconFlow 的免费 BAAI/bge-m3，检索模型页的引导文案按「填上密钥就能用」写；重排模型同样从 SiliconFlow 起步。
@@ -144,10 +144,11 @@
 - `STAGE_REQUESTS`：extraction 是定稿后从正文整理要点和角色状态。思考 token 占这两步九成以上的耗时，作者要等它们完成才能写下一章。
 - Gemini 3 关不掉思考，也有型号拒收 minimal；不发参数会落到服务商的默认档（常是 medium 或 high），所以取最低档。
 - `resolveReasoningPolicy`：唯一的推理策略接缝：调用方给产品意图，本模块拥有档案优先级、已验证能力查找、服务商级封顶与用户可见的解析收据（原文：The single reasoning-policy seam. Callers provide product intent; this module owns profile precedence, verified capability lookup, provider-level capping and the user-visible resolution receipt.）
-- 提取阶段对关不掉思考的服务商（不支持，或像 Gemini 3 那样被抬到最低一档）沿用审稿档位。
+- `closestEffectiveEffort`：禁止高于请求强度的自动升档；所有受支持档位都高于请求强度时返回 `unsupported`（不发送参数），而不是自动抬升到最高或最低高档。`requestAliases` 在 `extraction` 阶段不得将强度升到 `low` 以上。
+- 提取阶段（`extraction`，策略默认请求 `off`）不再回退到 `review`/`high`：有 `off`/`minimal` 映射时发 `off`/`minimal`，最低受支持档不高于 `low` 时按 `low` 强制发送（`forced`），只有高档位时返回 `unsupported`。
 - 对这个 Qwen 集成只定义显式选定的应用预算（原文：Only explicitly selected application budgets are defined for this Qwen integration.）
 - 只支持显式、有文档的硅基流动选择，保留自动请求，绝不把 off、low、medium 抬到 high（原文：Only explicit, documented SiliconFlow choices are supported. Preserve automatic requests and never force off/low/medium up to high.）
-- 只有提取阶段关思考（enable_thinking:false 实测可用）；其余阶段交给服务商默认。
+- 只有提取阶段关思考（`siliconflow-v4-thinking` 的 `off` 特例保留，`enable_thinking:false` 在硅基流动 `DeepSeek-V4.1-Flash` 上实测可用）；其余阶段交给服务商默认。
 
 ### `src/shared/reasoning-types.ts`
 

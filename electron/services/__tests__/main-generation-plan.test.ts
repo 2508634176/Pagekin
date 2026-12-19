@@ -446,3 +446,47 @@ describe('semantic demand with shared reasoning completion', () => {
     expect(envelope.reasoningUpperBoundTokens).toBe(1048576 - 33514 - 8192 - 512)
   })
 })
+
+describe('extraction stage physical liability honesty', () => {
+  const extractionTask: GenerationTask = {
+    purpose: 'chapter:extract-summary',
+    output: 'structured-data',
+    reasoningStage: 'extraction',
+    messages: [{ role: 'user', content: '提取本章要点。' }],
+  }
+
+  it('keeps options.reasoning and usagePolicy honest for off (mapped), low (forced), and unsupported', () => {
+    const deepseek = model({
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      modelName: 'deepseek-v4-flash',
+      maxTokens: 16384,
+      capabilities: { contextWindowTokens: 1_000_000, maxOutputTokens: 384_000, reasoning: true, structuredOutput: true, usage: true },
+    })
+    const offMapped = plan(deepseek, extractionTask)
+    expect(offMapped.options.reasoning).toEqual({ adapter: 'deepseek-v4-thinking', thinking: 'disabled' })
+    expect(offMapped.usagePolicy).toMatchObject({ reasoning: 'included-in-completion', canBoundTotalLiability: true })
+
+    const grok = model({
+      provider: 'xai',
+      baseUrl: 'https://api.x.ai/v1',
+      modelName: 'grok-4.5',
+      maxTokens: 8192,
+      capabilities: { contextWindowTokens: 500_000, maxOutputTokens: 8192, reasoning: true, structuredOutput: true, usage: true },
+    })
+    const lowForced = plan(grok, extractionTask)
+    expect(lowForced.options.reasoning).toEqual({ adapter: 'openai-reasoning-effort', reasoningEffort: 'low' })
+    expect(lowForced.usagePolicy).toMatchObject({ reasoning: 'unknown', canBoundTotalLiability: false })
+
+    const highOnly = model({
+      provider: 'custom',
+      baseUrl: 'https://compatible.example/v1',
+      modelName: 'high-only',
+      maxTokens: 16384,
+      reasoningMapping: { adapter: 'openai-reasoning-effort', supportedEfforts: ['high', 'max'], providerValues: { high: 'high', max: 'max' } },
+    })
+    const unsupported = plan(highOnly, extractionTask)
+    expect(unsupported.options.reasoning).toBeUndefined()
+    expect(unsupported.usagePolicy).toMatchObject({ reasoning: 'unknown', canBoundTotalLiability: false })
+  })
+})
