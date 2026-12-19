@@ -12,6 +12,17 @@ export interface ConsistencyExemption {
   chapterNumber: number | null
 }
 
+export interface ConsistencyExemptionSaveInput {
+  stableFactKey: string
+  reason: string
+  chapterNumber: number | null
+}
+
+export interface ConsistencyExemptionRevokeInput {
+  stableFactKey: string
+  chapterNumber: number | null
+}
+
 interface FindingText { zhCN: string; enUS: string; jaJP?: string }
 
 export interface ConsistencyFinding {

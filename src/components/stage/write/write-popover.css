@@ -185,6 +185,59 @@
   background: var(--paper);
 }
 
+.stage-preflight-state-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.stage-state-check-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+.stage-state-check-issue {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--ink);
+}
+
+.stage-state-check-detail:has(.stage-state-check-details[open]) .stage-state-check-issue {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+.stage-state-check-details > summary {
+  width: fit-content;
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.stage-state-check-details > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.stage-state-check-basis {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin-top: var(--s-1);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+
+.stage-state-check-quote {
+  padding-left: var(--s-2);
+  border-left: 2px solid var(--rule-strong);
+  color: var(--ink-3);
+}
+
 .stage-preflight-save {
   display: flex;
   flex-wrap: wrap;

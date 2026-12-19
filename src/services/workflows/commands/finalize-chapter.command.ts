@@ -1,4 +1,5 @@
 import type { FinalizedCharacterArtifact } from '../../../shared/finalized-character-generation'
+import { triggerBlueprintStateCheck } from '../../blueprint-state-check'
 import { runFinalizationGeneration } from '../../finalization-generation'
 import { routeModelId } from '../../model-routing'
 import { useLLMStore } from '../../../stores/llm-store'
@@ -73,6 +74,7 @@ export interface FinalizeChapterParams {
   chapterNumber: number
   chapterInfo: ChapterInfo
   stopOnPostProcessFailure?: boolean
+  skipBlueprintStateCheck?: boolean
   eventSource?: 'manual' | 'batch'
   snapshot?: FinalizationSnapshot
 }
@@ -328,6 +330,7 @@ export interface RunFinalizePostProcessParams {
   sourceLabel: string
   finalizedSource: FinalizedSourceIdentity
   stopOnFailure?: boolean
+  skipBlueprintStateCheck?: boolean
   onStepStart?: (label: string) => void
   onlyFailed?: boolean
   retryInvalidResult?: boolean
@@ -446,7 +449,12 @@ export class RunFinalizePostProcessCommand extends BaseWorkflowCommand<PostProce
         projectSession,
       },
     )
-    if (status.steps.character_cards?.ok) this.notifyRefresh(['characterCards'], this.params.project.path, projectSession)
+    if (status.steps.character_cards?.ok) {
+      this.notifyRefresh(['characterCards'], this.params.project.path, projectSession)
+      if (!context.cancelled && !this.params.skipBlueprintStateCheck) {
+        void triggerBlueprintStateCheck(projectSession, this.params.finalizedSource.finalizationId)
+      }
+    }
     return status
   }
 }
@@ -547,6 +555,7 @@ export class FinalizeChapterCommand extends BaseWorkflowCommand<PostProcessStatu
       },
       sourceLabel,
       stopOnFailure: this.params.stopOnPostProcessFailure,
+      skipBlueprintStateCheck: this.params.skipBlueprintStateCheck,
       chapterEntities,
     }).execute({ step: {}, context, callbacks })
     this.assertNotCancelled(context)

@@ -3,21 +3,23 @@ import type { ConsistencyPreflightResult, ExemptionScope, PreflightFinding } fro
 import type { ConsistencyExemption } from '../../../shared/consistency-preflight'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { Button } from '../../ui/Button'
-import { PreflightExemptButtons, PreflightFindingSource } from './PreflightFindingParts'
+import { PreflightExemptButtons, PreflightFindingSource, StateCheckFindingDetail } from './PreflightFindingParts'
 
 interface WritePreflightProps {
   preflight: ConsistencyPreflightResult
   busy: boolean
+  showChapter?: boolean
   onIgnoreOnce: () => void
   onRerun: () => void
   onExempt: (finding: PreflightFinding, scope: ExemptionScope) => void
   onRevoke: (exemption: ConsistencyExemption) => void
 }
 
-export default function WritePreflight({ preflight, busy, onIgnoreOnce, onRerun, onExempt, onRevoke }: WritePreflightProps) {
+export default function WritePreflight({ preflight, busy, showChapter = false, onIgnoreOnce, onRerun, onExempt, onRevoke }: WritePreflightProps) {
   const text = useLocaleStore(s => s.text)
   const { findings } = preflight
   const saved = preflight.exemptions.filter(exemption => !exemption.revoked)
+  const showStateChapter = showChapter || new Set(findings.map(finding => finding.chapterNumber)).size > 1
 
   return (
     <section className="stage-preflight" aria-label={text('一致性预检', 'Consistency preflight', '一貫性の事前チェック')}>
@@ -33,16 +35,29 @@ export default function WritePreflight({ preflight, busy, onIgnoreOnce, onRerun,
       {findings.length > 0 && preflight.statesUnread && (
         <p className="stage-preflight-note">{text('人物状态没读到，这次没查完。', 'Character states could not be read, so this check is incomplete.', '人物の状態を読み込めず、確認は完了していません。')}</p>
       )}
-      {findings.map(finding => (
-        <div key={`${finding.stableFactKey}:${finding.chapterNumber}`} className="stage-preflight-item">
-          <p>{text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)}</p>
-          <p><PreflightFindingSource finding={finding} className="stage-preflight-source" /></p>
-          <p>{text(finding.suggestion.zhCN, finding.suggestion.enUS, finding.suggestion.jaJP ?? finding.suggestion.enUS)}</p>
-          <div className="stage-preflight-save">
-            <PreflightExemptButtons busy={busy} onExempt={scope => onExempt(finding, scope)} />
+      {findings.map(finding => {
+        const stateCheck = finding.stateCheck
+        const issueTitle = text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)
+        const title = stateCheck && showStateChapter
+          ? `${text(`第 ${finding.chapterNumber} 章`, `Chapter ${finding.chapterNumber}`, `第${finding.chapterNumber}章`)} · ${issueTitle}`
+          : issueTitle
+        return (
+          <div key={`${finding.stableFactKey}:${finding.chapterNumber}`} className="stage-preflight-item">
+            <p className={stateCheck ? 'stage-preflight-state-title' : undefined}>{title}</p>
+            {stateCheck ? (
+              <StateCheckFindingDetail detail={stateCheck} />
+            ) : (
+              <>
+                <p><PreflightFindingSource finding={finding} className="stage-preflight-source" /></p>
+                <p>{text(finding.suggestion.zhCN, finding.suggestion.enUS, finding.suggestion.jaJP ?? finding.suggestion.enUS)}</p>
+              </>
+            )}
+            <div className="stage-preflight-save">
+              <PreflightExemptButtons busy={busy} onExempt={scope => onExempt(finding, scope)} />
+            </div>
           </div>
-        </div>
-      ))}
+        )
+      })}
       {findings.length > 0 && (
         <div className="stage-preflight-actions">
           <Button variant="text" size="sm" disabled={busy} onClick={onIgnoreOnce}>{text('仅本次忽略', 'Ignore this time', '今回のみ無視')}</Button>

@@ -201,7 +201,7 @@ async function runOneBatchChapter(
       project, chapterNumber, chapterTitle: title, draftId: chapter.draftId,
       finalizedSource: { draftId: chapter.draftId, chapterNumber, finalizationId, contentHash: chapter.contentHash },
       sourceLabel: localeText(uiLocale, `第${chapterNumber}章定稿`, `Chapter ${chapterNumber} finalization`),
-      stopOnFailure: true, onlyFailed: true, retryInvalidResult: true, chapterEntities: characters, stepKeys,
+      stopOnFailure: true, onlyFailed: true, retryInvalidResult: true, skipBlueprintStateCheck: true, chapterEntities: characters, stepKeys,
     }).execute({ step, context, callbacks })
   }
   if (saved?.finalizationId && saved.characterStatePending) {
@@ -323,6 +323,7 @@ async function runOneBatchChapter(
     chapterNumber,
     chapterInfo,
     stopOnPostProcessFailure: true,
+    skipBlueprintStateCheck: true,
     eventSource: 'batch',
     ...(snapshot ? { snapshot } : {}),
   }).execute({ step, context, callbacks })

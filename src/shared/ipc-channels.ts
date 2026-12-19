@@ -43,7 +43,12 @@ import type {
   SaveFinalizedContinuityRequest,
 } from './finalized-continuity'
 import type { DraftSourceDependency } from './draft-source-dependency'
-import type { BlueprintForPreflight, ConsistencyExemption } from './consistency-preflight'
+import type {
+  BlueprintForPreflight,
+  ConsistencyExemption,
+  ConsistencyExemptionRevokeInput,
+  ConsistencyExemptionSaveInput,
+} from './consistency-preflight'
 import type {
   NarrativeThreadAssignmentInput,
   NarrativeThreadEvent,
@@ -1091,8 +1096,16 @@ export interface DatabaseChannels {
     args: [stableFactKey: string, reason: string, chapterNumber: number | null, expectedProjectPath: string]
     return: { success: boolean; failure?: Failure }
   }
+  'db:consistency-exemption-save-many': {
+    args: [entries: ConsistencyExemptionSaveInput[], expectedProjectPath: string]
+    return: { success: boolean; failure?: Failure }
+  }
   'db:consistency-exemption-revoke': {
     args: [stableFactKey: string, chapterNumber: number | null, expectedProjectPath: string]
+    return: { success: boolean; failure?: Failure }
+  }
+  'db:consistency-exemption-revoke-many': {
+    args: [entries: ConsistencyExemptionRevokeInput[], expectedProjectPath: string]
     return: { success: boolean; failure?: Failure }
   }
   'db:narrative-thread-list': {

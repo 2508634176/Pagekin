@@ -3,19 +3,30 @@ import { useLocaleStore } from '../../../stores/locale-store'
 import { openBuiltinEditor } from '../../../stores/open-builtin-editor'
 import { Button } from '../../ui/Button'
 import { Notice } from '../../ui/Notice'
-import { PreflightExemptButtons, PreflightFindingSource } from '../write/PreflightFindingParts'
-import type { BlueprintContinuityNotice } from './use-blueprint-continuity-notice'
+import { PreflightExemptButtons, PreflightFindingSource, StateCheckFindingDetail } from '../write/PreflightFindingParts'
 import { BlueprintAiFindings } from './BlueprintAiCheckParts'
 import type { BlueprintAiCheck } from './use-blueprint-ai-check'
+import type { BlueprintContinuityNotice } from './use-blueprint-continuity-notice'
 
 function openCharacter(characterId: string, name: string) {
   useCharacterStore.getState().setSelectedId(characterId)
   openBuiltinEditor('character-editor', name, 'character')
 }
 
-export default function BlueprintContinuityNotices({ chapterNumber, notice, ai }: { chapterNumber: number; notice: BlueprintContinuityNotice; ai: BlueprintAiCheck }) {
+export default function BlueprintContinuityNotices({
+  chapterNumber,
+  notice,
+  ai,
+  unsavedChapterNumbers,
+}: {
+  chapterNumber: number
+  notice: BlueprintContinuityNotice
+  ai: BlueprintAiCheck
+  unsavedChapterNumbers?: ReadonlySet<number>
+}) {
   const text = useLocaleStore(s => s.text)
   const exempted = notice.exempted(chapterNumber)
+  const stateFindings = unsavedChapterNumbers?.has(chapterNumber) ? [] : notice.stateFindings(chapterNumber)
   return (
     <>
       {notice.findings(chapterNumber).map(finding => (
@@ -36,6 +47,20 @@ export default function BlueprintContinuityNotices({ chapterNumber, notice, ai }
         >
           <p><PreflightFindingSource finding={finding} /></p>
           <p>{text(finding.suggestion.zhCN, finding.suggestion.enUS, finding.suggestion.jaJP ?? finding.suggestion.enUS)}</p>
+        </Notice>
+      ))}
+      {stateFindings.map(finding => (
+        <Notice
+          key={finding.stableFactKey}
+          tone="warn"
+          title={text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)}
+        >
+          <div className="stage-bp-ai-item">
+            <StateCheckFindingDetail detail={finding.stateCheck} />
+            <div className="stage-bp-ai-actions">
+              <PreflightExemptButtons busy={notice.busy} onExempt={scope => void notice.exempt(chapterNumber, finding, scope)} />
+            </div>
+          </div>
         </Notice>
       ))}
       {exempted && (

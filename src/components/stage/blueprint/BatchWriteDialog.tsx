@@ -160,6 +160,7 @@ function BatchWriteDialogSession(props: BatchChapterProps) {
           <WritePreflight
             preflight={form.consistencyPreflight}
             busy={starting}
+            showChapter
             onIgnoreOnce={() => void form.handleStart(true)}
             onRerun={() => void form.handleStart(false)}
             onExempt={(finding, scope) => void form.saveArrangement(finding, scope)}

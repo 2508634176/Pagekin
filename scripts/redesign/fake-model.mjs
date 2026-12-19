@@ -137,7 +137,7 @@ function revisionPatchReply(prompt, revision) {
   return { kind: 'revision', content: JSON.stringify({ edits: [edit] }) }
 }
 
-function responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, importInference, directoryBlueprints }) {
+function responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, stateCheck, importInference, directoryBlueprints }) {
   const followed = followUpReply(prompt, followUp)
   if (followed) return followed
   const imported = importInference ? importReply(prompt) : null
@@ -160,6 +160,9 @@ function responseFor(prompt, { extraction, plotTree, review, revision, followUp,
   if (patched) return patched
   if (prompt.includes('goalReviews')) return { kind: 'review', content: typeof review === 'string' ? review : REVIEW }
   if (prompt.includes('{"updates"')) return { kind: 'character-state', content: characterState?.(prompt) ?? '{"updates":[]}' }
+  if (prompt.includes('蓝图自己写明这条状态已经变了') || prompt.includes('the blueprint itself says this state has already changed')) {
+    return { kind: 'state-check', content: stateCheck?.(prompt) ?? '{"findings":[]}' }
+  }
   if (extraction && prompt.includes('【资料 ')) return { kind: 'character-extraction', content: characterExtraction(prompt, extraction) }
   if (plotTree && prompt.includes('小说剧情结构编辑')) return { kind: 'plot-tree', content: JSON.stringify(fixturePlotTree(JSON.parse(prompt.split('\n').find(line => line.startsWith('{"synopsis"'))))) }
   if (prompt.includes('只写短细纲')) return { kind: 'outline', content: FIXTURE_PROSE }
@@ -191,6 +194,7 @@ export async function startFakeModel(diagnostics) {
   let followUp = null
   let cutAtLength = null
   let characterState = null
+  let stateCheck = null
   let keylessEmbeddings = false
   let failedRerank = false
   let importInference = false
@@ -223,6 +227,7 @@ export async function startFakeModel(diagnostics) {
   const replyFollowUp = build => { followUp = build }
   const stopAtLength = predicate => { cutAtLength = predicate }
   const replyCharacterState = build => { characterState = build }
+  const replyStateCheck = build => { stateCheck = build }
   const acceptKeylessEmbeddings = (accepted = true) => { keylessEmbeddings = accepted }
   const failRerank = (failed = true) => { failedRerank = failed }
   const replyImport = () => { importInference = true }
@@ -253,7 +258,7 @@ export async function startFakeModel(diagnostics) {
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString('utf8'))
       await pass()
       const prompt = [body.system ?? '', ...(body.messages ?? []).map(message => message.content)].join('\n')
-      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, importInference, directoryBlueprints })
+      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, stateCheck, importInference, directoryBlueprints })
       chats.push({ kind, model: body.model, messages: body.messages, protocol: 'anthropic',
         anthropicVersion: request.headers['anthropic-version'] ?? null, system: body.system ?? null, maxTokens: body.max_tokens, stream: body.stream === true })
       record(kind, `anthropic ${prompt.slice(0, 100).replace(/\s+/g, ' ')}`)
@@ -298,7 +303,7 @@ export async function startFakeModel(diagnostics) {
     if (request.url === '/v1/responses') {
       await pass()
       const prompt = [body.instructions ?? '', ...(body.input ?? []).map(message => message.content)].join('\n')
-      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, importInference, directoryBlueprints })
+      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, stateCheck, importInference, directoryBlueprints })
       chats.push({ kind, model: body.model, messages: body.input, protocol: 'openai-responses', instructions: body.instructions ?? null,
         store: body.store, maxTokens: body.max_output_tokens, stream: body.stream === true })
       record(kind, `responses ${prompt.slice(0, 100).replace(/\s+/g, ' ')}`)
@@ -326,7 +331,7 @@ export async function startFakeModel(diagnostics) {
       return
     }
     const prompt = (body.messages ?? []).map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)).join('\n')
-    const reply = responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, importInference, directoryBlueprints })
+    const reply = responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, stateCheck, importInference, directoryBlueprints })
     const { kind } = reply
     const content = kind === 'character-state' && brokenCharacterState ? '角色状态暂时无法整理。' : reply.content
     chats.push({ kind, model: body.model, messages: body.messages, maxTokens: body.max_tokens ?? body.max_completion_tokens })
@@ -359,6 +364,6 @@ export async function startFakeModel(diagnostics) {
   })
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   server.unref()
-  return { port: server.address().port, setScenarioRequestHandler, requests, chats, gate, streamProse, streamLog, replyCharacterCards, breakCharacterState, dropCharacterState, replyPlotTree, failProse, replyReview, replyRevision, replyFollowUp, stopAtLength, replyCharacterState, acceptKeylessEmbeddings, failRerank, replyImport, replyDirectoryBlueprints, rejectContextLength, embeddingAuthorizations,
+  return { port: server.address().port, setScenarioRequestHandler, requests, chats, gate, streamProse, streamLog, replyCharacterCards, breakCharacterState, dropCharacterState, replyPlotTree, failProse, replyReview, replyRevision, replyFollowUp, stopAtLength, replyCharacterState, replyStateCheck, acceptKeylessEmbeddings, failRerank, replyImport, replyDirectoryBlueprints, rejectContextLength, embeddingAuthorizations,
     close: () => new Promise(resolve => { server.closeAllConnections(); server.close(() => resolve()) }) }
 }

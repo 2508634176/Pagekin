@@ -12,6 +12,7 @@ import {
   launchChapterWrite,
   preferredGenerationModelId,
 } from '../../../services/chapter-write-launch'
+import { globalEventBus } from '../../../shared/event-bus'
 import type { ProjectSessionContext } from '../../../shared/ipc-channels'
 import { routeStageModel } from '../../../shared/model-stage-routing'
 import type { ChapterWritePrefill } from '../../../stores/layout-store'
@@ -175,14 +176,18 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
 
   const saveArrangement = async (finding: PreflightFinding, scope: ExemptionScope) => {
     const saved = await changeArrangement(note('保存一致性安排失败', 'Could not save the consistency arrangement.', '一貫性の扱いを保存できませんでした。'),
-      session => saveFindingExemption(session, finding, scope, text))
-    if (saved) await start(false, saved)
+      session => saveFindingExemption(session, finding, scope, text, preflight?.exemptions))
+    if (saved) {
+      globalEventBus.emit('STATE_CHECK_UPDATED', { projectSession: saved })
+      await start(false, saved)
+    }
   }
 
   const revokeArrangement = async (exemption: ConsistencyExemption) => {
     const revoked = await changeArrangement(note('撤销一致性安排失败', 'Could not revoke the consistency arrangement.', '一貫性の扱いを取り消せませんでした。'),
       session => ipc.invokeWithProjectSession(session, 'db:consistency-exemption-revoke', exemption.stableFactKey, exemption.chapterNumber, session.projectPath))
     if (!revoked) return
+    globalEventBus.emit('STATE_CHECK_UPDATED', { projectSession: revoked })
     setPreflight(current => current ? {
       ...current,
       exemptions: current.exemptions.map(item => item === exemption ? { ...item, revoked: true } : item),

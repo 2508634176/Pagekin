@@ -46,9 +46,18 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
   selectRequest?: number
 }) {
   const text = useLocaleStore(s => s.text)
-  const continuity = useBlueprintContinuityNotice()
+  const continuity = useBlueprintContinuityNotice(projectKey)
   const plan = useChapterBlueprints({ projectKey, initialChapterNumber, selectRequest, onSaved: (session, saved) => void continuity.check(session, saved), onExternalRefresh: continuity.clear })
-  const ai = useBlueprintAiCheck(projectKey, plan.blueprints)
+  const effectiveStateCoverage = useMemo(() => {
+    if (plan.unsavedChapterNumbers.size === 0) return continuity.stateCoverage
+    const dropUnsaved = <T,>(source: ReadonlyMap<number, T>) =>
+      new Map([...source].filter(([chapter]) => !plan.unsavedChapterNumbers.has(chapter)))
+    return {
+      coveredByChapter: dropUnsaved(continuity.stateCoverage.coveredByChapter),
+      visibleByChapter: dropUnsaved(continuity.stateCoverage.visibleByChapter),
+    }
+  }, [continuity.stateCoverage, plan.unsavedChapterNumbers])
+  const ai = useBlueprintAiCheck(projectKey, plan.blueprints, effectiveStateCoverage)
   const trash = useChapterTrash()
   const { chapters } = useStageView()
   const rows = useMemo(() => new Map(chapters.map(row => [row.number, row])), [chapters])
@@ -210,7 +219,7 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
 
       <BlueprintAiSummary ai={ai} onSelectChapter={chapter => plan.setSelectedIdx(plan.blueprints.findIndex(blueprint => blueprint.chapterNumber === chapter))} />
 
-      {selected && <BlueprintContinuityNotices chapterNumber={selected.chapterNumber} notice={continuity} ai={ai} />}
+      {selected && <BlueprintContinuityNotices chapterNumber={selected.chapterNumber} notice={continuity} ai={ai} unsavedChapterNumbers={plan.unsavedChapterNumbers} />}
 
       {count === 0 ? (
         <div className="stage-bp-empty">

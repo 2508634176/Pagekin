@@ -189,7 +189,7 @@ export async function launchChapterWrite({
         userGuidance: form.userGuidance,
         notes: persisted?.notes ?? '',
         ...filledBlueprintBridge(persisted ?? {}),
-      }])
+      }], { persistedBlueprints: new Map([[targetChapter, persisted]]) })
       if (gone()) return { kind: 'stale' }
       if (preflight.findings.length > 0) return { kind: 'preflight', preflight }
       evidenceUnread = preflight.statesUnread === true

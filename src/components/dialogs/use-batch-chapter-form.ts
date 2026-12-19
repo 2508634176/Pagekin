@@ -11,6 +11,7 @@ import {
 import { guardChapterWriting } from '../../services/workflow-guards'
 import { ipc } from '../../services/ipc-client'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
+import { globalEventBus } from '../../shared/event-bus'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import { routeStageModel } from '../../shared/model-stage-routing'
 import {
@@ -184,9 +185,11 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
           '一貫性を確認するための根拠を現在取得できません。一括執筆は続行します。',
         ))
         try {
+          const presentBlueprints = blueprints.filter((blueprint): blueprint is NonNullable<typeof blueprint> => !!blueprint)
           const preflight = await readConsistencyPreflight(
             projectSession,
-            blueprints.filter((blueprint): blueprint is NonNullable<typeof blueprint> => !!blueprint),
+            presentBlueprints,
+            { persistedBlueprints: new Map(presentBlueprints.map(blueprint => [blueprint.chapterNumber, blueprint])) },
           )
           if (gone()) return
           setConsistencyPreflight(preflight)
@@ -272,15 +275,15 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
 
   const changeArrangement = async (action: ActionName, call: (session: ProjectSessionContext) => Promise<{ success: boolean; error?: string }>) => {
     const session = captureProjectSession(useProjectStore.getState().currentProject)
-    if (!session || starting) return false
+    if (!session || starting) return null
     setStarting(true)
     setError(null)
     try {
       requireIpcSuccess(await call(session), action)
-      return true
+      return session
     } catch (cause) {
       if (isProjectSessionCurrent(session)) setError(displayedErrorMessage(currentInterfaceLocale(), cause))
-      return false
+      return null
     } finally {
       setStarting(false)
     }
@@ -288,14 +291,18 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
 
   const saveArrangement = async (finding: PreflightFinding, scope: ExemptionScope) => {
     const saved = await changeArrangement(['保存一致性安排', 'save the consistency arrangement', '一貫性の調整の保存'],
-      session => saveFindingExemption(session, finding, scope, text))
-    if (saved) await handleStart(false)
+      session => saveFindingExemption(session, finding, scope, text, consistencyPreflight?.exemptions))
+    if (saved) {
+      globalEventBus.emit('STATE_CHECK_UPDATED', { projectSession: saved })
+      await handleStart(false)
+    }
   }
 
   const revokeArrangement = async (exemption: ConsistencyExemption) => {
     const revoked = await changeArrangement(['撤销一致性安排', 'revoke the consistency arrangement', '一貫性の調整の取り消し'],
       session => ipc.invokeWithProjectSession(session, 'db:consistency-exemption-revoke', exemption.stableFactKey, exemption.chapterNumber, session.projectPath))
     if (!revoked) return
+    globalEventBus.emit('STATE_CHECK_UPDATED', { projectSession: revoked })
     setConsistencyPreflight(current => current ? {
       ...current,
       exemptions: current.exemptions.map(item => item === exemption ? { ...item, revoked: true } : item),

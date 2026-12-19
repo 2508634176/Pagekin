@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { parseBlueprintContinuityCheck } from '../blueprint-continuity-check'
-import { buildBlueprintStateCheckTask, recaptureStateCheck, stateCheckScope, stateFindings, type StateCheckMaterial, type StateCheckRun } from '../blueprint-state-check'
+import {
+  buildBlueprintStateCheckTask,
+  filterStateFindingsForPreflight,
+  recaptureStateCheck,
+  stateCheckScope,
+  stateFindings,
+  type StateCheckMaterial,
+  type StateCheckRun,
+  type StateFinding,
+} from '../blueprint-state-check'
 import type { CharacterRelationNode, CharacterStateNode, ContinuityProvenance } from '../character-continuity'
 import type { CharacterStateTextField } from '../character-roster'
 
@@ -309,5 +318,30 @@ describe('stateFindings', () => {
     const shown = stateFindings([run(material, 4, [first.eventId, second.eventId])], { ...current, blueprints: both, nodes: [first, second] })
     expect(shown[0]!.stableFactKeys).toEqual(['state:id-顾南:relation:id-秦霜'])
     expect(shown[0]!.subjects).toEqual([{ subjectId: 'id-顾南', aspect: 'relation', targetId: 'id-秦霜' }])
+  })
+
+  it('旧的死亡豁免不会隐藏重定稿改为重伤后的身体状态提醒，节点缺失时也不误隐藏', () => {
+    const injured = state('温若', 'physicalState', '右腿骨折卧床', 1)
+    const deadCh1 = state('温若', 'physicalState', '已死', 1)
+    const deathExemption = [{ stableFactKey: 'death:1:id-温若', reason: '作者确认是有意安排', revoked: false, chapterNumber: 2 }]
+    const injuredFinding: StateFinding = {
+      chapterNumber: 2,
+      eventIds: [injured.eventId],
+      subjects: [{ subjectId: 'id-温若', aspect: 'physicalState' }],
+      sourceChapter: 1,
+      issue: '温若右腿骨折卧床，第 2 章仍写她奔跑。',
+      stableFactKeys: ['state:id-温若:physicalState'],
+    }
+    const deadFinding: StateFinding = {
+      chapterNumber: 2,
+      eventIds: [deadCh1.eventId],
+      subjects: [{ subjectId: 'id-温若', aspect: 'physicalState' }],
+      sourceChapter: 1,
+      issue: '温若已死，第 2 章仍写她出场。',
+      stableFactKeys: ['state:id-温若:physicalState'],
+    }
+    expect(filterStateFindingsForPreflight([injuredFinding], [], deathExemption, { nodes: [injured] })).toEqual([injuredFinding])
+    expect(filterStateFindingsForPreflight([deadFinding], [], deathExemption, { nodes: [deadCh1] })).toEqual([])
+    expect(filterStateFindingsForPreflight([deadFinding], [], deathExemption, { nodes: [] })).toEqual([deadFinding])
   })
 })
