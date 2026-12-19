@@ -126,8 +126,11 @@ function installIpc() {
     if (channel === 'db:blueprint-get') return stored.find(item => item.chapterNumber === args[0]) ?? null
     if (channel === 'db:blueprint-upsert') {
       const updated = args[0] as ChapterBlueprint
+      const previous = stored.find(item => item.chapterNumber === updated.chapterNumber)
       stored = stored.map(item => item.chapterNumber === updated.chapterNumber ? updated : item)
-      stateFindings = stateFindings.filter(item => item.chapterNumber !== updated.chapterNumber)
+      if (!previous || previous.title !== updated.title || previous.keyEvents !== updated.keyEvents) {
+        stateFindings = stateFindings.filter(item => item.chapterNumber !== updated.chapterNumber)
+      }
       return { success: true }
     }
     if (channel === 'db:draft-authority-sequence') {
@@ -397,9 +400,80 @@ describe('定稿后自动状态检查的蓝图与写章前界面', () => {
     await act(async () => page.getByRole('button', { name: 'AI 检查' }).click())
     await expect.element(page.getByText('AI 检查到第 3 章，未发现新的时间线矛盾；已有矛盾已在对应章的状态提醒里显示。')).toBeVisible()
 
-    await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill('临时改写'))
+    const titleInput = page.getByRole('textbox', { name: '章节标题' })
+    await act(async () => titleInput.fill('临时改写'))
     await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
     await expect.element(page.getByText('AI 检查到第 3 章，未发现新的时间线矛盾；已有矛盾已在对应章的状态提醒里显示。')).not.toBeInTheDocument()
+
+    await act(async () => titleInput.fill('渡口'))
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+    await expect.element(page.getByText('手动查到的重复残纸矛盾。')).toBeVisible()
+    await expect.element(page.getByText('AI 检查到第 3 章，未发现新的时间线矛盾；已有矛盾已在对应章的状态提醒里显示。')).not.toBeInTheDocument()
+  })
+
+  it('固定规则提醒盖住同章状态提醒但尚未豁免时，AI 检查汇总不误显没发现矛盾；豁免后才显示', async () => {
+    const deadNode: ContinuityNode = {
+      eventId: 'ev-dead-1',
+      subjectId: 'wenruo',
+      subjectName: '温若',
+      aspect: 'physicalState',
+      value: '已死',
+      effectiveChapter: 1,
+      provenance: { kind: 'derived', source: { draftId: 1, finalizationId: 'fin-1', chapterNumber: 1, contentHash: 'a'.repeat(64) } },
+      draftId: 1,
+      seq: 3,
+      quote: { start: 0, end: 8, text: '温若坠入寒潭身亡。' },
+    }
+    const deadStateFinding: StateFinding = {
+      chapterNumber: 2,
+      eventIds: ['ev-dead-1'],
+      subjects: [{ subjectId: 'wenruo', aspect: 'physicalState' }],
+      sourceChapter: 1,
+      issue: '温若在第 1 章已身亡，第 2 章蓝图仍安排她现身渡口。',
+      stableFactKeys: ['state:wenruo:physicalState'],
+    }
+    continuityNodes = [deadNode]
+    stateFindings = [deadStateFinding]
+    latestContinuity = {
+      view: { handle: { projectId: SESSION.projectId, epoch: SESSION.leaseId, rootActionId: 'r-dead', runId: 'ai-dead-1' }, status: 'completed', budgetDiagnostics: [], artifacts: [], candidates: [] },
+      modelId: 'm1',
+      attemptCount: 1,
+      effects: [],
+      sourceStatus: 'current',
+      context: {
+        projectId: SESSION.projectId,
+        kind: 'continuity',
+        input: { kind: 'continuity' },
+        chapters: stored.slice(1).map(continuityCheckChapter),
+        nodes: [continuityCheckNode(deadNode)],
+      },
+      result: {
+        kind: 'continuity',
+        checkedThroughChapter: 3,
+        droppedFindings: 0,
+        findings: [
+          { chapterNumber: 2, eventIds: ['ev-dead-1'], points: [{ issue: '温若已死却在渡口现身。', suggestion: '删去温若出场。' }] },
+        ],
+      },
+    }
+
+    await renderBlueprint(2)
+    await expect.element(page.getByText(deadStateFinding.issue)).toBeVisible()
+
+    const titleInput = page.getByRole('textbox', { name: '章节标题' })
+    await act(async () => titleInput.fill('临时改写'))
+    await act(async () => titleInput.fill('渡口'))
+    await act(async () => page.getByRole('button', { name: '保存此章', exact: true }).click())
+    await expect.element(page.getByText('温若第 1 章已死，这一章仍安排其出场。')).toBeVisible()
+    await expect.element(page.getByText(deadStateFinding.issue)).not.toBeInTheDocument()
+
+    await act(async () => page.getByRole('button', { name: 'AI 检查' }).click())
+    await expect.element(page.getByText('AI 检查到第 3 章，未发现新的时间线矛盾；已有矛盾已在对应章的状态提醒里显示。')).toBeVisible()
+    await expect.element(page.getByText('没发现和时间线矛盾的地方。检查到第 3 章。')).not.toBeInTheDocument()
+
+    await act(async () => page.getByRole('button', { name: '这是有意安排' }).click())
+    await vi.waitFor(() => expect(exemptions.some(item => item.stableFactKey === 'death:1:wenruo' && !item.revoked)).toBe(true))
+    await expect.element(page.getByText('没发现和时间线矛盾的地方。检查到第 3 章。')).toBeVisible()
   })
 
   it('豁免固定规则死亡提醒后，对应状态检查提醒不会反手弹出', async () => {

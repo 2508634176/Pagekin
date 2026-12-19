@@ -4,13 +4,12 @@ import { countDraftUnits } from '../../src/shared/draft-units'
 import { createImportRunChapterBatchCheckpointId, parseImportRunChapterBatchCheckpointId, type ImportPurpose } from '../../src/shared/import-run'
 import {
   buildManuscriptCastIndex,
-  containsCharacterMention,
   type ManuscriptCastIndex,
   type ManuscriptCastIndexBlueprint,
   type ManuscriptCastIndexChapterNote,
 } from '../../src/shared/import-cast-index'
 import type { ImportGenerationContext, ImportGenerationSlot } from '../../src/shared/import-generation'
-import { BlueprintRepository, type BlueprintData } from '../repositories/blueprint-repository'
+import { BlueprintRepository, type BlueprintData, type BlueprintRelationshipHint } from '../repositories/blueprint-repository'
 import { ProjectCoreRepository } from '../repositories/project-core-repository'
 import { SummaryRepository } from '../repositories/summary-repository'
 import { listPendingFinalizedProposalNamesByChapter } from './character-proposal-service'
@@ -73,30 +72,68 @@ function loadManifestChapterRows(db: Database.Database, runChainIds: readonly st
   return [...byChapter.values()].sort((left, right) => left.chapter_number - right.chapter_number)
 }
 
-function committedBlueprintChaptersForRunChain(db: Database.Database, runChainIds: readonly string[]): Set<number> {
-  const committed = new Set<number>()
-  if (runChainIds.length === 0 || !relationExists(db, 'import_run_receipts')) return committed
-  const placeholders = runChainIds.map(() => '?').join(',')
-  const receipts = db.prepare(
-    `SELECT payload_json FROM import_run_receipts WHERE run_id IN (${placeholders}) AND stage='blueprints' AND state='committed'`,
-  ).all(...runChainIds) as Array<{ payload_json: string }>
-  for (const row of receipts) {
-    let payload: { blueprints?: unknown }
-    try { payload = JSON.parse(row.payload_json) as { blueprints?: unknown } } catch { continue }
-    if (!Array.isArray(payload.blueprints)) continue
-    for (const item of payload.blueprints) {
-      if (!item || typeof item !== 'object') continue
-      const chapterNumber = 'chapterNumber' in item ? item.chapterNumber : undefined
-      const retained = 'retainedByFillEmpty' in item ? item.retainedByFillEmpty : undefined
-      if (typeof chapterNumber === 'number' && retained !== true) committed.add(chapterNumber)
+function readStructuredHints(value: unknown): BlueprintRelationshipHint[] {
+  if (!Array.isArray(value)) return []
+  const list: BlueprintRelationshipHint[] = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue
+    const from = 'from' in entry ? entry.from : undefined
+    const to = 'to' in entry ? entry.to : undefined
+    const relation = 'relation' in entry ? entry.relation : undefined
+    if (typeof from === 'string' && typeof to === 'string' && typeof relation === 'string') {
+      list.push({ from, to, relation })
     }
   }
-  return committed
+  return list
 }
 
-function blueprintMatchesImportedChapter(blueprint: BlueprintData, chapterText: string): boolean {
-  if (!chapterText.trim()) return false
-  return blueprint.characters.some(name => name.trim() && containsCharacterMention(chapterText, name))
+function committedBlueprintSnapshotsForRunChain(
+  db: Database.Database,
+  runChainIds: readonly string[],
+  chapterByNumber: ReadonlyMap<number, ImportRunChapterRow>,
+): ManuscriptCastIndexBlueprint[] {
+  const byChapter = new Map<number, ManuscriptCastIndexBlueprint>()
+  if (runChainIds.length === 0 || !relationExists(db, 'import_run_receipts')) return []
+  const readReceipts = db.prepare(
+    "SELECT effect_receipt_json FROM import_run_receipts WHERE run_id = ? AND stage='blueprints' AND state='committed'",
+  )
+  for (const runId of runChainIds) {
+    const receipts = readReceipts.all(runId) as Array<{ effect_receipt_json: string | null }>
+    for (const row of receipts) {
+      if (!row.effect_receipt_json) continue
+      let parsed: { characterSyncInput?: unknown }
+      try {
+        parsed = JSON.parse(row.effect_receipt_json) as { characterSyncInput?: unknown }
+      } catch {
+        continue
+      }
+      if (!Array.isArray(parsed?.characterSyncInput)) continue
+      for (const item of parsed.characterSyncInput) {
+        if (!item || typeof item !== 'object') continue
+        const candidate = item as Partial<BlueprintData>
+        const chapterNumber = candidate.chapterNumber
+        if (
+          typeof chapterNumber !== 'number'
+          || candidate.retainedByFillEmpty !== undefined
+          || !chapterByNumber.has(chapterNumber)
+          || byChapter.has(chapterNumber)
+          || typeof candidate.title !== 'string'
+          || typeof candidate.keyEvents !== 'string'
+          || !Array.isArray(candidate.characters)
+          || !candidate.characters.every(name => typeof name === 'string')
+        ) continue
+        const hints = readStructuredHints(candidate.relationshipHints)
+        byChapter.set(chapterNumber, {
+          chapterNumber,
+          title: candidate.title,
+          keyEvents: candidate.keyEvents,
+          characters: candidate.characters,
+          ...(hints.length > 0 ? { relationshipHints: hints } : {}),
+        })
+      }
+    }
+  }
+  return [...byChapter.values()].sort((left, right) => left.chapterNumber - right.chapterNumber)
 }
 
 function collectCastBlueprints(
@@ -105,17 +142,11 @@ function collectCastBlueprints(
   runChainIds: readonly string[],
   chapterByNumber: ReadonlyMap<number, ImportRunChapterRow>,
 ): ManuscriptCastIndexBlueprint[] {
+  if (purpose === 'reference') {
+    return committedBlueprintSnapshotsForRunChain(db, runChainIds, chapterByNumber)
+  }
   if (!relationExists(db, 'blueprints')) return []
-  const persisted = BlueprintRepository.getAll(db).filter(blueprint => chapterByNumber.has(blueprint.chapterNumber))
-  const committedChapters = purpose === 'reference'
-    ? committedBlueprintChaptersForRunChain(db, runChainIds)
-    : undefined
-  const scoped = purpose === 'reference'
-    ? persisted.filter(blueprint => (
-      committedChapters!.has(blueprint.chapterNumber)
-      || blueprintMatchesImportedChapter(blueprint, chapterByNumber.get(blueprint.chapterNumber)?.content_snapshot ?? '')
-    ))
-    : persisted
+  const scoped = BlueprintRepository.getAll(db).filter(blueprint => chapterByNumber.has(blueprint.chapterNumber))
   if (scoped.length === 0) return []
   const committedHints = relationExists(db, 'blueprint_commit_operations')
     ? BlueprintRepository.committedStructuredRelationshipHints(scoped, db)

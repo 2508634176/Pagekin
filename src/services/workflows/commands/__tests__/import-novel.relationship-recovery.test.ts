@@ -5,7 +5,10 @@ import { useProjectStore } from '../../../../stores/project-store'
 import type { CharacterRosterEntry } from '../../../../shared/character-roster'
 import type { StepCallbacks, WorkflowContext } from '../../../../stores/workflow-store'
 import { InferGlobalSettingsCommand as RuntimeInferGlobalSettingsCommand } from '../import-novel.command'
-import { importRecoveryBatches } from '../import-inference-contract'
+import {
+  decodeRecoveredImportInference,
+  importRecoveryBatches,
+} from '../import-inference-contract'
 import { createWorkflowRuntimeDependencies, DEFAULT_CAPABILITY_EVIDENCE, useFakeModelStream, workflowRuntimeDependencies, type FakeGenerateStream } from './workflow-generation-runtime.fixture'
 import type { WorkflowGenerationRuntimeDependencies } from '../base-command'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
@@ -817,5 +820,47 @@ describe('InferGlobalSettingsCommand relationship endpoint recovery', () => {
     await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
     expect(sameNameStream).toHaveBeenCalledTimes(4)
     expect(committedEntries(sameNameInvoke).filter(entry => entry.name === '老陈')).toHaveLength(2)
+  })
+
+  it('replays multiple unbatched legacy recovery deltas without truncating after the first delta', () => {
+    const initial = validInference()
+    initial.characterCards[0].relationships.push(
+      { target: '韩烁', relation: '旧债牵连' },
+      { target: '叶宁', relation: '暗中相助' },
+    )
+    const recovered = decodeRecoveredImportInference(
+      JSON.stringify(initial),
+      [
+        JSON.stringify({ characterCards: [card('韩烁', 'supporting')] }),
+        JSON.stringify({ characterCards: [card('叶宁', 'supporting')] }),
+      ],
+      zh => zh,
+      undefined,
+      { legacyReplay: true },
+    )
+    expect(recovered.accepted).toBe(2)
+    expect(recovered.missing).toEqual([])
+    expect(recovered.result.characterCards.map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '韩烁', '叶宁'])
+  })
+
+  it('preserves invalid non-string aliases so decodeOptionalAliases rejects them with invalid_type', () => {
+    const initial = {
+      ...validInference(),
+      characterCards: [
+        { ...card('陆舟', 'protagonist'), aliases: [123] },
+        card('苏绾', 'supporting'),
+        card('顾岩', 'antagonist'),
+      ],
+      excludedCandidates: [
+        { rawName: '舟哥', reason: 'alias-merged', mergedInto: '陆舟' },
+      ],
+    }
+    expect(() => decodeRecoveredImportInference(JSON.stringify(initial), [], zh => zh)).toThrow(
+      expect.objectContaining({
+        name: 'StructuredContractDiagnostic',
+        code: 'invalid_type',
+        path: 'characterCards[0].aliases',
+      }),
+    )
   })
 })

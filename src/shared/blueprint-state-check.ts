@@ -325,38 +325,30 @@ function coveredByFixedRules(
   exempted: ReadonlySet<string>,
   nodeById: ReadonlyMap<string, ContinuityNode> | undefined,
 ): boolean {
-  if (finding.subjects.length === 0) return false
+  if (finding.subjects.length === 0 || !nodeById) return false
+  if (finding.eventIds.length === 0 || finding.eventIds.some(id => !nodeById.has(id))) return false
   const relationEvents = new Set(fixedRelationEvents)
-  const exemptedDeathSubjects = new Set<string>()
   for (const key of exempted) {
-    const deadSubject = deathFindingCharacterId(key)
-    if (deadSubject) exemptedDeathSubjects.add(deadSubject)
-    else if (key.startsWith('relation:')) relationEvents.add(key.slice('relation:'.length))
+    if (key.startsWith('relation:')) relationEvents.add(key.slice('relation:'.length))
   }
   const hasRelation = finding.subjects.some(subject => subject.aspect === 'relation')
   if (hasRelation) {
-    const relationIds = nodeById
-      ? finding.eventIds.filter(id => nodeById.get(id)?.aspect === 'relation')
-      : finding.subjects.every(subject => subject.aspect === 'relation') ? finding.eventIds : []
+    const relationIds = finding.eventIds.filter(id => nodeById.get(id)?.aspect === 'relation')
     if (relationIds.length === 0 || !relationIds.every(id => relationEvents.has(id))) return false
   }
   return finding.subjects.every(subject => {
     if (subject.aspect === 'relation') return true
     if (subject.aspect !== 'physicalState') return false
+    const physicalNodes = finding.eventIds
+      .map(id => nodeById.get(id))
+      .filter((node): node is CharacterStateNode => node !== undefined && node.aspect === 'physicalState' && node.subjectId === subject.subjectId)
+    if (physicalNodes.length === 0 || !physicalNodes.every(node => isDeathState(node.value, node.subjectName))) return false
     if (fixedDeadSubjects?.has(subject.subjectId)) return true
-    if (nodeById) {
-      const physicalNodes = finding.eventIds
-        .map(id => nodeById.get(id))
-        .filter((node): node is CharacterStateNode => node !== undefined && node.aspect === 'physicalState' && node.subjectId === subject.subjectId)
-      if (physicalNodes.length === 0) return false
-      return physicalNodes.every(node => {
-        if (!isDeathState(node.value, node.subjectName)) return false
-        const basis = continuityBasis(node)
-        const chapter = basis ? basis.sourceChapter : node.effectiveChapter
-        return exempted.has(deathFindingKey(node.subjectId, chapter)) || exempted.has(deathFindingKey(node.subjectId, node.effectiveChapter))
-      })
-    }
-    return exempted.has(deathFindingKey(subject.subjectId, finding.sourceChapter)) || exemptedDeathSubjects.has(subject.subjectId)
+    return physicalNodes.every(node => {
+      const basis = continuityBasis(node)
+      const chapter = basis ? basis.sourceChapter : node.effectiveChapter
+      return exempted.has(deathFindingKey(node.subjectId, chapter)) || exempted.has(deathFindingKey(node.subjectId, node.effectiveChapter))
+    })
   })
 }
 

@@ -524,6 +524,42 @@ describe('#1370 Form 2A stage order, CastIndex, aliases persistence, and rename 
     const ch1 = makeChapter(1, '第一章陈九在当铺等候林岚。')
     const ch2 = makeChapter(2, '第二章林岚在报馆遇见沈砚。')
     const ch3 = makeChapter(3, '第三章陆沉携带账册返回码头。')
+    const commitRefBlueprints = (runId: string, chapters: ImportRunChapterSnapshot[], blueprints: BlueprintData[]) => {
+      const execution = ImportRunRepository.startOrResume(runId, `runner-${runId}`).execution
+      for (const item of chapters) {
+        const binding = ImportRunRepository.resolveReferenceImportAuthority(runId, execution, item.number)
+        const documentId = sha256(`reference-import:${binding.stableKey}`)
+        db.prepare(`INSERT INTO import_reference_documents(
+          document_id,idempotency_key_hash,content_hash,chunk_set_hash,expected_chunk_count,corpus_kind,state
+        ) VALUES(?,?,?,?,1,'reference','committed')`).run(documentId, sha256(binding.stableKey), binding.contentFingerprint, sha256(`chunk:${runId}:${item.number}`))
+        ImportRunRepository.commitReferenceImportReceipt(runId, execution, item.number, documentId)
+      }
+      ImportRunRepository.completeBatch(runId, 'knowledge', createImportRunChapterBatchCheckpointId(chapters), execution)
+      ImportRunRepository.advanceStage(runId, 'knowledge', 'style', execution)
+      ImportRunRepository.prepareEffectReceipt({
+        runId, stage: 'style', batchId: 'done', effectKey: 'writing-style',
+        kind: 'project-writing-style', payload: { writingStyle: '冷峻白描' },
+      }, execution)
+      ImportRunRepository.commitEffectReceipt(runId, 'style', 'done', execution)
+      ImportRunRepository.advanceStage(runId, 'style', 'blueprints', execution)
+      const batchId = createImportRunChapterBatchCheckpointId(chapters)
+      const startChapter = chapters[0]!.number
+      const endChapter = chapters.at(-1)!.number
+      ImportRunRepository.prepareEffectReceipt({
+        runId, stage: 'blueprints', batchId, effectKey: `blueprints:${batchId}`,
+        kind: 'chapter-blueprint-range',
+        payload: {
+          mode: 'replace-range',
+          operationId: `import-blueprints-${runId}-${startChapter}-${endChapter}`,
+          startChapter,
+          endChapter,
+          blueprints,
+        },
+      }, execution)
+      ImportRunRepository.commitEffectReceipt(runId, 'blueprints', batchId, execution)
+      ImportRunRepository.advanceStage(runId, 'blueprints', 'global', execution)
+    }
+
     ImportRunRepository.prepare({
       runId: 'ext-base-run',
       purpose: 'reference',
@@ -532,6 +568,10 @@ describe('#1370 Form 2A stage order, CastIndex, aliases persistence, and rename 
       locale: 'zh-CN',
       chapters: [ch1, ch2],
     })
+    commitRefBlueprints('ext-base-run', [ch1, ch2], [
+      makeBlueprint(1, ['陈九', '林岚'], '当铺会面'),
+      makeBlueprint(2, ['林岚', '沈砚'], '报馆对峙'),
+    ])
     db.prepare("UPDATE import_runs SET status='completed',stage='completed' WHERE id='ext-base-run'").run()
     ImportRunRepository.prepare({
       runId: 'ext-child-run',
@@ -541,10 +581,8 @@ describe('#1370 Form 2A stage order, CastIndex, aliases persistence, and rename 
       locale: 'zh-CN',
       chapters: [ch3],
     })
+    commitRefBlueprints('ext-child-run', [ch3], [makeBlueprint(3, ['陆沉'], '码头归来')])
     db.prepare("UPDATE import_runs SET base_run_id='ext-base-run' WHERE id='ext-child-run'").run()
-    BlueprintRepository.upsert(makeBlueprint(1, ['陈九', '林岚'], '当铺会面'))
-    BlueprintRepository.upsert(makeBlueprint(2, ['林岚', '沈砚'], '报馆对峙'))
-    BlueprintRepository.upsert(makeBlueprint(3, ['陆沉'], '码头归来'))
 
     const ctx = captureImportGenerationContext(db, { runId: 'ext-child-run', stage: 'global', batchId: 'done' })
     expect(ctx.castIndex?.candidates.map(item => item.rawName)).toEqual(expect.arrayContaining(['陈九', '林岚', '沈砚', '陆沉']))
@@ -552,5 +590,94 @@ describe('#1370 Form 2A stage order, CastIndex, aliases persistence, and rename 
     db.prepare("UPDATE import_run_chapters SET content_snapshot='被篡改的第二章正文' WHERE run_id='ext-base-run' AND chapter_number=2").run()
     expect(() => captureImportGenerationContext(db, { runId: 'ext-child-run', stage: 'global', batchId: 'done' }))
       .toThrow('GENERATION_IMPORT_CONTENT_CHANGED')
+  })
+
+  it('excludes pre-existing author blueprints retained by fill-empty from reference castIndex even when names match chapter text', () => {
+    const db = getProjectDb()!
+    const ch1 = makeChapter(1, '第一章陈九站在旧港码头望雨。')
+    const ch2 = makeChapter(2, '第二章沈砚在灯塔下打开铜盒。')
+    BlueprintRepository.upsert(makeBlueprint(1, ['陈九', '作者独占人物'], '作者原有蓝图'))
+
+    ImportRunRepository.prepare({
+      runId: 'ref-fill-empty-isolation',
+      purpose: 'reference',
+      sourceFingerprint: 'c'.repeat(64),
+      sourceDisplay: [{ displayName: 'ref-isolation.txt', mediaType: 'text/plain', size: 120 }],
+      locale: 'zh-CN',
+      chapters: [ch1, ch2],
+    })
+    const execution = ImportRunRepository.startOrResume('ref-fill-empty-isolation', 'runner-isolation').execution
+    for (const item of [ch1, ch2]) {
+      const binding = ImportRunRepository.resolveReferenceImportAuthority('ref-fill-empty-isolation', execution, item.number)
+      const documentId = sha256(`reference-import:${binding.stableKey}`)
+      db.prepare(`INSERT INTO import_reference_documents(
+        document_id,idempotency_key_hash,content_hash,chunk_set_hash,expected_chunk_count,corpus_kind,state
+      ) VALUES(?,?,?,?,1,'reference','committed')`).run(documentId, sha256(binding.stableKey), binding.contentFingerprint, sha256(`chunk:iso:${item.number}`))
+      ImportRunRepository.commitReferenceImportReceipt('ref-fill-empty-isolation', execution, item.number, documentId)
+    }
+    ImportRunRepository.completeBatch('ref-fill-empty-isolation', 'knowledge', createImportRunChapterBatchCheckpointId([ch1, ch2]), execution)
+    ImportRunRepository.advanceStage('ref-fill-empty-isolation', 'knowledge', 'style', execution)
+    ImportRunRepository.prepareEffectReceipt({
+      runId: 'ref-fill-empty-isolation', stage: 'style', batchId: 'done', effectKey: 'writing-style',
+      kind: 'project-writing-style', payload: { writingStyle: '冷峻白描' },
+    }, execution)
+    ImportRunRepository.commitEffectReceipt('ref-fill-empty-isolation', 'style', 'done', execution)
+    ImportRunRepository.advanceStage('ref-fill-empty-isolation', 'style', 'blueprints', execution)
+
+    const bpBatchId = createImportRunChapterBatchCheckpointId([ch1, ch2])
+    ImportRunRepository.prepareEffectReceipt({
+      runId: 'ref-fill-empty-isolation', stage: 'blueprints', batchId: bpBatchId, effectKey: `blueprints:${bpBatchId}`,
+      kind: 'chapter-blueprint-range',
+      payload: {
+        mode: 'replace-range',
+        operationId: 'import-blueprints-ref-fill-empty-isolation-1-2',
+        startChapter: 1,
+        endChapter: 2,
+        blueprints: [
+          makeBlueprint(1, ['陈九', '参考试图覆盖'], '参考第1章草稿'),
+          makeBlueprint(2, ['沈砚'], '参考第2章蓝图'),
+        ],
+      },
+    }, execution)
+    const committed = ImportRunRepository.commitEffectReceipt('ref-fill-empty-isolation', 'blueprints', bpBatchId, execution)
+    const receiptSyncInput = (committed.receipt.effectReceipt as { characterSyncInput: Array<{ chapterNumber: number; retainedByFillEmpty?: true }> }).characterSyncInput
+    const ch1Receipt = receiptSyncInput.find(item => item.chapterNumber === 1)
+    const ch2Receipt = receiptSyncInput.find(item => item.chapterNumber === 2)
+    expect(ch1Receipt).toBeDefined()
+    expect(ch1Receipt?.retainedByFillEmpty).toBe(true)
+    expect(ch2Receipt).toBeDefined()
+    expect(ch2Receipt?.retainedByFillEmpty).toBeUndefined()
+
+    ImportRunRepository.advanceStage('ref-fill-empty-isolation', 'blueprints', 'global', execution)
+    const ctx = captureImportGenerationContext(db, { runId: 'ref-fill-empty-isolation', stage: 'global', batchId: 'done' })
+    const rawNames = ctx.castIndex?.candidates.map(item => item.rawName) ?? []
+    expect(rawNames).toContain('沈砚')
+    expect(rawNames).not.toContain('陈九')
+    expect(rawNames).not.toContain('作者独占人物')
+    expect(rawNames).not.toContain('参考试图覆盖')
+
+    BlueprintRepository.upsert(makeBlueprint(2, ['作者替换人物'], '作者后续替换第2章蓝图'))
+    const replacedCtx = captureImportGenerationContext(db, { runId: 'ref-fill-empty-isolation', stage: 'global', batchId: 'done' })
+    const replacedNames = replacedCtx.castIndex?.candidates.map(item => item.rawName) ?? []
+    expect(replacedNames).toContain('沈砚')
+    expect(replacedNames).not.toContain('作者替换人物')
+
+    db.prepare(
+      "UPDATE import_run_receipts SET effect_receipt_json='{\"characterSyncInput\":[{\"chapterNumber\":2}]}' WHERE run_id='ref-fill-empty-isolation' AND stage='blueprints'",
+    ).run()
+    const malformedEntryCtx = captureImportGenerationContext(db, { runId: 'ref-fill-empty-isolation', stage: 'global', batchId: 'done' })
+    expect(malformedEntryCtx.castIndex).toBeUndefined()
+
+    db.prepare(
+      "UPDATE import_run_receipts SET effect_receipt_json='{\"characterSyncInput\":[{\"chapterNumber\":2,\"title\":\"第2章蓝图\",\"keyEvents\":\"事件\",\"characters\":[\"沈砚\"],\"retainedByFillEmpty\":\"true\"}]}' WHERE run_id='ref-fill-empty-isolation' AND stage='blueprints'",
+    ).run()
+    const malformedMarkerCtx = captureImportGenerationContext(db, { runId: 'ref-fill-empty-isolation', stage: 'global', batchId: 'done' })
+    expect(malformedMarkerCtx.castIndex).toBeUndefined()
+
+    db.prepare(
+      "UPDATE import_run_receipts SET effect_receipt_json='{}' WHERE run_id='ref-fill-empty-isolation' AND stage='blueprints'",
+    ).run()
+    const failClosedCtx = captureImportGenerationContext(db, { runId: 'ref-fill-empty-isolation', stage: 'global', batchId: 'done' })
+    expect(failClosedCtx.castIndex).toBeUndefined()
   })
 })

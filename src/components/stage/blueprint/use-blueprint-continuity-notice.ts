@@ -174,11 +174,14 @@ export function useBlueprintContinuityNotice(projectKey: string) {
     const visible = filterStateFindingsForPreflight(stateStore.rawFindings, fixedFindings, stateStore.exemptions, {
       nodes: stateStore.nodes,
     })
+    const unexempted = filterStateFindingsForPreflight(stateStore.rawFindings, [], stateStore.exemptions, {
+      nodes: stateStore.nodes,
+    })
     return {
       preflightByChapter: groupByChapter(visible.map(finding => toPreflightStateFinding(finding, stateStore.nodes))),
       coverage: {
         coveredByChapter: groupByChapter(stateStore.rawFindings),
-        visibleByChapter: groupByChapter(visible),
+        visibleByChapter: groupByChapter(unexempted),
       } satisfies BlueprintStateCoverage,
     }
   }, [stateStore, notices, sessionLease])
@@ -193,11 +196,11 @@ export function useBlueprintContinuityNotice(projectKey: string) {
     setBusy(true)
     try {
       const saved = await saveFindingExemption(session, finding, scope, text, finding.stateCheck ? stateStore?.exemptions : undefined).catch(() => null)
+      if (!isProjectSessionCurrent(session)) return
       if (!saved?.success) {
         toast.error(text('没记下，提示还在。再点一次试试。', 'Not saved. The reminder stays. Try again.', '記録できず、引き続き表示されます。もう一度お試しください。'))
         return
       }
-      stateReads.current.begin()
       setExempted({ session, chapterNumber, finding, scope, savedKeys: saved.savedKeys })
       if (saved.savedExemptions.length > 0) {
         setStateStore(current => current && sameProjectSessionContext(current.session, session)
@@ -225,6 +228,7 @@ export function useBlueprintContinuityNotice(projectKey: string) {
     try {
       const { session, chapterNumber, finding, scope, savedKeys } = exempted
       const revoked = await revokeFindingExemption(session, finding, scope, savedKeys).catch(() => null)
+      if (!isProjectSessionCurrent(session)) return
       if (!revoked?.success) {
         const { text } = useLocaleStore.getState()
         toast.error(text('没撤销，这条还是不提示。再点一次试试。', 'Not undone. This stays dismissed. Try again.', '取り消せなかったため、引き続き表示されません。もう一度お試しください。'))
@@ -233,7 +237,6 @@ export function useBlueprintContinuityNotice(projectKey: string) {
       setExempted(null)
       const chapter = exemptionChapter(finding, scope)
       const revokedKeys = new Set(savedKeys)
-      stateReads.current.begin()
       setStateStore(current => current && sameProjectSessionContext(current.session, session)
         ? {
           ...current,

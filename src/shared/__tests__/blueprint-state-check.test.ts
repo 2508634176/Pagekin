@@ -344,6 +344,14 @@ describe('stateFindings', () => {
     expect(filterStateFindingsForPreflight([injuredFinding], [], deathExemption, { nodes: [injured] })).toEqual([injuredFinding])
     expect(filterStateFindingsForPreflight([deadFinding], [], deathExemption, { nodes: [deadCh1] })).toEqual([])
     expect(filterStateFindingsForPreflight([deadFinding], [], deathExemption, { nodes: [] })).toEqual([deadFinding])
+    expect(filterStateFindingsForPreflight([injuredFinding], [{ chapterNumber: 2, stableFactKey: 'death:1:id-温若' }], [], { nodes: [injured] })).toEqual([injuredFinding])
+    expect(filterStateFindingsForPreflight([deadFinding], [{ chapterNumber: 2, stableFactKey: 'death:1:id-温若' }], [])).toEqual([deadFinding])
+    expect(filterStateFindingsForPreflight([deadFinding], [], deathExemption)).toEqual([deadFinding])
+    const partialUnresolved: StateFinding = {
+      ...deadFinding,
+      eventIds: [deadCh1.eventId, 'missing-event-id'],
+    }
+    expect(filterStateFindingsForPreflight([partialUnresolved], [], deathExemption, { nodes: [deadCh1] })).toEqual([partialUnresolved])
   })
 })
 
