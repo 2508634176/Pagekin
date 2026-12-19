@@ -1,6 +1,6 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { probeOpenAIReasoning } from '../reasoning-probe'
 import { resolveReasoningRequestFingerprint } from '../../../src/shared/openai-compatible-endpoint'
@@ -118,6 +118,39 @@ describe('probeOpenAIReasoning', () => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: VALID_JSON } }] })}\n\n`)
       res.end()
+    })
+    const result = await probeOpenAIReasoning(makeModel(baseUrl))
+    expect(result.status).toBe('inconclusive')
+    expect(result.attempts).toEqual([])
+  })
+
+  it('returns inconclusive for truncated baseline stream even when TTFT exceeds unobservable threshold', async () => {
+    const baseUrl = await startServer((_body, _req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: VALID_JSON } }] })}\n\n`)
+      res.end()
+    })
+    let calls = 0
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => {
+      calls += 1
+      return calls === 1 ? 0 : 8_500
+    })
+    try {
+      const result = await probeOpenAIReasoning(makeModel(baseUrl))
+      expect(result.status).toBe('inconclusive')
+      expect(result.baseline?.reasoningTokens).toBeNull()
+      expect(result.baseline?.firstVisibleMs).toBeGreaterThanOrEqual(8_000)
+      expect(result.attempts).toEqual([])
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('returns inconclusive when baseline finishes with length and no observed reasoning', async () => {
+    const baseUrl = await startServer(async (_body, _req, res) => {
+      await sseChunks(res, [
+        { choices: [{ delta: { content: VALID_JSON }, finish_reason: 'length' }] },
+      ])
     })
     const result = await probeOpenAIReasoning(makeModel(baseUrl))
     expect(result.status).toBe('inconclusive')

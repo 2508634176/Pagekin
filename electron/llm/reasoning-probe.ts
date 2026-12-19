@@ -557,11 +557,11 @@ export async function probeOpenAIReasoning(
     && baseline.reasoningChars === 0
   if (noObservedReasoning) {
     const latency = baseline.firstVisibleMs ?? baseline.elapsedMs
+    if (baseline.visibleChars === 0 || baselineCall.finishReason === 'length' || (!baselineCall.sawDone && baselineCall.finishReason === null)) {
+      return { status: 'inconclusive', baseline, attempts: [] }
+    }
     if (baseline.reasoningTokens === null && latency >= UNOBSERVABLE_TTFT_MS) {
       return { status: 'unobservable', baseline, attempts: [] }
-    }
-    if (baseline.visibleChars === 0 || (!baselineCall.sawDone && baselineCall.finishReason === null)) {
-      return { status: 'inconclusive', baseline, attempts: [] }
     }
     return { status: 'non-reasoning', baseline, attempts: [] }
   }
