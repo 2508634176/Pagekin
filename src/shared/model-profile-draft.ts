@@ -113,8 +113,8 @@ export function applyModelProfileSelection(model: ModelProfile,
   if (capabilities.temperature === undefined) delete capabilitySources.temperature
   return { ...next, maxTokens, capabilitySources,
     reasoningOverride: sameIdentity ? model.reasoningOverride : 'auto',
-    ...(!sameIdentity && (model.reasoningMapping || model.reasoningMappingProvenance)
-      ? { reasoningMapping: undefined, reasoningMappingProvenance: undefined }
+    ...(!sameIdentity && (model.reasoningMapping || model.reasoningMappingProvenance || model.reasoningAutoProbe)
+      ? { reasoningMapping: undefined, reasoningMappingProvenance: undefined, reasoningAutoProbe: undefined }
       : {}),
     capabilities: Object.values(capabilitySources).some(source => source !== 'unknown') ? capabilities : undefined }
 }

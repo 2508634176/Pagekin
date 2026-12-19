@@ -24,6 +24,8 @@ import type { StartupChannels } from './startup-contract'
 import type {
   CreativeStrategy,
   GenerationReasoningStage,
+  ReasoningAutoProbeEvent,
+  ReasoningAutoProbeRecord,
   ReasoningMappingProvenance,
   ReasoningOverride,
   ReasoningProbeResult,
@@ -652,7 +654,7 @@ export interface LLMChannels {
     return: ModelDiscoveryResult
   }
   'llm:save-model': {
-    args: [model: ModelProfile]
+    args: [model: ModelProfile, options?: { clearReasoningMapping?: boolean }]
     return: { success: boolean; failure?: Failure }
   }
   'llm:delete-model': {
@@ -710,6 +712,14 @@ export interface LLMChannels {
     args: []
     return: { success: boolean }
   }
+  'llm:auto-probe-reasoning': {
+    args: [modelId: string]
+    return: { started: boolean }
+  }
+}
+
+export interface LLMEvents {
+  'llm:reasoning-auto-probe-updated': ReasoningAutoProbeEvent
 }
 
 export interface ProjectData {
@@ -909,6 +919,7 @@ export interface ModelProfile {
   reasoningOverride?: ReasoningOverride
   reasoningMapping?: VerifiedReasoningMapping
   reasoningMappingProvenance?: ReasoningMappingProvenance
+  reasoningAutoProbe?: ReasoningAutoProbeRecord
   embeddingOptions?: EmbeddingOptions
 }
 
@@ -1419,7 +1430,7 @@ export interface MCPChannels {
 }
 
 export type AllInvokeChannels = LegacyRosterGenerationChannels & CharacterAvatarChannels & CloudBackupChannels & GraphGenerationChannels & FinalizationGenerationChannels & EditorInlineGenerationChannels & ImportGenerationChannels & ReviewRevisionGenerationInvokeChannels & FinalizedCharacterGenerationChannels & CharacterProposalChannels & GenerationOwnerChannels & StartupChannels & WindowChannels & OfficialHomepageChannels & UserSurveyChannels & ModelProviderResourceChannels & ConfigChannels & UpdateChannels & ProjectChannels & FileChannels & AppDataChannels & LLMChannels & DatabaseChannels & KnowledgeBaseChannels & ChapterLifecycleChannels & ImportChannels & MCPChannels & WritingStatsChannels & UsageStatsChannels & UnsavedEditsChannels
-export type AllEventChannels = GenerationOwnerEvents & UpdateStateEvents & WindowEvents & PortableExportEvents & WritingStatsEvents & KnowledgeTidyEvents & KnowledgeRebuildEvents
+export type AllEventChannels = GenerationOwnerEvents & UpdateStateEvents & WindowEvents & PortableExportEvents & WritingStatsEvents & KnowledgeTidyEvents & KnowledgeRebuildEvents & LLMEvents
 
 export type InvokeChannel = keyof AllInvokeChannels
 
