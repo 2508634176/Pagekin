@@ -6,6 +6,7 @@ import type {
   ImportGlobalFactsRequest,
 } from '../../src/shared/import-global-facts'
 import type { ImportCoreWriteMode } from '../../src/shared/import-run'
+import { normalizeCharacterAliases } from '../../src/shared/character-roster'
 import { IMPORT_FILL_FIELDS, planImportFill } from '../../src/shared/import-fill-empty'
 import { getProjectDb, getCurrentProjectPath } from '../database'
 import { CharacterRosterRepository } from './character-roster-repository'
@@ -55,16 +56,26 @@ function normalizedRequest(candidate: ImportGlobalFactsRequest): ImportGlobalFac
   if (!Array.isArray(candidate.characterEntries) || candidate.characterEntries.length === 0) {
     throw new Error('IMPORT_GLOBAL_FACTS_CHARACTERS_INVALID')
   }
-  for (const entry of candidate.characterEntries) {
+  const characterEntries = candidate.characterEntries.map(entry => {
     if (!entry || typeof entry.name !== 'string' || !entry.name.trim() || !['protagonist', 'antagonist', 'supporting', 'minor'].includes(entry.role)
       || !Array.isArray(entry.relationships) || entry.relationships.some(relation => !relation || typeof relation.target !== 'string' || !relation.target.trim()
         || typeof relation.relation !== 'string' || !relation.relation.trim())) throw new Error('IMPORT_GLOBAL_FACTS_CHARACTERS_INVALID')
-  }
+    if (entry.aliases !== undefined && (!Array.isArray(entry.aliases) || entry.aliases.some(alias => typeof alias !== 'string'))) {
+      throw new Error('IMPORT_GLOBAL_FACTS_CHARACTERS_INVALID')
+    }
+    const cloned = structuredClone(entry)
+    if (cloned.aliases !== undefined) {
+      const aliases = normalizeCharacterAliases(cloned.aliases, cloned.name)
+      if (aliases) cloned.aliases = aliases
+      else delete cloned.aliases
+    }
+    return cloned
+  })
   return {
     operationId,
     expectedRosterRevision: candidate.expectedRosterRevision,
     core,
-    characterEntries: structuredClone(candidate.characterEntries),
+    characterEntries,
   }
 }
 

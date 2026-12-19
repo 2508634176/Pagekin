@@ -1,6 +1,7 @@
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import {
   assertImportRunEffectReceiptMetadata,
+  importStagesFor,
   type ImportRunChapterSnapshot,
   type ImportRunSnapshot,
   type ImportRunStage,
@@ -284,6 +285,7 @@ function productionDependencies(
     inferBlueprints: async (chapters, checkpoint, run, commit) => {
       context.data.importGenerationSlot = { runId: run.id, stage: 'blueprints', batchId: checkpoint }
       context.data.importRunPurpose = run.purpose
+      context.data.importBlueprintsBeforeGlobal = run.blueprintsBeforeGlobal === true
       await rememberRepeatedTitles(run.id)
       context.data.chapters = chapters.map(importedChapter)
       context.data.novelConfigSummary = currentNovelConfigSummary(context.writingLanguage)
@@ -462,11 +464,14 @@ export function createImportWorkflow(params: ImportWorkflowParams): WorkflowDefi
       if (!result.success) throw authorError(context.interfaceLocale, resultFailure(result) ?? { note: note('无法保存导入取消请求', 'Could not persist the import cancellation request.', 'インポートのキャンセル要求を保存できませんでした。') })
     },
   }
-  const fillEmptyInferenceSteps = [
-    importStep(params.run, params.executionOwner, 'global'),
-    importStep(params.run, params.executionOwner, 'style'),
-    importStep(params.run, params.executionOwner, 'blueprints'),
-  ]
+  const inferenceStageSet = new Set<ImportRunStage>(['style', 'blueprints', 'global'])
+  const fillEmptyInferenceSteps = importStagesFor({
+    purpose: params.run.purpose,
+    authorInference: true,
+    blueprintsBeforeGlobal: params.run.blueprintsBeforeGlobal,
+  })
+    .filter((stage): stage is 'style' | 'blueprints' | 'global' => inferenceStageSet.has(stage))
+    .map(stage => importStep(params.run, params.executionOwner, stage))
   if (params.run.purpose === 'author-manuscript') {
     const authorChapterNumbers = normalizeAuthorChapterNumbers(
       params.run,

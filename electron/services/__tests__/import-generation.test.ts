@@ -58,6 +58,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch']) {
     db.prepare("INSERT INTO import_reference_documents(document_id,idempotency_key_hash,content_hash,chunk_set_hash,expected_chunk_count,corpus_kind,state) VALUES(?,?,?,?,1,'reference','committed')").run(documentId,hash(binding.stableKey),binding.contentFingerprint,hash('合成块'))
     ImportRunRepository.commitReferenceImportReceipt(runId,execution,number,documentId)
     ImportRunRepository.completeBatch(runId,'knowledge',createImportRunChapterBatchCheckpointId([{...chapter,number}]),execution)
+    db.prepare("DELETE FROM import_effect_ledger WHERE run_id=? AND stage='prepared' AND batch_id='blueprints-before-global'").run(runId)
     ImportRunRepository.advanceStage(runId,'knowledge','global',execution)
     const slot={runId,stage:'global' as const,batchId:'done'}
     const selection:BeginGenerationRequest={operation:'import-global-facts',uiActionNonce:`首次导入:${runId}`,modelId:model.id,promptKeys:['infer_novel_config_with_vectors','infer_novel_config'],skillStages:['planning'],selectedDraftIds:[],selectedFinalizedDraftIds:[],output:'structured-data',importSlot:slot,importExecution:{owner:execution.owner,epoch:execution.epoch}}
@@ -307,7 +308,7 @@ it('持久replayTask被篡改时拒绝回读，不新增派发',async()=>{
  expect(f.spy).toHaveBeenCalledTimes(1)
 })
 
-async function globalEffect(kind: 'unproven' | 'inference' | 'retried' | 'needless-retry' | 'endpoint' | 'legacy-delta' | 'batched' | 'failed-tail' | 'forged' | 'dropped' | 'rejected-delta' = 'unproven', beforeStyle?: (db: InstanceType<typeof Database>, globalRunId: string) => void) {
+async function globalEffect(kind: 'unproven' | 'inference' | 'retried' | 'needless-retry' | 'endpoint' | 'legacy-delta' | 'legacy-batched-3' | 'batched' | 'failed-tail' | 'forged' | 'dropped' | 'rejected-delta' = 'unproven', beforeStyle?: (db: InstanceType<typeof Database>, globalRunId: string) => void) {
  const core={genre:'现实',subGenre:'冒险',targetAudience:'通用',totalChapters:1,wordsPerChapter:900,plotStructure:'three_act',narrativePov:'third_limited',goldenFinger:'无',globalGuidance:'克制',premise:'海港来信',coreOutline:'寻找来信者',worldSetting:'海港',protagonistProfile:'林岚',worldbuilding:'海港街巷',synopsis:'找到信件'}
  const card = {name:'林岚',role:'protagonist',gender:'未知',age:'18',appearance:'朴素',personality:'谨慎',background:'港口居民',abilities:'观察',motivation:'寻信',relationships:[] as { target: string; relation: string }[],arc:'成长',notes:'待确认'}
  const generated = ['林岚','苏绾','顾岩'].map((name, index) => ({ ...card, name, role: index ? 'supporting' : 'protagonist',
@@ -319,9 +320,10 @@ async function globalEffect(kind: 'unproven' | 'inference' | 'retried' | 'needle
  const others = ['船夫','阿婆','渔娘','货郎','更夫','茶博士','漕丁','稳婆','账房','镖头','船娘','药童','书吏','渡工','盐丁','灯匠']
  const later = others.map(name => ({ ...generated[1], name }))
  const queued = [{ ...delta, relationships:[{ target:'灯匠', relation:'旧债' }] }, ...later]
- const batches = Array.from({ length: Math.ceil(queued.length / 3) }, (_, index) => queued.slice(index * 3, index * 3 + 3))
+ const batchSize = kind === 'legacy-batched-3' ? 3 : 5
+ const batches = Array.from({ length: Math.ceil(queued.length / batchSize) }, (_, index) => queued.slice(index * batchSize, index * batchSize + batchSize))
  const original = JSON.stringify({ novelConfig:{ ...core, narrativePOV:core.narrativePov }, architectureFiles:{ premise:core.premise,worldbuilding:core.worldbuilding,synopsis:core.synopsis }, characterCards:generated,
-   ...(kind === 'batched' || kind === 'failed-tail' ? { otherCharacters: ['掌柜', ...others].map(name => ({ name, role:'supporting', note:'港口人物' })) } : {}) })
+   ...(kind === 'batched' || kind === 'legacy-batched-3' || kind === 'failed-tail' ? { otherCharacters: ['掌柜', ...others].map(name => ({ name, role:'supporting', note:'港口人物' })) } : {}) })
  let output = kind === 'unproven' ? '{"facts":"合成"}' : original
  let finishReason: 'stop' | 'length' = 'stop'
  const f=fixture(async(_r,o)=>{o.onVisible({kind:'delta',text:output});return {finishReason,usage:null}})
@@ -342,12 +344,12 @@ async function globalEffect(kind: 'unproven' | 'inference' | 'retried' | 'needle
    output = JSON.stringify({ characterCards: legacy })
    await f.owner.executeImportGeneration({execution:f.execution,handle,ordinal:1,task:{ ...task, purpose:'import-inference:endpoint-card-recovery' }})
  }
- if (kind === 'batched' || kind === 'failed-tail') for (const [index, cards] of batches.entries()) {
+ if (kind === 'batched' || kind === 'legacy-batched-3' || kind === 'failed-tail') for (const [index, cards] of batches.entries()) {
    output = JSON.stringify({ characterCards: cards })
    if (kind === 'failed-tail' && index === batches.length - 1) finishReason = 'length'
    await f.owner.executeImportGeneration({execution:f.execution,handle,ordinal:1 + index,task:{ ...task, purpose:'import-inference:endpoint-card-recovery' }})
  }
- const characterEntries = kind === 'unproven' ? [card] : structuredClone(kind === 'endpoint' ? [...generated,delta] : kind === 'batched' ? [...generated, ...batches.flat()] : kind === 'failed-tail' ? [...generated, ...batches.slice(0, -1).flat()] : kind === 'legacy-delta' ? [...generated, ...legacy] : generated)
+ const characterEntries = kind === 'unproven' ? [card] : structuredClone(kind === 'endpoint' ? [...generated,delta] : kind === 'batched' || kind === 'legacy-batched-3' ? [...generated, ...batches.flat()] : kind === 'failed-tail' ? [...generated, ...batches.slice(0, -1).flat()] : kind === 'legacy-delta' ? [...generated, ...legacy] : generated)
  if (kind === 'failed-tail') characterEntries[3].relationships = []
  if (kind === 'dropped' || kind === 'rejected-delta') characterEntries[0].relationships = [{ target:'苏绾', relation:'同乡' }]
  if (kind === 'forged') characterEntries[0].notes = 'renderer伪造的字段'
@@ -364,7 +366,7 @@ async function globalEffect(kind: 'unproven' | 'inference' | 'retried' | 'needle
  await f.owner.executeImportGeneration({execution:f.execution,handle:style.handle,ordinal:0,task:{...task,output:'visible-text'}})
  return Object.assign(f,{style,styleSlot})
 }
-it.each(['inference', 'retried', 'endpoint', 'legacy-delta', 'batched', 'failed-tail', 'dropped', 'rejected-delta'] as const)('导入角色提议从持久%s产物恢复来源并经作者批准采用', async kind => {
+it.each(['inference', 'retried', 'endpoint', 'legacy-delta', 'legacy-batched-3', 'batched', 'failed-tail', 'dropped', 'rejected-delta'] as const)('导入角色提议从持久%s产物恢复来源并经作者批准采用', async kind => {
  const f = await globalEffect(kind)
  const stored = f.db.prepare("SELECT proposal_id,raw_value FROM character_identity_proposals WHERE source_key LIKE 'character-proposal-v1:%'").get() as { proposal_id: string; raw_value: string }
  const envelope = JSON.parse(stored.raw_value); envelope.proof.provenance = null
@@ -376,7 +378,7 @@ it.each(['inference', 'retried', 'endpoint', 'legacy-delta', 'batched', 'failed-
  expect(batch.source.kind).toBe('import')
  const approved = f.owner.characterProposals.approve({ proposalBatchId: batch.proposalBatchId, expectedRevision: batch.revision,
    operationId: '作者采用导入角色', selections: batch.items.map(item => ({ selectionKey: item.selectionKey, action: 'create' })) })
- expect(approved.created).toHaveLength(kind === 'endpoint' ? 4 : kind === 'batched' ? 20 : kind === 'failed-tail' ? 18 : kind === 'legacy-delta' ? 8 : 3)
+ expect(approved.created).toHaveLength(kind === 'endpoint' ? 4 : kind === 'batched' || kind === 'legacy-batched-3' ? 20 : kind === 'failed-tail' ? 18 : kind === 'legacy-delta' ? 8 : 3)
  expect(f.db.prepare('SELECT name,static_provenance FROM characters WHERE retired=0').get()).toMatchObject({ name: '林岚', static_provenance: expect.stringContaining('generated') })
  expect(f.owner.characterProposals.listPendingFinalized()).toEqual([])
 })
@@ -474,4 +476,158 @@ it('#974 清空全部蓝图后，还没发请求的旧批次句柄不能再发�
 
   await expect(execute(old.handle)).rejects.toThrow('GENERATION_IMPORT_EFFECT_STALE')
   expect(f.db.prepare('SELECT COUNT(*) FROM generation_attempts').pluck().get()).toBe(attempts)
+})
+
+it('#1370 Form 2A 进入 global 且未提交时清空全部蓝图，退役旧 import-global-facts 运行并允许续跑补齐蓝图后完成 global', async () => {
+  const f = fixture(async (_r, o) => { o.onVisible({ kind: 'delta', text: '{"facts":"ok"}' }); return { finishReason: 'stop', usage: null } })
+  f.db.prepare("UPDATE import_runs SET status='completed',stage='completed',lease_expires_at=0 WHERE id='导入任务'").run()
+  const chapters = [1, 2].map(number => {
+    const body = `第${number}章 港口\r\n林岚与陈九在第${number}章核对账册。`
+    return { number, title: `港口${number}`, content: body, contentSize: Buffer.byteLength(body), contentFingerprint: createHash('sha256').update(body).digest('hex') }
+  })
+  ImportRunRepository.prepare({
+    runId: 'form2a-clear-global',
+    purpose: 'reference',
+    sourceFingerprint: '9'.repeat(64),
+    locale: 'zh-CN',
+    sourceDisplay: [{ displayName: 'form2a.txt', mediaType: 'text/plain', size: 100 }],
+    chapters,
+  })
+  const execution = ImportRunRepository.startOrResume('form2a-clear-global', '合成执行器').execution
+  const persistedChapters = (f.db.prepare('SELECT chapter_number,title,content_snapshot,content_fingerprint FROM import_run_chapters WHERE run_id=? ORDER BY chapter_number')
+    .all('form2a-clear-global') as Array<{ chapter_number: number; title: string; content_snapshot: string; content_fingerprint: string }>)
+    .map(row => ({ number: row.chapter_number, title: row.title, content: row.content_snapshot, contentSize: Buffer.byteLength(row.content_snapshot), contentFingerprint: row.content_fingerprint }))
+  const [firstCh, secondCh] = persistedChapters
+  const kmCheckpoint = createImportRunChapterBatchCheckpointId(persistedChapters)
+  for (const ch of persistedChapters) {
+    const binding = ImportRunRepository.resolveReferenceImportAuthority('form2a-clear-global', execution, ch.number)
+    const docId = createHash('sha256').update(`reference-import:${binding.stableKey}`).digest('hex')
+    f.db.prepare("INSERT INTO import_reference_documents(document_id,idempotency_key_hash,content_hash,chunk_set_hash,expected_chunk_count,corpus_kind,state) VALUES(?,?,?,?,1,'reference','committed')")
+      .run(docId, createHash('sha256').update(binding.stableKey).digest('hex'), binding.contentFingerprint, createHash('sha256').update(`chunk-${ch.number}`).digest('hex'))
+    ImportRunRepository.commitReferenceImportReceipt('form2a-clear-global', execution, ch.number, docId)
+  }
+  ImportRunRepository.completeBatch('form2a-clear-global', 'knowledge', kmCheckpoint, execution)
+  ImportRunRepository.advanceStage('form2a-clear-global', 'knowledge', 'style', execution)
+  ImportRunRepository.prepareEffectReceipt({
+    runId: 'form2a-clear-global', stage: 'style', batchId: 'done', effectKey: 'writing-style',
+    kind: 'project-writing-style', payload: { writingStyle: '冷峻' },
+  }, execution)
+  ImportRunRepository.commitEffectReceipt('form2a-clear-global', 'style', 'done', execution)
+  ImportRunRepository.advanceStage('form2a-clear-global', 'style', 'blueprints', execution)
+
+  const { BlueprintRepository } = await import('../../repositories/blueprint-repository')
+  BlueprintRepository.upsert({
+    chapterNumber: firstCh.number, title: firstCh.title, role: '起', purpose: '作者预写蓝图', keyEvents: '作者手写第1章',
+    characters: ['林岚', '陈九'], suspenseHook: '来信', userGuidance: '', notes: '', notesUpdatedAt: '',
+  })
+  const ch2Batch = createImportRunChapterBatchCheckpointId([secondCh])
+  const bpSlot = { runId: 'form2a-clear-global', stage: 'blueprints' as const, batchId: ch2Batch }
+  const bpHandle = f.owner.begin({
+    ...f.selection,
+    operation: 'import-blueprints',
+    promptKeys: ['infer_single_chapter_blueprint'],
+    skillStages: ['planning'],
+    output: 'structured-data',
+    importSlot: bpSlot,
+    importExecution: { owner: execution.owner, epoch: execution.epoch },
+  }).handle
+  await f.owner.executeImportGeneration({ execution, handle: bpHandle, ordinal: 0, task: { ...task, purpose: 'import-blueprints' } })
+  ImportRunRepository.prepareEffectReceipt({
+    runId: 'form2a-clear-global', stage: 'blueprints', batchId: ch2Batch, effectKey: `blueprints:${ch2Batch}`,
+    kind: 'chapter-blueprint-range',
+    payload: {
+      mode: 'replace-range',
+      operationId: `import-blueprints-form2a-clear-global-${secondCh.number}-${secondCh.number}`,
+      startChapter: secondCh.number,
+      endChapter: secondCh.number,
+      blueprints: [{
+        chapterNumber: secondCh.number, title: secondCh.title, role: '发展', purpose: '查账', keyEvents: '林岚核对账册',
+        characters: ['林岚', '陈九'], suspenseHook: '账册缺页', userGuidance: '', notes: '', notesUpdatedAt: '',
+      }],
+      generationRunHandle: bpHandle,
+    },
+  }, execution)
+  ImportRunRepository.commitEffectReceipt('form2a-clear-global', 'blueprints', ch2Batch, execution, Date.now(), f.owner.assertImportGenerationSources)
+  ImportRunRepository.advanceStage('form2a-clear-global', 'blueprints', 'global', execution)
+
+  const globalSlot = { runId: 'form2a-clear-global', stage: 'global' as const, batchId: 'done' }
+  const staleGlobal = f.owner.begin({
+    ...f.selection,
+    operation: 'import-global-facts',
+    promptKeys: ['infer_novel_config_with_vectors', 'infer_novel_config'],
+    skillStages: ['planning'],
+    output: 'structured-data',
+    importSlot: globalSlot,
+    importExecution: { owner: execution.owner, epoch: execution.epoch },
+  }).handle
+  await f.owner.executeImportGeneration({ execution, handle: staleGlobal, ordinal: 0, task: { ...task, purpose: 'import-inference' } })
+  ImportRunRepository.fail('form2a-clear-global', 'global', { code: 'IMPORT_RUN_FAILED' }, execution)
+
+  BlueprintRepository.clearAll()
+  expect(ImportRunRepository.get('form2a-clear-global')).toMatchObject({ stage: 'blueprints' })
+
+  const resumed = ImportRunRepository.startOrResume('form2a-clear-global', '续跑执行器').execution
+  const ch1Batch = createImportRunChapterBatchCheckpointId([firstCh])
+  const ch1Slot = { runId: 'form2a-clear-global', stage: 'blueprints' as const, batchId: ch1Batch }
+  const ch1Handle = f.owner.begin({
+    ...f.selection,
+    operation: 'import-blueprints',
+    promptKeys: ['infer_single_chapter_blueprint'],
+    skillStages: ['planning'],
+    output: 'structured-data',
+    importSlot: ch1Slot,
+    importExecution: { owner: resumed.owner, epoch: resumed.epoch },
+  }).handle
+  await f.owner.executeImportGeneration({ execution: resumed, handle: ch1Handle, ordinal: 0, task: { ...task, purpose: 'import-blueprints' } })
+  ImportRunRepository.prepareEffectReceipt({
+    runId: 'form2a-clear-global', stage: 'blueprints', batchId: ch1Batch, effectKey: `blueprints:${ch1Batch}`,
+    kind: 'chapter-blueprint-range',
+    payload: {
+      mode: 'replace-range',
+      operationId: `import-blueprints-form2a-clear-global-${firstCh.number}-${firstCh.number}`,
+      startChapter: firstCh.number,
+      endChapter: firstCh.number,
+      blueprints: [{
+        chapterNumber: firstCh.number, title: firstCh.title, role: '起', purpose: '开篇', keyEvents: '林岚抵港',
+        characters: ['林岚', '陈九'], suspenseHook: '来信', userGuidance: '', notes: '', notesUpdatedAt: '',
+      }],
+      generationRunHandle: ch1Handle,
+    },
+  }, resumed)
+  ImportRunRepository.commitEffectReceipt('form2a-clear-global', 'blueprints', ch1Batch, resumed, Date.now(), f.owner.assertImportGenerationSources)
+  BlueprintRepository.upsert({
+    chapterNumber: secondCh.number, title: secondCh.title, role: '发展', purpose: '查账', keyEvents: '林岚核对账册',
+    characters: ['林岚', '陈九'], suspenseHook: '账册缺页', userGuidance: '', notes: '', notesUpdatedAt: '',
+  })
+  ImportRunRepository.advanceStage('form2a-clear-global', 'blueprints', 'global', resumed)
+
+  const freshGlobal = f.owner.begin({
+    ...f.selection,
+    operation: 'import-global-facts',
+    promptKeys: ['infer_novel_config_with_vectors', 'infer_novel_config'],
+    skillStages: ['planning'],
+    output: 'structured-data',
+    importSlot: globalSlot,
+    importExecution: { owner: resumed.owner, epoch: resumed.epoch },
+  }).handle
+  expect(freshGlobal.runId).not.toBe(staleGlobal.runId)
+})
+
+it('#1370 Form 2A 运行上不匹配 batch-5 的旧 batch-3 补卡产物不会被回退接受', async () => {
+  const f = await globalEffect('legacy-batched-3')
+  f.db.prepare(`INSERT INTO import_effect_ledger(
+    run_id,stage,batch_id,effect_namespace,effect_key,state,evidence_kind,diagnostic_code
+  ) VALUES(?,'prepared','blueprints-before-global','import:reference:导入任务','option:blueprints-before-global','complete','legacy-checkpoint','')`).run(f.slot.runId)
+  const stored = f.db.prepare("SELECT proposal_id,raw_value FROM character_identity_proposals WHERE source_key LIKE 'character-proposal-v1:%'").get() as { proposal_id: string; raw_value: string }
+  const envelope = JSON.parse(stored.raw_value); envelope.proof.provenance = null
+  const cleared = JSON.stringify(envelope)
+  f.db.prepare('UPDATE character_identity_proposals SET raw_value=?,source_hash=? WHERE proposal_id=?').run(cleared, createHash('sha256').update(cleared).digest('hex'), stored.proposal_id)
+  expect(f.owner.characterProposals.listPendingFinalized()).toEqual([])
+  const batch = f.owner.characterProposals.readPendingFinalized(stored.proposal_id)
+  expect(() => f.owner.characterProposals.approve({
+    proposalBatchId: batch.proposalBatchId,
+    expectedRevision: batch.revision,
+    operationId: 'reject-form2a-batch3',
+    selections: batch.items.map(item => ({ selectionKey: item.selectionKey, action: 'create' })),
+  })).toThrow('CHARACTER_PROPOSAL_PROVENANCE_REQUIRED')
 })

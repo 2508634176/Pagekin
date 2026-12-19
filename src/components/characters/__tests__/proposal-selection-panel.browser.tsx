@@ -215,3 +215,82 @@ it('定稿提议默认暂不采用并展示来源章号、状态摘要与过滤�
   expect(host.textContent).not.toContain('(unknown)')
   expect(host.textContent).not.toContain('第 999 章')
 })
+
+it('导入角色提议在三种界面语言下同时展示别名与当前状态，无别名时不渲染别名区', async () => {
+  const importBatch: CharacterProposalBatch = {
+    proposalBatchId: 'cpb:import-aliases',
+    revision: 8,
+    status: 'pending-approval',
+    source: { kind: 'import', operationId: 'import-op-aliases' },
+    items: [
+      {
+        selectionKey: 'import:0',
+        sourceId: 'import-op-aliases:0',
+        fields: { name: '陈九', role: 'supporting', background: '旧港当铺掌柜' },
+        relationships: [],
+        rawValue: {
+          name: '陈九',
+          aliases: ['陈九爷', '老陈', '陈九'],
+          currentState: {
+            location: '旧港当铺',
+            powerLevel: '（待确认）',
+            physicalState: '右肩带伤',
+            mentalState: '警觉',
+            keyItems: '青铜账簿',
+            recentEvents: '与林岚秘密接头',
+            updatedAtChapter: 0,
+          },
+        },
+        resolution: { status: 'unresolved', candidateIds: [] },
+      },
+      {
+        selectionKey: 'import:1',
+        sourceId: 'import-op-aliases:1',
+        fields: { name: '林岚', role: 'protagonist', background: '旧港调查员' },
+        relationships: [],
+        rawValue: { name: '林岚' },
+        resolution: { status: 'unresolved', candidateIds: ['heroine'] },
+      },
+    ],
+  }
+
+  await act(async () => {
+    useLocaleStore.setState({ locale: 'zh-CN', interfaceLocale: 'zh-CN' })
+    root.render(<CharacterProposalSelectionPanel batch={importBatch}
+      choices={createCharacterProposalChoices(importBatch, identities)} onChange={() => {}} />)
+  })
+  const cards = [...host.querySelectorAll('div.block.space-y-2')]
+  expect(cards).toHaveLength(2)
+  const [chenCard, linCard] = cards
+  expect(chenCard!.textContent).toContain('别名：')
+  expect(chenCard!.textContent).toContain('陈九爷')
+  expect(chenCard!.textContent).toContain('老陈')
+  const aliasPills = [...chenCard!.querySelectorAll('span.rounded-\\[var\\(--radius-sm\\)\\]')].map(node => node.textContent)
+  expect(aliasPills).toEqual(['陈九爷', '老陈'])
+  expect(chenCard!.textContent).toContain('位置：旧港当铺')
+  expect(chenCard!.textContent).toContain('关键物品：青铜账簿')
+  expect(linCard!.textContent).not.toContain('别名：')
+  expect(linCard!.textContent).toContain('已有匹配角色：林岚')
+
+  await act(async () => {
+    useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'en-US' })
+    root.render(<CharacterProposalSelectionPanel batch={importBatch}
+      choices={createCharacterProposalChoices(importBatch, identities)} onChange={() => {}} />)
+  })
+  const enCards = [...host.querySelectorAll('div.block.space-y-2')]
+  expect(enCards[0]!.textContent).toContain('Aliases: ')
+  expect(enCards[0]!.textContent).toContain('Location: 旧港当铺')
+  expect(enCards[1]!.textContent).not.toContain('Aliases: ')
+  expect(enCards[1]!.textContent).toContain('Existing match: 林岚')
+
+  await act(async () => {
+    useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' })
+    root.render(<CharacterProposalSelectionPanel batch={importBatch}
+      choices={createCharacterProposalChoices(importBatch, identities)} onChange={() => {}} />)
+  })
+  const jaCards = [...host.querySelectorAll('div.block.space-y-2')]
+  expect(jaCards[0]!.textContent).toContain('別名：')
+  expect(jaCards[0]!.textContent).toContain('現在地：旧港当铺')
+  expect(jaCards[1]!.textContent).not.toContain('別名：')
+  expect(jaCards[1]!.textContent).toContain('既存の候補：林岚')
+})

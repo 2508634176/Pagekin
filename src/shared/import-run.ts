@@ -30,15 +30,28 @@ export type ImportRunStatus = 'ready' | 'running' | 'failed' | 'cancelled' | 'co
 
 const IMPORT_STAGE_PLANS = {
   reference: ['knowledge', 'global', 'style', 'blueprints', 'refresh', 'completed'],
+  referenceBlueprintsFirst: ['knowledge', 'style', 'blueprints', 'global', 'refresh', 'completed'],
   author: ['author-commit', 'author-publish', 'author-postprocess', 'refresh', 'completed'],
   authorWithInference: [
     'author-commit', 'author-publish', 'author-postprocess', 'global', 'style', 'blueprints', 'refresh', 'completed',
   ],
+  authorWithInferenceBlueprintsFirst: [
+    'author-commit', 'author-publish', 'author-postprocess', 'style', 'blueprints', 'global', 'refresh', 'completed',
+  ],
 } as const satisfies Record<string, readonly ImportRunStage[]>
 
-export function importStagesFor(run: { purpose: ImportPurpose; authorInference?: boolean }): readonly ImportRunStage[] {
-  if (run.purpose === 'reference') return IMPORT_STAGE_PLANS.reference
-  return run.authorInference ? IMPORT_STAGE_PLANS.authorWithInference : IMPORT_STAGE_PLANS.author
+export function importStagesFor(run: {
+  purpose: ImportPurpose
+  authorInference?: boolean
+  blueprintsBeforeGlobal?: boolean
+}): readonly ImportRunStage[] {
+  if (run.purpose === 'reference') {
+    return run.blueprintsBeforeGlobal ? IMPORT_STAGE_PLANS.referenceBlueprintsFirst : IMPORT_STAGE_PLANS.reference
+  }
+  if (!run.authorInference) return IMPORT_STAGE_PLANS.author
+  return run.blueprintsBeforeGlobal
+    ? IMPORT_STAGE_PLANS.authorWithInferenceBlueprintsFirst
+    : IMPORT_STAGE_PLANS.authorWithInference
 }
 
 export type ImportRunDirectCheckpointStage =
@@ -299,6 +312,7 @@ export interface ImportRunSnapshot {
   manifestFingerprint?: string
   authorityFingerprint?: string
   authorInference?: boolean
+  blueprintsBeforeGlobal?: boolean
   sourceDisplay: ImportSourceDisplayMetadata[]
   unfinishedSourceDisplay?: ImportSourceDisplayMetadata[]
   locale: ImportRunLocale

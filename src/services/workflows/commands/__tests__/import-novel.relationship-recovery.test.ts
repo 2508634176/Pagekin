@@ -223,19 +223,19 @@ afterEach(() => {
 })
 
 describe('InferGlobalSettingsCommand relationship endpoint recovery', () => {
-  it.each(['reference', 'author-manuscript'] as const)('%s import gives every named person a card: main cards first, the rest in batches of three, keeping relationships to later batches', async (purpose) => {
+  it.each(['reference', 'author-manuscript'] as const)('%s import gives every named person a card: main cards first, the rest in batches of five, keeping relationships to later batches', async (purpose) => {
     const invoke = stubSuccessfulImportIpc()
     const others = ['林照', '白榆', '沈珩', '周砚', '秦若', '叶宁', '韩烁', '秦川', '许砚', '唐霁', '闻策']
     const initial = { ...validInference(), otherCharacters: others.map(name => ({ name, role: 'supporting', note: '原稿里出场的人物' })) }
     initial.characterCards[0].relationships.push({ target: '苏绾', relation: '同窗' }, { target: '闻策', relation: '旧债牵连' })
-    const batches = [others.slice(0, 3), others.slice(3, 6), others.slice(6, 9), others.slice(9)]
+    const batches = [others.slice(0, 5), others.slice(5, 10), others.slice(10)]
     const deltas = batches.map(names => ({ characterCards: names.map(name => card(name, 'supporting')) }))
     deltas[0].characterCards[0].relationships.push({ target: '唐霁', relation: '师兄' })
     const generateStream = respondWith([initial, ...deltas])
 
     await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(purpose), callbacks })
 
-    expect(generateStream).toHaveBeenCalledTimes(5)
+    expect(generateStream).toHaveBeenCalledTimes(4)
     const entries = committedEntries(invoke)
     expect(entries.map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', ...others])
     expect(relationshipsOf(entries)).toMatchObject({
@@ -258,15 +258,15 @@ describe('InferGlobalSettingsCommand relationship endpoint recovery', () => {
 
   it('keeps the batches that came back right and tells the author who is still missing a card', async () => {
     const invoke = stubSuccessfulImportIpc()
-    const others = ['林照', '白榆', '沈珩', '周砚']
+    const others = ['林照', '白榆', '沈珩', '秦若', '叶宁', '周砚']
     const initial = { ...validInference(), otherCharacters: others.map(name => ({ name, role: 'supporting', note: '原稿人物' })) }
     initial.characterCards[0].relationships.push({ target: '周砚', relation: '旧识' })
-    const generateStream = respondWith([initial, { characterCards: others.slice(0, 3).map(name => card(name, 'supporting')) }, { characterCards: [card('任意新增', 'minor')] }])
+    const generateStream = respondWith([initial, { characterCards: others.slice(0, 5).map(name => card(name, 'supporting')) }, { characterCards: [card('任意新增', 'minor')] }])
 
     await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
 
     expect(generateStream).toHaveBeenCalledTimes(3)
-    expect(committedEntries(invoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '林照', '白榆', '沈珩'])
+    expect(committedEntries(invoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '林照', '白榆', '沈珩', '秦若', '叶宁'])
     const logged = vi.mocked(callbacks.log).mock.calls.map(([line]) => line).join('\n')
     expect(logged).toMatch(/周砚/)
     expect(logged).toMatch(/新建角色/)
@@ -407,33 +407,33 @@ describe('InferGlobalSettingsCommand relationship endpoint recovery', () => {
     const invoke = stubSuccessfulImportIpc()
     const others = Array.from({ length: 40 }, (_, index) => `路人${index + 1}`)
     const initial = { ...validInference(), otherCharacters: others.map(name => ({ name, role: 'minor', note: '原稿人物' })) }
-    initial.characterCards[0].relationships.push({ target: '路人4', relation: '旧识' })
-    const deltas = [0, 1, 2].map(batch => ({ characterCards: others.slice(batch * 3, batch * 3 + 3).map(name => card(name, 'minor')) }))
+    initial.characterCards[0].relationships.push({ target: '路人6', relation: '旧识' })
+    const deltas = [0, 1, 2].map(batch => ({ characterCards: others.slice(batch * 5, batch * 5 + 5).map(name => card(name, 'minor')) }))
     const generateStream = respondWith([initial, ...deltas], ['stop', 'stop', failure])
 
     await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
 
     expect(generateStream).toHaveBeenCalledTimes(3)
     const entries = committedEntries(invoke)
-    expect(entries.map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '路人1', '路人2', '路人3'])
+    expect(entries.map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '路人1', '路人2', '路人3', '路人4', '路人5'])
     expect(relationshipsOf(entries).陆舟).toEqual([])
     const logged = vi.mocked(callbacks.log).mock.calls.map(([line]) => line).join('\n')
-    expect(logged).toMatch(/37 位人物没有补出角色卡：路人4、/)
+    expect(logged).toMatch(/35 位人物没有补出角色卡：路人6、/)
     expect(logged).toMatch(/已丢弃 1 条关系/)
   })
 
   it('stops asking for batches once the request budget is used up and still commits', async () => {
     const invoke = stubSuccessfulImportIpc()
-    const others = Array.from({ length: 60 }, (_, index) => `路人${index + 1}`)
+    const others = Array.from({ length: 100 }, (_, index) => `路人${index + 1}`)
     const initial = { ...validInference(), otherCharacters: others.map(name => ({ name, role: 'minor', note: '原稿人物' })) }
-    const deltas = Array.from({ length: 20 }, (_, batch) => ({ characterCards: others.slice(batch * 3, batch * 3 + 3).map(name => card(name, 'minor')) }))
+    const deltas = Array.from({ length: 20 }, (_, batch) => ({ characterCards: others.slice(batch * 5, batch * 5 + 5).map(name => card(name, 'minor')) }))
     const generateStream = respondWith([initial, ...deltas])
 
     await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
 
     expect(generateStream).toHaveBeenCalledTimes(16)
-    expect(committedEntries(invoke)).toHaveLength(3 + 45)
-    expect(callbacks.log).toHaveBeenCalledWith(expect.stringMatching(/15 位人物没有补出角色卡：路人46、/))
+    expect(committedEntries(invoke)).toHaveLength(3 + 75)
+    expect(callbacks.log).toHaveBeenCalledWith(expect.stringMatching(/25 位人物没有补出角色卡：路人76、/))
   })
 
   it('stops at the 32-request import slot ceiling when the root allows more, and still commits the accepted cards', async () => {
@@ -456,16 +456,16 @@ describe('InferGlobalSettingsCommand relationship endpoint recovery', () => {
       },
     }
     const invoke = stubSuccessfulImportIpc()
-    const others = Array.from({ length: 120 }, (_, index) => `路人${index + 1}`)
+    const others = Array.from({ length: 180 }, (_, index) => `路人${index + 1}`)
     const initial = { ...validInference(), otherCharacters: others.map(name => ({ name, role: 'minor', note: '原稿人物' })) }
-    const deltas = Array.from({ length: 40 }, (_, batch) => ({ characterCards: others.slice(batch * 3, batch * 3 + 3).map(name => card(name, 'minor')) }))
+    const deltas = Array.from({ length: 36 }, (_, batch) => ({ characterCards: others.slice(batch * 5, batch * 5 + 5).map(name => card(name, 'minor')) }))
     const generateStream = respondWith([initial, ...deltas])
 
     await new RuntimeInferGlobalSettingsCommand(mainOwnedRoot).execute({ step: {}, context: createContext(), callbacks })
 
     expect(generateStream).toHaveBeenCalledTimes(32)
-    expect(committedEntries(invoke)).toHaveLength(3 + 31 * 3)
-    expect(callbacks.log).toHaveBeenCalledWith(expect.stringMatching(/27 位人物没有补出角色卡：路人94、/))
+    expect(committedEntries(invoke)).toHaveLength(3 + 31 * 5)
+    expect(callbacks.log).toHaveBeenCalledWith(expect.stringMatching(/25 位人物没有补出角色卡：路人156、/))
   })
 
   it('asks for a card for someone who shares a name with a main card, and keeps both', async () => {
@@ -484,19 +484,19 @@ describe('InferGlobalSettingsCommand relationship endpoint recovery', () => {
 
   it('stops asking for batches after one comes back with an invalid card, and keeps the earlier batches', async () => {
     const invoke = stubSuccessfulImportIpc()
-    const others = Array.from({ length: 9 }, (_, index) => `路人${index + 1}`)
+    const others = Array.from({ length: 12 }, (_, index) => `路人${index + 1}`)
     const initial = { ...validInference(), otherCharacters: others.map(name => ({ name, role: 'minor', note: '原稿人物' })) }
-    const invalid = { ...card('路人4', 'minor'), currentState: { ...card('路人4', 'minor').currentState, updatedAtChapter: '0' } }
+    const invalid = { ...card('路人6', 'minor'), currentState: { ...card('路人6', 'minor').currentState, updatedAtChapter: '0' } }
     const generateStream = respondWith([initial,
-      { characterCards: others.slice(0, 3).map(name => card(name, 'minor')) },
-      { characterCards: [invalid, card('路人5', 'minor'), card('路人6', 'minor')] },
-      { characterCards: others.slice(6).map(name => card(name, 'minor')) }])
+      { characterCards: others.slice(0, 5).map(name => card(name, 'minor')) },
+      { characterCards: [invalid, card('路人7', 'minor'), card('路人8', 'minor'), card('路人9', 'minor'), card('路人10', 'minor')] },
+      { characterCards: others.slice(10).map(name => card(name, 'minor')) }])
 
     await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
 
     expect(generateStream).toHaveBeenCalledTimes(3)
-    expect(committedEntries(invoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '路人1', '路人2', '路人3'])
-    expect(callbacks.log).toHaveBeenCalledWith(expect.stringMatching(/6 位人物没有补出角色卡：路人4、/))
+    expect(committedEntries(invoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '路人1', '路人2', '路人3', '路人4', '路人5'])
+    expect(callbacks.log).toHaveBeenCalledWith(expect.stringMatching(/7 位人物没有补出角色卡：路人6、/))
   })
 
   it('tells which same-name person is still missing when an earlier batch left them out', async () => {
@@ -569,5 +569,253 @@ describe('InferGlobalSettingsCommand relationship endpoint recovery', () => {
     expect(committedEntries(invoke).map(entry => [entry.name, entry.role])).toEqual([
       ['陆舟', 'protagonist'], ['苏绾', 'supporting'], ['顾岩', 'antagonist'], ['王宁', 'minor'], ['王宁', 'supporting'], ['林照', 'minor']])
     expect(callbacks.log).not.toHaveBeenCalledWith(expect.stringMatching(/没有补出/))
+  })
+
+  it('extracts 45+ named characters in frequency-sorted batches of 5 well within the 32-request slot ceiling with grounded excerpts', async () => {
+    const invoke = stubSuccessfulImportIpc()
+    const others = Array.from({ length: 45 }, (_, index) => ({
+      name: `配角${index + 1}`,
+      role: 'supporting' as const,
+      note: `第${index + 1}位人物`,
+      aliases: index === 44 ? ['高频老友'] : undefined,
+      evidenceChapters: index === 44 ? [1, 2, 3, 4, 5] : [1],
+    }))
+    const initial = { ...validInference(), otherCharacters: others }
+    const expectedOrder = [others[44]!, ...others.slice(0, 44)]
+    const deltas = Array.from({ length: 9 }, (_, batchIndex) => ({
+      characterCards: expectedOrder.slice(batchIndex * 5, batchIndex * 5 + 5).map(item => ({
+        ...card(item.name, 'supporting'),
+        ...(item.aliases ? { aliases: item.aliases } : {}),
+      })),
+    }))
+    const generateStream = respondWith([initial, ...deltas])
+    const context = createContext('author-manuscript')
+    context.data.importCastIndex = {
+      candidates: [
+        {
+          rawName: '高频老友',
+          chapters: [1, 2, 3, 4, 5],
+          firstChapter: 1,
+          lastChapter: 5,
+          sampleEvents: ['Ch1: 高频老友在码头接应主角'],
+          relationHints: ['陆舟→高频老友: 生死之交'],
+          excerpts: [{ chapterNumber: 5, text: '高频老友递来半枚铜符，叮嘱陆舟天亮前离开。' }],
+        },
+      ],
+      chapterSummaries: [{ chapterNumber: 5, title: '夜渡', keyEvents: '高频老友送别陆舟', characters: ['陆舟', '高频老友'] }],
+    }
+
+    await new InferGlobalSettingsCommand().execute({ step: {}, context, callbacks })
+
+    expect(generateStream).toHaveBeenCalledTimes(10)
+    expect(generateStream.mock.calls.length).toBeLessThanOrEqual(32)
+    expect(JSON.stringify(generateStream.mock.calls[1][0])).toContain('半枚铜符')
+    const entries = committedEntries(invoke)
+    expect(entries).toHaveLength(3 + 45)
+    expect(entries[3]).toMatchObject({ name: '配角45', aliases: ['高频老友'] })
+  })
+
+  it('deduplicates aliases in otherCharacters and canonicalizes alias relationship targets without spawning duplicate cards', async () => {
+    const invoke = stubSuccessfulImportIpc()
+    const initial = {
+      ...validInference(),
+      characterCards: [
+        { ...card('陆舟', 'protagonist'), aliases: ['舟哥'], relationships: [{ target: '老陈', relation: '线人' }] },
+        { ...card('陈九', 'supporting'), aliases: ['老陈', '陈九爷'] },
+        card('顾岩', 'antagonist'),
+      ],
+      otherCharacters: [
+        { name: '老陈', role: 'supporting', note: '重复的别名条目' },
+        { name: '韩烁', role: 'supporting', note: '真正的新配角', aliases: ['韩管事'] },
+      ],
+    }
+    const generateStream = respondWith([initial, { characterCards: [card('韩烁', 'supporting')] }])
+
+    await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
+
+    expect(generateStream).toHaveBeenCalledTimes(2)
+    const entries = committedEntries(invoke)
+    expect(entries.map(entry => entry.name)).toEqual(['陆舟', '陈九', '顾岩', '韩烁'])
+    expect(entries.find(entry => entry.name === '陆舟')?.relationships).toEqual([{ target: '陈九', relation: '线人' }])
+    expect(entries.find(entry => entry.name === '韩烁')?.aliases).toEqual(['韩管事'])
+  })
+
+  it('recovers indexed cast candidates omitted from characterCards, otherCharacters, and excludedCandidates while skipping explicit exclusions', async () => {
+    const invoke = stubSuccessfulImportIpc()
+    const initial = {
+      ...validInference(),
+      otherCharacters: [],
+      excludedCandidates: [
+        { rawName: '书灵系统', reason: 'system-ui' },
+        { rawName: '车夫', reason: 'incidental' },
+      ],
+    }
+    const generateStream = respondWith([initial, { characterCards: [card('赵老三', 'supporting')] }])
+    const context = createContext('author-manuscript')
+    context.data.importCastIndex = {
+      candidates: [
+        {
+          rawName: '陆舟',
+          chapters: [1, 2],
+          firstChapter: 1,
+          lastChapter: 2,
+          sampleEvents: ['Ch1: 陆舟返港'],
+          relationHints: [],
+          excerpts: [],
+        },
+        {
+          rawName: '赵老三',
+          chapters: [2],
+          firstChapter: 2,
+          lastChapter: 2,
+          sampleEvents: ['Ch2: 赵老三在码头交出密信'],
+          relationHints: [],
+          excerpts: [{ chapterNumber: 2, text: '赵老三压低帽檐，把密信塞进陆舟衣袋。' }],
+        },
+        {
+          rawName: '书灵系统',
+          chapters: [1],
+          firstChapter: 1,
+          lastChapter: 1,
+          sampleEvents: ['Ch1: 提示音'],
+          relationHints: [],
+          excerpts: [],
+        },
+        {
+          rawName: '车夫',
+          chapters: [1],
+          firstChapter: 1,
+          lastChapter: 1,
+          sampleEvents: ['Ch1: 路过'],
+          relationHints: [],
+          excerpts: [],
+        },
+      ],
+      chapterSummaries: [{ chapterNumber: 2, title: '码头密信', keyEvents: '赵老三交出密信', characters: ['陆舟', '赵老三'] }],
+    }
+
+    await new InferGlobalSettingsCommand().execute({ step: {}, context, callbacks })
+
+    expect(generateStream).toHaveBeenCalledTimes(2)
+    expect(committedEntries(invoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '赵老三'])
+  })
+
+  it('merges excluded alias-merged entries, excludes system-ui from dangling recovery, deduplicates internal otherCharacters aliases, sorts the full queue by frequency, and reconciles aliases confirmed by earlier batches', async () => {
+    const invoke = stubSuccessfulImportIpc()
+    const initial = {
+      ...validInference(),
+      characterCards: [
+        {
+          ...card('陆舟', 'protagonist'),
+          relationships: [
+            { target: '书灵系统', relation: '绑定面板' },
+            { target: '高频端点', relation: '死敌' },
+          ],
+        },
+        card('苏绾', 'supporting'),
+        card('顾岩', 'antagonist'),
+      ],
+      otherCharacters: [
+        { name: '陈九', role: 'supporting', note: '当铺掌柜', aliases: ['陈九爷'] },
+        { name: '陈九爷', role: 'supporting', note: '内部重复别名' },
+        { name: '低频路人', role: 'minor', note: '仅出场一章' },
+        { name: '旧港老陈', role: 'supporting', note: '在第一批中被陈九确认为别名' },
+        { name: '白薇', role: 'supporting', note: '药铺女大夫' },
+        { name: '韩铮', role: 'supporting', note: '武馆教头' },
+      ],
+      excludedCandidates: [
+        { rawName: '书灵系统', reason: 'system-ui' },
+        { rawName: '舟哥', reason: 'alias-merged', mergedInto: '陆舟' },
+      ],
+    }
+    const context = createContext('author-manuscript')
+    context.data.importCastIndex = {
+      candidates: [
+        { rawName: '高频端点', chapters: [1, 2, 3, 4, 5], firstChapter: 1, lastChapter: 5, sampleEvents: [], relationHints: [], excerpts: [] },
+        { rawName: '陈九', chapters: [1, 2, 3, 4], firstChapter: 1, lastChapter: 4, sampleEvents: [], relationHints: [], excerpts: [] },
+        { rawName: '白薇', chapters: [1, 2, 3], firstChapter: 1, lastChapter: 3, sampleEvents: [], relationHints: [], excerpts: [] },
+        { rawName: '韩铮', chapters: [1, 2], firstChapter: 1, lastChapter: 2, sampleEvents: [], relationHints: [], excerpts: [] },
+        { rawName: '低频路人', chapters: [2], firstChapter: 2, lastChapter: 2, sampleEvents: [], relationHints: [], excerpts: [] },
+        { rawName: '旧港老陈', chapters: [9], firstChapter: 9, lastChapter: 9, sampleEvents: [], relationHints: [], excerpts: [] },
+      ],
+      chapterSummaries: [],
+    }
+    const batch1 = {
+      characterCards: [
+        card('高频端点', 'antagonist'),
+        { ...card('陈九', 'supporting'), aliases: ['旧港老陈'] },
+        card('白薇', 'supporting'),
+        card('韩铮', 'supporting'),
+        card('低频路人', 'minor'),
+      ],
+    }
+    const generateStream = respondWith([initial, batch1])
+
+    await new InferGlobalSettingsCommand().execute({ step: {}, context, callbacks })
+
+    expect(generateStream).toHaveBeenCalledTimes(2)
+    const entries = committedEntries(invoke)
+    expect(entries.map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '高频端点', '陈九', '白薇', '韩铮', '低频路人'])
+    expect(entries.find(entry => entry.name === '陆舟')?.aliases).toEqual(['舟哥'])
+    expect(entries.find(entry => entry.name === '陈九')?.aliases).toEqual(['陈九爷', '旧港老陈'])
+  })
+
+  it('keeps a deterministic representative for reciprocal aliases, bounds live dangling recovery to five cards, and preserves duplicate same-name targets during alias reconciliation', async () => {
+    const reciprocalInvoke = stubSuccessfulImportIpc()
+    const reciprocalInitial = {
+      ...validInference(),
+      otherCharacters: [
+        { name: 'Alice', role: 'supporting', note: 'harbor clerk', aliases: ['Ally'] },
+        { name: 'Ally', role: 'supporting', note: 'nickname', aliases: ['Alice'] },
+      ],
+    }
+    const reciprocalStream = respondWith([reciprocalInitial, { characterCards: [card('Alice', 'supporting')] }])
+    await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
+    expect(reciprocalStream).toHaveBeenCalledTimes(2)
+    expect(committedEntries(reciprocalInvoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', 'Alice'])
+
+    const danglingInvoke = stubSuccessfulImportIpc()
+    const danglingNames = ['端点1', '端点2', '端点3', '端点4', '端点5', '端点6']
+    const danglingInitial = validInference()
+    danglingInitial.characterCards[0].relationships = danglingNames.map(name => ({ target: name, relation: '旧识' }))
+    const danglingStream = respondWith([
+      danglingInitial,
+      { characterCards: danglingNames.slice(0, 5).map(name => card(name, 'supporting')) },
+      { characterCards: [card('端点6', 'supporting')] },
+    ])
+    await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
+    expect(danglingStream).toHaveBeenCalledTimes(3)
+    expect(committedEntries(danglingInvoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', ...danglingNames])
+
+    const sameNameInvoke = stubSuccessfulImportIpc()
+    const sameNameInitial = {
+      ...validInference(),
+      otherCharacters: [
+        { name: '陈九', role: 'supporting', note: '当铺掌柜' },
+        { name: '甲', role: 'supporting', note: '人物甲' },
+        { name: '乙', role: 'supporting', note: '人物乙' },
+        { name: '丙', role: 'supporting', note: '人物丙' },
+        { name: '丁', role: 'supporting', note: '人物丁' },
+        { name: '老陈', role: 'supporting', note: '码头老船工' },
+        { name: '老陈', role: 'minor', note: '茶馆说书人' },
+      ],
+    }
+    const sameNameStream = respondWith([
+      sameNameInitial,
+      {
+        characterCards: [
+          { ...card('陈九', 'supporting'), aliases: ['老陈'] },
+          card('甲', 'supporting'),
+          card('乙', 'supporting'),
+          card('丙', 'supporting'),
+          card('丁', 'supporting'),
+        ],
+      },
+      { characterCards: [card('老陈', 'supporting')] },
+      { characterCards: [card('老陈', 'minor')] },
+    ])
+    await new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks })
+    expect(sameNameStream).toHaveBeenCalledTimes(4)
+    expect(committedEntries(sameNameInvoke).filter(entry => entry.name === '老陈')).toHaveLength(2)
   })
 })

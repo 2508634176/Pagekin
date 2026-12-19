@@ -136,7 +136,7 @@ export interface ImportRunOrchestratorDependencies {
 }
 
 const IMPORT_GENERATION_STAGES = new Set<ImportRunStage>(['global', 'style', 'blueprints'])
-type ImportStagePlanRun = Pick<ImportRunSnapshot, 'purpose' | 'authorInference'>
+type ImportStagePlanRun = Pick<ImportRunSnapshot, 'purpose' | 'authorInference' | 'blueprintsBeforeGlobal'>
 
 function stageIndex(run: ImportStagePlanRun, stage: ImportRunStage): number {
   return importStagesFor(run).indexOf(stage)

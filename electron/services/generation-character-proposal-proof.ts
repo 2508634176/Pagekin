@@ -8,12 +8,27 @@ import { GenerationRunRepository, textHash } from '../repositories/generation-ru
 import type { BlueprintData } from '../repositories/blueprint-repository'
 import type { CharacterProposalProof } from './character-proposal-service'
 import type { ImportGlobalFactsReceipt } from '../../src/shared/import-global-facts'
+import type { ImportGenerationContext } from '../../src/shared/import-generation'
+import type { ManuscriptCastIndex } from '../../src/shared/import-cast-index'
 import { proveFinalizedCharacterGeneration } from './finalized-character-generation-proof'
 import { readLegacyRosterGenerationProof } from './legacy-roster-generation-proof'
-import { decodeRecoveredImportInference, IMPORT_CARD_RECOVERY_PURPOSE, IMPORT_INFERENCE_ROUNDS } from '../../src/services/workflows/commands/import-inference-contract'
+import {
+  decodeRecoveredImportInference,
+  IMPORT_CARD_BATCH_SIZE,
+  IMPORT_CARD_RECOVERY_PURPOSE,
+  IMPORT_INFERENCE_ROUNDS,
+  IMPORT_LEGACY_CARD_BATCH_SIZE,
+} from '../../src/services/workflows/commands/import-inference-contract'
 import { preservesStructuredJsonEvidence } from '../../src/services/workflows/structured-syntax-repair'
 
-function importCharacterEntriesFromArtifacts(db: Database.Database, runs: GenerationRunRepository, runId: string) {
+function importCharacterEntriesFromArtifacts(
+  db: Database.Database,
+  runs: GenerationRunRepository,
+  runId: string,
+  expectedEntries: unknown,
+  castIndex?: ManuscriptCastIndex,
+  allowLegacyReplay = false,
+) {
   const rows = db.prepare(`SELECT t.attempt_id,json_extract(t.usage_receipt_json,'$.purpose') AS purpose
     FROM generation_attempts t JOIN generation_artifacts a ON a.attempt_id=t.attempt_id
     WHERE t.run_id=? AND a.status<>'discarded' ORDER BY t.rowid`).all(runId) as { attempt_id: string; purpose: string }[]
@@ -42,7 +57,24 @@ function importCharacterEntriesFromArtifacts(db: Database.Database, runs: Genera
   const original = accepted.at(-1)
   if (!original) return null
   try {
-    return decodeRecoveredImportInference(original, endpoint.map(output), (_zh, en) => en).result.characterCards
+    const deltas = endpoint.map(output)
+    const primary = decodeRecoveredImportInference(original, deltas, (_zh, en) => en, castIndex, { batchSize: IMPORT_CARD_BATCH_SIZE })
+    if (isDeepStrictEqual(primary.result.characterCards, expectedEntries)) return primary.result.characterCards
+    if (primary.accepted === deltas.length) {
+      const preAliasMerge = decodeRecoveredImportInference(original, deltas, (_zh, en) => en, castIndex, {
+        batchSize: IMPORT_CARD_BATCH_SIZE,
+        legacyReplay: true,
+      })
+      if (isDeepStrictEqual(preAliasMerge.result.characterCards, expectedEntries)) return preAliasMerge.result.characterCards
+    }
+    if (allowLegacyReplay) {
+      const legacy = decodeRecoveredImportInference(original, deltas, (_zh, en) => en, undefined, {
+        batchSize: IMPORT_LEGACY_CARD_BATCH_SIZE,
+        legacyReplay: true,
+      })
+      if (isDeepStrictEqual(legacy.result.characterCards, expectedEntries)) return legacy.result.characterCards
+    }
+    return primary.result.characterCards
   } catch { return null }
 }
 
@@ -89,8 +121,8 @@ export function proveCharacterProposal(db: Database.Database, runs: GenerationRu
     if (!receipt.proposalSource || receipt.payloadHash !== row.payload_hash || receipt.operationId !== source.operationId
       || textHash(JSON.stringify(receipt.proposalSource)) !== row.payload_hash) throw new Error('CHARACTER_PROPOSAL_SOURCE_INVALID')
     const items = receipt.proposalSource.characterEntries.map((entry, index) => {
-      const { relationships, currentState, legacyRelationshipNotes, ...fields } = entry
-      void currentState; void legacyRelationshipNotes
+      const { relationships, currentState, legacyRelationshipNotes, aliases, ...fields } = entry
+      void currentState; void legacyRelationshipNotes; void aliases
       return { selectionKey: `import:${index}`, sourceId: `${source.operationId}:${index}`, fields,
         relationships: relationships.map(relation => ({ targetName: relation.target, relation: relation.relation, raw: structuredClone(relation) })), rawValue: structuredClone(entry) }
     })
@@ -111,7 +143,18 @@ export function proveCharacterProposal(db: Database.Database, runs: GenerationRu
       || !isDeepStrictEqual(run.binding.sourceManifest.importSlot, { runId: effect.run_id, stage: 'global', batchId: effect.batch_id }))
       throw new Error('CHARACTER_PROPOSAL_SOURCE_INVALID')
     if (forWrite && effect.state !== 'committed') throw new Error('CHARACTER_PROPOSAL_SOURCE_INVALID')
-    const generated = importCharacterEntriesFromArtifacts(db, runs, run.runId)
+    const castIndex = (run.binding.sourceManifest.importContext as ImportGenerationContext | undefined)?.castIndex
+    const blueprintsBeforeGlobal = Boolean(db.prepare(
+      "SELECT 1 FROM import_effect_ledger WHERE run_id=? AND stage='prepared' AND batch_id='blueprints-before-global' AND state='complete'",
+    ).get(effect.run_id))
+    const generated = importCharacterEntriesFromArtifacts(
+      db,
+      runs,
+      run.runId,
+      receipt.proposalSource.characterEntries,
+      castIndex,
+      !blueprintsBeforeGlobal,
+    )
     if (!generated || !isDeepStrictEqual(generated, receipt.proposalSource.characterEntries)) return { items, sourceHash, provenance: null }
     const model = run.binding.sourceManifest.modelReceipt as { modelRevision: string }
     if (!model || !/^[a-f0-9]{64}$/u.test(model.modelRevision)) throw new Error('CHARACTER_PROPOSAL_PROVENANCE_REQUIRED')

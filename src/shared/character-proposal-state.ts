@@ -1,5 +1,5 @@
 import type { CharacterProposalBatch, CharacterProposalDecision } from './character-proposal'
-import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from './character-roster'
+import { CHARACTER_STATE_TEXT_FIELDS, normalizeCharacterAliases, type CharacterStateTextField } from './character-roster'
 import type { FinalizedCharacterEvidence } from './finalized-continuity'
 
 const IMPORT_STATE_PLACEHOLDERS = new Set([
@@ -85,6 +85,11 @@ export function extractProposalStatePreview(
     return { fields, ...(evidenceText ? { evidenceText } : {}) }
   }
   return null
+}
+
+export function extractProposalAliases(rawValue: unknown, primaryName: string): string[] {
+  if (!isRecord(rawValue)) return []
+  return normalizeCharacterAliases(rawValue.aliases, primaryName) ?? []
 }
 
 export function hasAdoptedCharacterProposalSelection(selections: readonly CharacterProposalDecision[]): boolean {

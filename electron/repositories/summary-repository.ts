@@ -1009,4 +1009,59 @@ export class SummaryRepository {
     const snapshot = readFinalizedSourceFromDb(db, draftId)
     return snapshot ? { status: 'valid', snapshot } : { status: 'invalid' }
   }
+
+  static readAuthoritativeChapterNotes(
+    db: BetterSqlite3.Database,
+    allowedChapters: ReadonlySet<number>,
+  ): {
+    authoritativeByFinalizationId: Map<string, { finalizationId: string; chapterNumber: number; draftId: number; contentHash: string; version: number }>
+    notesByChapter: Map<number, string>
+  } {
+    const authoritativeByFinalizationId = new Map<string, { finalizationId: string; chapterNumber: number; draftId: number; contentHash: string; version: number }>()
+    const notesByChapter = new Map<number, string>()
+    const hasRelation = (name: string) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=?").get(name))
+    if (!hasRelation('drafts') || !hasRelation('finalization_outbox')) {
+      return { authoritativeByFinalizationId, notesByChapter }
+    }
+    const authoritativeRows = db.prepare(`
+      SELECT o.finalization_id AS finalizationId, d.chapter_number AS chapterNumber,
+             d.id AS draftId, o.content_hash AS contentHash, d.version
+      FROM drafts d
+      JOIN finalization_outbox o ON o.draft_id = d.id
+      WHERE d.status = 'finalized'
+        AND NOT EXISTS (
+          SELECT 1 FROM drafts newer
+          WHERE newer.chapter_number = d.chapter_number
+            AND newer.status = 'finalized'
+            AND (newer.version > d.version OR (newer.version = d.version AND newer.id > d.id))
+        )
+    `).all() as Array<{
+      finalizationId: string
+      chapterNumber: number
+      draftId: number
+      contentHash: string
+      version: number
+    }>
+    const authoritativeDraftIds = new Map<number, number>()
+    for (const row of authoritativeRows) {
+      if (!allowedChapters.has(row.chapterNumber)) continue
+      authoritativeByFinalizationId.set(row.finalizationId, row)
+      authoritativeDraftIds.set(row.chapterNumber, row.draftId)
+    }
+    if (!hasRelation('summary_snapshots') || authoritativeDraftIds.size === 0) {
+      return { authoritativeByFinalizationId, notesByChapter }
+    }
+    const snapshotRows = db.prepare(`
+      SELECT chapter_number AS chapterNumber, draft_id AS draftId, chapter_notes AS chapterNotes
+      FROM summary_snapshots
+      WHERE draft_id IS NOT NULL AND chapter_notes <> ''
+      ORDER BY chapter_number ASC, id DESC
+    `).all() as Array<{ chapterNumber: number; draftId: number; chapterNotes: string }>
+    for (const row of snapshotRows) {
+      if (notesByChapter.has(row.chapterNumber)) continue
+      if (authoritativeDraftIds.get(row.chapterNumber) !== row.draftId) continue
+      notesByChapter.set(row.chapterNumber, row.chapterNotes)
+    }
+    return { authoritativeByFinalizationId, notesByChapter }
+  }
 }

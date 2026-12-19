@@ -8,7 +8,7 @@ import { ensureBaselineBlueprintTables } from '../migrations/baseline-blueprint-
 import { findCharacterProposalEvidence } from '../services/character-proposal-service'
 import { proveCharacterProposal } from '../services/generation-character-proposal-proof'
 import { GenerationRunRepository } from './generation-run-repository'
-import { importBlueprintBatchCommitted, prepareImportsForBlueprintClearWithinTransaction } from './import-run-repository'
+import { importBlueprintBatchCommitted, prepareImportsForBlueprintClearWithinTransaction, shouldRetireImportGlobalOnBlueprintClear } from './import-run-repository'
 import type { BlueprintNewCharacterCandidate } from '../../src/shared/blueprint-semantic-contract'
 import { BLUEPRINT_BRIDGE_FIELDS, filledBlueprintBridge, withFilledBlueprintBridge, withSettledBridge, type BlueprintBridge, type BridgeOrigins } from '../../src/shared/blueprint-bridge-fields'
 
@@ -29,6 +29,12 @@ export interface BlueprintRow {
     notes_updated_at: string | null
     created_at: string
     updated_at: string
+}
+
+export interface BlueprintRelationshipHint {
+    from: string
+    to: string
+    relation: string
 }
 
 export interface BlueprintData extends BlueprintBridge {
@@ -184,7 +190,10 @@ export function clearBlueprintFactsWithinTransaction(
         const freeze = readPortableRuntimeFreeze(getCurrentProjectPath())
         const runs = new GenerationRunRepository(() => db, Date.now, (table, recordId) => freeze.isFrozen(table, recordId))
         runs.retireBlueprintRecoveryWithinTransaction()
-        runs.retireImportBlueprintRunsWithinTransaction(slot => hasImports && importBlueprintBatchCommitted(slot))
+        runs.retireImportBlueprintRunsWithinTransaction(
+            slot => hasImports && importBlueprintBatchCommitted(slot),
+            slot => hasImports && shouldRetireImportGlobalOnBlueprintClear(slot),
+        )
     }
     const notKept = `NOT IN (SELECT value FROM json_each(?))`
     db.prepare(`DELETE FROM blueprint_character_sync_operations WHERE blueprint_commit_operation_id ${notKept}`).run(JSON.stringify(kept))
@@ -513,6 +522,29 @@ export class BlueprintRepository {
             if (samePersistedBlueprint(planningContent({ ...blueprint, notesUpdatedAt: '' }), planningContent(item))) hints[chapter] = item.relationshipHints
         }
         return hints
+    }
+
+    static committedStructuredRelationshipHints(
+        blueprints: readonly BlueprintForPreflight[],
+        db = requireProjectDb(),
+    ): Record<number, BlueprintRelationshipHint[]> {
+        const raw = BlueprintRepository.committedRelationshipHints(blueprints, db)
+        const typed: Record<number, BlueprintRelationshipHint[]> = {}
+        for (const [chapterKey, value] of Object.entries(raw)) {
+            if (!Array.isArray(value)) continue
+            const list: BlueprintRelationshipHint[] = []
+            for (const entry of value) {
+                if (!entry || typeof entry !== 'object') continue
+                const from = 'from' in entry ? entry.from : undefined
+                const to = 'to' in entry ? entry.to : undefined
+                const relation = 'relation' in entry ? entry.relation : undefined
+                if (typeof from === 'string' && typeof to === 'string' && typeof relation === 'string') {
+                    list.push({ from, to, relation })
+                }
+            }
+            if (list.length > 0) typed[Number(chapterKey)] = list
+        }
+        return typed
     }
 
     static getByChapter(chapterNumber: number): BlueprintData | null {

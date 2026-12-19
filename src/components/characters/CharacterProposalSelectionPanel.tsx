@@ -1,6 +1,6 @@
 import type { LocalizedText } from '../../i18n/core'
 import { directoryProposalChapter, type CharacterProposalBatch, type CharacterProposalItem } from '../../shared/character-proposal'
-import { extractProposalStatePreview, type ProposalStatePreview } from '../../shared/character-proposal-state'
+import { extractProposalAliases, extractProposalStatePreview, type ProposalStatePreview } from '../../shared/character-proposal-state'
 import { CHARACTER_STATE_TEXT_FIELDS } from '../../shared/character-roster'
 import { CHARACTER_ROLES, getCharacterRoleLabels } from '../../shared/character-role'
 import { adoptedRelationships, type CharacterProposalChoices } from '../../services/character-proposal-choices'
@@ -104,17 +104,31 @@ export function CharacterProposalSelectionPanel({ batch, choices, sourceChapter,
         if (Object.keys(changed).length) edits.push({ selectionKey: item.selectionKey, fields: changed })
         onChange({ ...choices, edits })
       }
+      const aliases = extractProposalAliases(item.rawValue, item.fields.name)
       const statePreview = extractProposalStatePreview(batch.source.kind, item.rawValue)
       const candidateIds = item.resolution.status === 'resolved' ? [] : item.resolution.candidateIds
-      const matchedNames = batch.source.kind === 'finalized-generation' && candidateIds.length > 0
+      const matchedNames = (batch.source.kind === 'finalized-generation' || batch.source.kind === 'import') && candidateIds.length > 0
         ? identities.filter(identity => candidateIds.includes(identity.characterId)).map(identity => identity.name)
         : []
       return <div className="block space-y-2" key={item.selectionKey}>
         <span>{item.fields.name} · {roleLabel(item.fields.role) ?? text('角色候选', 'Character candidate', 'キャラクター候補')}</span>
         <span className="block text-xs text-[var(--ink-2)]">{proposalItemSubtitle(batch, item, sourceChapter, text)}</span>
+        {aliases.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 text-xs text-[var(--ink-3)]">
+            <span>{text('别名：', 'Aliases: ', '別名：')}</span>
+            {aliases.map(alias => (
+              <span
+                key={alias}
+                className="rounded-[var(--radius-sm)] border border-[var(--rule)] bg-[var(--surface)] px-1.5 py-0.5 text-[var(--ink-2)]"
+              >
+                {alias}
+              </span>
+            ))}
+          </div>
+        )}
         {matchedNames.length > 0 && (
           <span className="block text-xs text-[var(--ink-3)]">
-            {text(`已有同名角色：${matchedNames.join('、')}`, `Existing match: ${matchedNames.join(', ')}`, `既存の候補：${matchedNames.join('、')}`)}
+            {text(`已有匹配角色：${matchedNames.join('、')}`, `Existing match: ${matchedNames.join(', ')}`, `既存の候補：${matchedNames.join('、')}`)}
           </span>
         )}
         {statePreview && (

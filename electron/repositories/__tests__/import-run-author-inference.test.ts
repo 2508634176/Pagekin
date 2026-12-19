@@ -231,7 +231,7 @@ describe('作者原稿运行的反推阶段', () => {
   it('已有蓝图的章不需要本次运行的检查点，蓝图阶段在每章都有蓝图后才能推进', () => {
     BlueprintRepository.upsert({ ...blueprint(2), title: '作者写的第2章蓝图', userGuidance: '作者的微操' })
     const execution = authorRunAt('blueprints')
-    const advance = () => ImportRunRepository.advanceStage(RUN_ID, 'blueprints', 'refresh', execution)
+    const advance = () => ImportRunRepository.advanceStage(RUN_ID, 'blueprints', 'global', execution)
     const commitRange = (numbers: number[]) => {
       const batchId = createImportRunChapterBatchCheckpointId(numbers.map(chapter))
       ImportRunRepository.prepareEffectReceipt({
@@ -249,7 +249,7 @@ describe('作者原稿运行的反推阶段', () => {
     expect(advance).toThrow('IMPORT_RUN_STAGE_INCOMPLETE')
     commitRange([3])
 
-    expect(advance()).toMatchObject({ stage: 'refresh' })
+    expect(advance()).toMatchObject({ stage: 'global' })
     expect(BlueprintRepository.getByChapter(2)).toMatchObject({ title: '作者写的第2章蓝图', userGuidance: '作者的微操' })
   })
 })
@@ -317,8 +317,8 @@ describe('authorInference 随运行冻结在导入账本里', () => {
   })
 
   it.each([
-    [true, 'global', 'refresh'],
-    [false, 'refresh', 'global'],
+    [true, 'style', 'refresh'],
+    [false, 'refresh', 'style'],
   ] as const)('勾选为 %s 时后处理之后进 %s，不能进 %s', (authorInference, allowed, refused) => {
     prepareAuthorRun(authorInference)
     const execution = ImportRunRepository.startOrResume(RUN_ID, 'runner').execution

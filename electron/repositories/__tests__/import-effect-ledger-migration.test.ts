@@ -156,7 +156,7 @@ describe('M04 import effect ledger', () => {
     expect(ImportRunRepository.get('effect-run')).toMatchObject({
       completedBatches: {}, progressCompleted: 0,
     })
-    expect(db.prepare("SELECT state FROM import_effect_ledger WHERE run_id='effect-run'").pluck().get()).toBe('partial')
+    expect(db.prepare("SELECT state FROM import_effect_ledger WHERE run_id='effect-run' AND stage='style'").pluck().get()).toBe('partial')
 
     const committed = ImportRunRepository.commitEffectReceipt('effect-run', 'style', 'done', execution, 1_002)
     expect(committed.run).toMatchObject({
@@ -165,8 +165,9 @@ describe('M04 import effect ledger', () => {
     db.prepare("UPDATE import_runs SET stage='blueprints',lease_expires_at=0 WHERE id='effect-run'").run()
     const late = ImportRunRepository.commitEffectReceipt('effect-run', 'style', 'done', execution, 99_999)
     expect(late.receipt).toEqual(committed.receipt)
-    expect(db.prepare("SELECT state FROM import_effect_ledger WHERE run_id='effect-run'").pluck().get()).toBe('complete')
-    expect(db.prepare("SELECT COUNT(*) FROM import_effect_ledger WHERE run_id='effect-run'").pluck().get()).toBe(1)
+    expect(db.prepare("SELECT state FROM import_effect_ledger WHERE run_id='effect-run' AND stage='style'").pluck().get()).toBe('complete')
+    expect(db.prepare("SELECT COUNT(*) FROM import_effect_ledger WHERE run_id='effect-run' AND stage='style'").pluck().get()).toBe(1)
+    expect(db.prepare("SELECT COUNT(*) FROM import_effect_ledger WHERE run_id='effect-run'").pluck().get()).toBe(2)
   })
 
   it('preserves unknown history as a diagnostic and refuses to guess or redo it', () => {

@@ -278,6 +278,10 @@ beforeEach(() => {
       '{"knowledge":["1-2"],"global":["done"],"style":["done"]}'
     WHERE id = 'integration-run'
   `).run()
+  getProjectDb()!.prepare(`
+    DELETE FROM import_effect_ledger
+    WHERE run_id = 'integration-run' AND stage = 'prepared' AND batch_id = 'blueprints-before-global'
+  `).run()
 })
 
 afterEach(() => {
@@ -337,7 +341,7 @@ describe('ImportRunOrchestrator with the real import repository', () => {
 
     expect(imported).toEqual([3, 5])
     expect(ImportRunRepository.get('sparse-run')).toMatchObject({
-      stage: 'global',
+      stage: 'style',
       completedBatches: {
         knowledge: [
           expect.stringMatching(/^3-3-[a-f0-9]{8}$/u),
@@ -504,7 +508,7 @@ describe('ImportRunOrchestrator with the real import repository', () => {
     }
     const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
     const orchestrator = new ImportRunOrchestrator(fullRecoveryDependencies(trace))
-    for (const stage of ['knowledge', 'global', 'style'] as const) {
+    for (const stage of ['knowledge', 'style'] as const) {
       await orchestrator.executeStage(runId, stage, 'renderer-first', { cancelled: false }, callbacks)
     }
     await expect(orchestrator.executeStage(runId, 'blueprints', 'renderer-first', { cancelled: false }, callbacks))
@@ -514,7 +518,7 @@ describe('ImportRunOrchestrator with the real import repository', () => {
 
     await orchestrator.executeStage(runId, 'blueprints', 'renderer-after-clear', { cancelled: false }, callbacks)
 
-    expect(ImportRunRepository.get(runId)).toMatchObject({ stage: 'refresh', status: 'running' })
+    expect(ImportRunRepository.get(runId)).toMatchObject({ stage: 'global', status: 'running' })
     expect(BlueprintRepository.getAll()).toEqual(chapterNumbers.map(number => ({ ...blueprint(number), characters: ['Mara'] })))
     expect(BlueprintRepository.listPendingCharacterSyncOperations()).toEqual([])
     expect(trace.blueprintModelCalls).toEqual([chapterNumbers.slice(0, 5), chapterNumbers.slice(5), chapterNumbers.slice(5)])
@@ -673,9 +677,6 @@ describe('ImportRunOrchestrator with the real import repository', () => {
       runId, 'knowledge', 'renderer-before-reopen', { cancelled: false }, callbacks,
     )
     await beforeReopen.executeStage(
-      runId, 'global', 'renderer-before-reopen', { cancelled: false }, callbacks,
-    )
-    await beforeReopen.executeStage(
       runId, 'style', 'renderer-before-reopen', { cancelled: false }, callbacks,
     )
     await expect(beforeReopen.executeStage(
@@ -690,7 +691,6 @@ describe('ImportRunOrchestrator with the real import repository', () => {
       lastFailure: { code: 'IMPORT_RUN_FAILED' },
       completedBatches: {
         knowledge: [expect.any(String)],
-        global: ['done'],
         style: ['done'],
         blueprints: [expect.any(String)],
       },
@@ -708,7 +708,7 @@ describe('ImportRunOrchestrator with the real import repository', () => {
     )).toMatchObject({ status: 'completed' })
     expect(BlueprintRepository.count()).toBe(5)
     expect(trace.knowledgeCalls).toEqual(assignedChapterNumbers)
-    expect(trace.globalCalls).toBe(1)
+    expect(trace.globalCalls).toBe(0)
     expect(trace.styleCalls).toBe(1)
     expect(trace.blueprintModelCalls).toEqual([firstBlueprintBatch, laterBlueprintBatch])
     expect(getProjectDb()!.prepare(
@@ -735,6 +735,9 @@ describe('ImportRunOrchestrator with the real import repository', () => {
     const afterReopen = new ImportRunOrchestrator(fullRecoveryDependencies(trace))
     await afterReopen.executeStage(
       runId, 'blueprints', 'renderer-after-reopen', { cancelled: false }, callbacks,
+    )
+    await afterReopen.executeStage(
+      runId, 'global', 'renderer-after-reopen', { cancelled: false }, callbacks,
     )
     await afterReopen.executeStage(
       runId, 'refresh', 'renderer-after-reopen', { cancelled: false }, callbacks,

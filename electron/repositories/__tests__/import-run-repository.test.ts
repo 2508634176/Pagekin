@@ -987,7 +987,7 @@ describe('ImportRunRepository', () => {
     execution = ImportRunRepository.startOrResume('import-run-1', 'progress-runner-2').execution
     const secondCheckpoint = commitKnowledge('import-run-1', execution, chapters.slice(2))
     ImportRunRepository.completeBatch('import-run-1', 'knowledge', secondCheckpoint, execution)
-    expect(ImportRunRepository.advanceStage('import-run-1', 'knowledge', 'global', execution)).toMatchObject({
+    expect(ImportRunRepository.advanceStage('import-run-1', 'knowledge', 'style', execution)).toMatchObject({
       completedChapters: 3, progressCompleted: 0, progressTotal: 1,
     })
   })
@@ -1019,14 +1019,14 @@ describe('ImportRunRepository', () => {
     const execution = ImportRunRepository.startOrResume('import-run-1', 'test-runner').execution
     const checkpoint = commitKnowledge('import-run-1', execution, chapters)
     ImportRunRepository.completeBatch('import-run-1', 'knowledge', checkpoint, execution)
-    ImportRunRepository.advanceStage('import-run-1', 'knowledge', 'global', execution)
-    ImportRunRepository.fail('import-run-1', 'global', { code: 'IMPORT_RUN_FAILED' }, execution)
+    ImportRunRepository.advanceStage('import-run-1', 'knowledge', 'style', execution)
+    ImportRunRepository.fail('import-run-1', 'style', { code: 'IMPORT_RUN_FAILED' }, execution)
 
     closeProjectDatabase()
     initProjectDatabase(root)
 
     expect(ImportRunRepository.get('import-run-1')).toMatchObject({
-      stage: 'global', status: 'failed', resumable: true,
+      stage: 'style', status: 'failed', resumable: true,
       completedBatches: { knowledge: [checkpoint] },
     })
     expect(ImportRunRepository.listChapterBatch('import-run-1', { afterChapterNumber: 0, limit: 1 }))
@@ -1202,7 +1202,7 @@ describe('ImportRunRepository', () => {
       { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() },
     )
     expect(importedByWorkflow).toEqual([{ number: 2, content: 'B chapter' }])
-    expect(ImportRunRepository.get('a-plus-b')).toMatchObject({ stage: 'global' })
+    expect(ImportRunRepository.get('a-plus-b')).toMatchObject({ stage: 'style' })
     markRunCompleted('a-plus-b')
 
     expect(ImportRunRepository.prepare(request([fromSource(0, 1, 'B chapter')], {

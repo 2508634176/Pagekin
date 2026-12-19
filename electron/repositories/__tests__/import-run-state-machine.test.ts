@@ -99,27 +99,102 @@ describe('ImportRunRepository state machine', () => {
 
   it('advances only to the next stage after every current-stage checkpoint is complete', () => {
     expectRejectedWithoutMutation(
-      () => ImportRunRepository.advanceStage('state-run', 'knowledge', 'global', execution),
+      () => ImportRunRepository.advanceStage('state-run', 'knowledge', 'style', execution),
       /IMPORT_RUN_STAGE_INCOMPLETE/,
     )
 
     const checkpoint = commitKnowledge([chapter(1), chapter(2)])
     ImportRunRepository.completeBatch('state-run', 'knowledge', checkpoint, execution)
     expectRejectedWithoutMutation(
-      () => ImportRunRepository.advanceStage('state-run', 'knowledge', 'style', execution),
+      () => ImportRunRepository.advanceStage('state-run', 'knowledge', 'global', execution),
       /IMPORT_RUN_STAGE_MISMATCH/,
     )
 
-    expect(ImportRunRepository.advanceStage('state-run', 'knowledge', 'global', execution))
-      .toMatchObject({ stage: 'global', status: 'running' })
+    expect(ImportRunRepository.advanceStage('state-run', 'knowledge', 'style', execution))
+      .toMatchObject({ stage: 'style', status: 'running' })
     expectRejectedWithoutMutation(
-      () => ImportRunRepository.completeBatch('state-run', 'global', 'done', execution),
+      () => ImportRunRepository.completeBatch('state-run', 'style', 'done', execution),
       /receipt|收据/i,
     )
+    expectRejectedWithoutMutation(
+      () => ImportRunRepository.advanceStage('state-run', 'style', 'blueprints', execution),
+      /IMPORT_RUN_STAGE_INCOMPLETE/,
+    )
+  })
+
+  it('keeps legacy runs without the blueprints-before-global option row on knowledge -> global -> style -> blueprints', () => {
+    getProjectDb()!.exec("INSERT OR IGNORE INTO project_core(id,project_name,words_per_chapter) VALUES('main','测试作品',1000)")
+    getProjectDb()!.prepare(
+      "DELETE FROM import_effect_ledger WHERE run_id='state-run' AND stage='prepared' AND batch_id='blueprints-before-global'",
+    ).run()
+    const checkpoint = commitKnowledge([chapter(1), chapter(2)])
+    ImportRunRepository.completeBatch('state-run', 'knowledge', checkpoint, execution)
+    expectRejectedWithoutMutation(
+      () => ImportRunRepository.advanceStage('state-run', 'knowledge', 'style', execution),
+      /IMPORT_RUN_STAGE_MISMATCH/,
+    )
+    expect(ImportRunRepository.advanceStage('state-run', 'knowledge', 'global', execution))
+      .toMatchObject({ stage: 'global', status: 'running' })
     expectRejectedWithoutMutation(
       () => ImportRunRepository.advanceStage('state-run', 'global', 'style', execution),
       /IMPORT_RUN_STAGE_INCOMPLETE/,
     )
+    ImportRunRepository.prepareEffectReceipt({
+      runId: 'state-run',
+      stage: 'global',
+      batchId: 'done',
+      effectKey: 'global-facts',
+      kind: 'project-global-facts',
+      payload: {
+        operationId: 'novel-import-global-state-run',
+        expectedRosterRevision: 0,
+        core: {
+          genre: '奇幻',
+          subGenre: '冒险',
+          targetAudience: '通用',
+          totalChapters: 2,
+          wordsPerChapter: 1000,
+          plotStructure: 'three_act',
+          narrativePov: 'third_limited',
+          goldenFinger: '无',
+          globalGuidance: '克制',
+          coreOutline: '旧顺序大纲',
+          worldSetting: '旧港',
+          protagonistProfile: '主角',
+          premise: '旧前提',
+          worldbuilding: '旧世界观',
+          synopsis: '旧梗概',
+        },
+        characterEntries: [{
+          name: '主角',
+          role: 'protagonist',
+          gender: '男',
+          age: '25',
+          appearance: '清瘦',
+          personality: '沉稳',
+          background: '旧港调查员',
+          abilities: '推理',
+          motivation: '追查真相',
+          relationships: [],
+          arc: '成长',
+          notes: '测试角色',
+        }],
+      },
+    }, execution)
+    ImportRunRepository.commitEffectReceipt('state-run', 'global', 'done', execution)
+    expect(ImportRunRepository.advanceStage('state-run', 'global', 'style', execution))
+      .toMatchObject({ stage: 'style', status: 'running' })
+    ImportRunRepository.prepareEffectReceipt({
+      runId: 'state-run',
+      stage: 'style',
+      batchId: 'done',
+      effectKey: 'writing-style',
+      kind: 'project-writing-style',
+      payload: { writingStyle: '冷峻白描' },
+    }, execution)
+    ImportRunRepository.commitEffectReceipt('state-run', 'style', 'done', execution)
+    expect(ImportRunRepository.advanceStage('state-run', 'style', 'blueprints', execution))
+      .toMatchObject({ stage: 'blueprints', status: 'running' })
   })
 
   it('fails only the active stage and fences all later writes from that execution', () => {

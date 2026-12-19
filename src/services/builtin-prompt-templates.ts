@@ -1274,10 +1274,11 @@ severity 取值：error=严重的上述客观问题，强烈建议修复；warni
 }
 
 要求：
-1. characterCards 仅包含主角和重要配角（最多 8 人，原文只有一两位就照实写，不要凑数），不要填写次要龙套
-2. 所有字段基于内容推断，未能确定的字段填写"（待确认）"
-3. relationships 必须使用数组；target 必须是 characterCards 中另一个角色的 name；relation 用短句写清关系类型、冲突或情感张力；没有关系则填 []
-4. currentState 应基于最新内容（结尾采样）推断，不是初始状态`,
+1. characterCards 仅放主角和最核心配角/反派（原文只有一两位就照实写，不要凑数），全书其余所有有出场或参与情节的具名人物必须全部列入 otherCharacters，不要遗漏
+2. 同一人物的本名、笔名、艺名、字号、绰号、关系称呼必须合并为一条，用正式本名作 name，其余全部写入 aliases；无独立人格的系统界面/外挂面板归入 novelConfig.goldenFinger，不建角色卡
+3. 所有字段基于内容推断，未能确定的字段填写"（待确认）"
+4. relationships 必须使用数组；target 必须是 characterCards 或 otherCharacters 中另一个角色的 name；relation 用短句写清关系类型、冲突或情感张力；没有关系则填 []
+5. currentState 应基于最新内容（结尾采样）推断，不是初始状态`,
   },
 
   {
@@ -1380,7 +1381,7 @@ severity 取值：error=严重的上述客观问题，强烈建议修复；warni
 
 要求：
 1. keyEvents 必须基于正文实际内容提取，不可臆造。
-2. characters 只列主要互动角色名（3-5个），不要列龙套。
+2. characters 必须列出本章所有有实际出场、行动或对话的具名人物（不限人数，不含无名路人、群像泛称及无独立人格的系统提示界面）；若正文同时出现本名与笔名/绰号/称呼，优先填本名并在 keyEvents 中交代别名。
 3. role 从正文的叙事功能判断（建置/发展/转折/高潮/结局/过渡等）。
 4. 仅输出 JSON，不要任何额外文字。`,
   },
@@ -1508,11 +1509,12 @@ ${CHAPTER_RETITLE_SUPPLEMENT_ZH}
 }
 
 要求：
-1. characterCards 仅包含主角和重要配角（最多 8 人，原文只有一两位就照实写，不要凑数），不要填写次要龙套
-2. 所有字段基于检索片段推断，未能确定的填写"（待确认）"
-3. relationships 必须使用数组；target 必须是 characterCards 中另一个角色的 name；relation 用短句写清关系类型、冲突或情感张力；没有关系则填 []
-4. currentState 应基于最新章节推断当前状态，而非初始状态
-5. plotStructure 和 narrativePOV 请根据实际叙事特征判断，而非猜测`,
+1. characterCards 仅放主角和最核心配角/反派（原文只有一两位就照实写，不要凑数），全书其余所有有出场或参与情节的具名人物必须全部列入 otherCharacters，不要遗漏
+2. 同一人物的本名、笔名、艺名、字号、绰号、关系称呼必须合并为一条，用正式本名作 name，其余全部写入 aliases；无独立人格的系统界面/外挂面板归入 novelConfig.goldenFinger，不建角色卡
+3. 所有字段基于检索片段与全书摘要推断，未能确定的填写"（待确认）"
+4. relationships 必须使用数组；target 必须是 characterCards 或 otherCharacters 中另一个角色的 name；relation 用短句写清关系类型、冲突或情感张力；没有关系则填 []
+5. currentState 应基于最新章节推断当前状态，而非初始状态
+6. plotStructure 和 narrativePOV 请根据实际叙事特征判断，而非猜测`,
   },
 ]
 
