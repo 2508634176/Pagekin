@@ -12,6 +12,7 @@ import type {
   ModelDiscoveryRequest,
   ModelProfile,
 } from '../shared/ipc-channels'
+import type { ReasoningProbeResult } from '../shared/reasoning-types'
 import { removeModelFromStages, type ModelStage, type StageModelIds } from '../shared/model-stage-routing'
 import { useProjectStore } from './project-store'
 
@@ -32,6 +33,8 @@ interface LLMState {
   setDefaultRerankModel: (modelId: string) => Promise<boolean>
   setStageModel: (stage: ModelStage, modelId: string | null) => Promise<boolean>
   testConnection: (model: ModelProfile) => Promise<ConnectionTestResult>
+  probeReasoning: (model: ModelProfile) => Promise<ReasoningProbeResult>
+  cancelProbeReasoning: () => Promise<void>
   discoverModels: (request: ModelDiscoveryRequest) => Promise<ModelDiscoveryResult>
   discoverLocalContextWindow: (request: LocalContextWindowRequest) => Promise<number | null>
 }
@@ -184,6 +187,9 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
       useProjectStore.getState().currentProject?.novelConfig.creativeStrategy ?? 'auto',
     )
   },
+
+  probeReasoning: async (model) => ipc.invoke('llm:probe-reasoning', model),
+  cancelProbeReasoning: async () => { await ipc.invoke('llm:cancel-probe-reasoning') },
 
   discoverModels: async (request) => ipc.invoke('llm:discover-models', request),
   discoverLocalContextWindow: async (request) => ipc.invoke('llm:discover-local-context-window', request),

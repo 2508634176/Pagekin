@@ -135,4 +135,90 @@ describe('model configuration corruption boundary', () => {
     expect(JSON.parse(fs.readFileSync(path.join(velaHome, 'config.json'), 'utf8')))
       .toMatchObject({ defaultModelId: 'model-1' })
   })
+
+  it('validates reasoningMappingProvenance, strips orphan provenance, and loads legacy profiles without provenance', async () => {
+    const legacy = {
+      id: 'legacy-manual',
+      protocol: 'openai',
+      provider: 'custom',
+      baseUrl: 'https://relay.example/v1',
+      modelName: 'legacy-model',
+      reasoningMapping: { adapter: 'openai-reasoning-effort', supportedEfforts: ['low'], providerValues: { low: 'low' } },
+    }
+    const file = path.join(velaHome, 'models.json')
+    fs.writeFileSync(file, JSON.stringify([legacy]))
+    const loaded = await handler('llm:list-models')({}) as Array<Record<string, unknown>>
+    expect(loaded[0].reasoningMappingProvenance).toBeUndefined()
+
+    await expect(handler('llm:save-model')({}, {
+      ...legacy,
+      reasoningMappingProvenance: { source: 'probed', probedFor: { protocol: 'openai', requestUrl: '', modelName: 'x' }, probedAt: 'not-a-date' },
+    })).resolves.toMatchObject({ success: false, failure: { code: 'IPC_HANDLER_FAILED' } })
+
+    const rawUrlProvenance = {
+      source: 'probed',
+      probedFor: {
+        protocol: 'openai',
+        requestUrl: 'https://relay.example/v1/chat/completions?api_key=secret-123456',
+        modelName: 'legacy-model',
+      },
+      probedAt: '2026-12-19T12:00:00.000Z',
+    }
+    await expect(handler('llm:save-model')({}, {
+      ...legacy,
+      reasoningMappingProvenance: rawUrlProvenance,
+    })).resolves.toMatchObject({ success: false, failure: { code: 'IPC_HANDLER_FAILED' } })
+
+    const validProvenance = {
+      source: 'probed',
+      probedFor: {
+        protocol: 'openai',
+        requestUrl: 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+        modelName: 'legacy-model',
+      },
+      probedAt: '2026-12-19T12:00:00.000Z',
+    }
+    await expect(handler('llm:save-model')({}, {
+      ...legacy,
+      reasoningMapping: undefined,
+      reasoningMappingProvenance: validProvenance,
+    })).resolves.toEqual({ success: true })
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as Array<Record<string, unknown>>
+    expect(saved[0].reasoningMappingProvenance).toBeUndefined()
+  })
+
+  it('guards malformed model in llm:probe-reasoning and supports llm:cancel-probe-reasoning', async () => {
+    await expect(handler('llm:probe-reasoning')({ sender: { id: 7 } }, null))
+      .resolves.toMatchObject({ status: 'error', attempts: [] })
+    await expect(handler('llm:cancel-probe-reasoning')({ sender: { id: 7 } }))
+      .resolves.toEqual({ success: true })
+
+    const http = await import('node:http')
+    const server = http.createServer(() => {})
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
+    const address = server.address() as { port: number }
+    const sender = { id: 42, once: vi.fn(), removeListener: vi.fn() }
+    try {
+      const flight = handler('llm:probe-reasoning')({ sender }, {
+        id: 'cancel-me',
+        name: 'Cancel Me',
+        provider: 'custom',
+        protocol: 'openai',
+        modelName: 'test-model',
+        apiKey: '',
+        baseUrl: `http://127.0.0.1:${address.port}/v1`,
+        temperature: 0.7,
+        maxTokens: 1024,
+        purposes: ['generation'],
+      })
+      await new Promise(resolve => setTimeout(resolve, 50))
+      await handler('llm:cancel-probe-reasoning')({ sender })
+      await expect(flight).resolves.toMatchObject({ status: 'error', error: 'PROBE_CANCELLED' })
+      expect(sender.once).toHaveBeenCalledWith('destroyed', expect.any(Function))
+      expect(sender.removeListener).toHaveBeenCalledWith('destroyed', expect.any(Function))
+    } finally {
+      server.closeAllConnections?.()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    }
+  })
 })

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import ReasoningPolicySettings from '../ReasoningPolicySettings'
+import { resolveReasoningRequestFingerprint } from '../../../shared/openai-compatible-endpoint'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { useProjectStore } from '../../../stores/project-store'
 import type { ModelProfile } from '../../../shared/ipc-channels'
@@ -234,5 +235,97 @@ describe('reasoning policy settings', () => {
       />,
     )
     expect(withLowMarkup).toContain('Gemini 3 无法完全关闭思考')
+  })
+
+  it('shows source labels for manual, preset, probed, and none, and shows probe button only for openai protocol', () => {
+    useLocaleStore.setState({ locale: 'zh-CN' })
+    const probedMarkup = renderToStaticMarkup(
+      <ReasoningPolicySettings
+        model={{
+          ...grok,
+          provider: 'custom',
+          protocol: 'openai',
+          baseUrl: 'https://relay.example.test/v1',
+          modelName: 'custom-thinker',
+          reasoningOverride: 'auto',
+          reasoningMapping: {
+            adapter: 'openai-reasoning-effort',
+            supportedEfforts: ['low'],
+            providerValues: { low: 'low' },
+          },
+          reasoningMappingProvenance: {
+            source: 'probed',
+            probedFor: {
+              protocol: 'openai',
+              requestUrl: resolveReasoningRequestFingerprint({
+                protocol: 'openai',
+                baseUrl: 'https://relay.example.test/v1',
+                provider: 'custom',
+              })!,
+              modelName: 'custom-thinker',
+            },
+            probedAt: '2026-12-19T12:00:00.000Z',
+          },
+        }}
+        onModelChange={() => {}}
+      />,
+    )
+    expect(probedMarkup).toContain('data-reasoning-mapping-source="probed"')
+    expect(probedMarkup).toContain('实测匹配')
+    expect(probedMarkup).toContain('探测思考控制')
+
+    const presetMarkup = renderToStaticMarkup(
+      <ReasoningPolicySettings model={grok} onModelChange={() => {}} />,
+    )
+    expect(presetMarkup).toContain('data-reasoning-mapping-source="preset"')
+    expect(presetMarkup).toContain('资料匹配')
+    expect(presetMarkup).toContain('已有内置资料匹配')
+
+    const manualMarkup = renderToStaticMarkup(
+      <ReasoningPolicySettings
+        model={{
+          ...grok,
+          reasoningMapping: {
+            adapter: 'openai-reasoning-effort',
+            supportedEfforts: ['low'],
+            providerValues: { low: 'low' },
+          },
+          reasoningMappingProvenance: { source: 'manual' },
+        }}
+        onModelChange={() => {}}
+      />,
+    )
+    expect(manualMarkup).toContain('data-reasoning-mapping-source="manual"')
+    expect(manualMarkup).toContain('手动设置')
+
+    const geminiMarkup = renderToStaticMarkup(
+      <ReasoningPolicySettings
+        model={{
+          ...grok,
+          provider: 'custom',
+          protocol: 'gemini',
+          baseUrl: 'https://gemini.example.test',
+          modelName: 'unknown-gemini',
+        }}
+        onModelChange={() => {}}
+      />,
+    )
+    expect(geminiMarkup).toContain('data-reasoning-mapping-source="none"')
+    expect(geminiMarkup).toContain('未识别 / 服务默认')
+    expect(geminiMarkup).not.toContain('探测思考控制')
+
+    const novelAiMarkup = renderToStaticMarkup(
+      <ReasoningPolicySettings
+        model={{
+          ...grok,
+          provider: 'novelai',
+          protocol: 'openai',
+          baseUrl: 'https://text.novelai.net/oa',
+          modelName: 'novelai-model',
+        }}
+        onModelChange={() => {}}
+      />,
+    )
+    expect(novelAiMarkup).not.toContain('探测思考控制')
   })
 })

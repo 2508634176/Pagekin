@@ -104,6 +104,92 @@ export function isReasoningMapping(value: unknown): value is VerifiedReasoningMa
   return true
 }
 
+export interface ReasoningMappingFingerprint {
+  protocol: string
+  requestUrl: string
+  modelName: string
+}
+
+export type ReasoningMappingProvenance =
+  | { source: 'manual' }
+  | { source: 'probed'; probedFor: ReasoningMappingFingerprint; probedAt: string }
+
+export type ReasoningMappingSource = 'manual' | 'preset' | 'probed' | 'none'
+
+export type ReasoningProbeOutcome = 'passed' | 'silent-ignore' | 'rejected' | 'error' | 'invalid-output'
+
+export type ReasoningProbeStatus =
+  | 'probed'
+  | 'non-reasoning'
+  | 'inconclusive'
+  | 'unobservable'
+  | 'uncontrollable'
+  | 'unsupported-protocol'
+  | 'error'
+
+export interface ReasoningProbeBaseline {
+  reasoningTokens: number | null
+  reasoningChars: number
+  visibleChars: number
+  firstVisibleMs: number | null
+  elapsedMs: number
+  abortedEarly: boolean
+}
+
+export interface ReasoningProbeAttempt {
+  axis: 'off' | 'low'
+  adapter: VerifiedReasoningMapping['adapter']
+  effort: 'off' | 'low'
+  wireSummary: string
+  httpStatus: number | null
+  elapsedMs: number
+  reasoningTokens: number | null
+  reasoningChars: number
+  visibleChars: number
+  outcome: ReasoningProbeOutcome
+  selected?: boolean
+}
+
+export interface ReasoningProbeResult {
+  status: ReasoningProbeStatus
+  baseline?: ReasoningProbeBaseline
+  attempts: ReasoningProbeAttempt[]
+  mapping?: VerifiedReasoningMapping
+  provenance?: ReasoningMappingProvenance
+  error?: string
+}
+
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u
+const SHA256_FINGERPRINT = /^sha256:[0-9a-f]{64}$/u
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+export function isReasoningMappingProvenance(value: unknown): value is ReasoningMappingProvenance {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record)
+  if (record.source === 'manual') {
+    return keys.length === 1
+  }
+  if (record.source !== 'probed') return false
+  if (keys.length !== 3 || keys.some(key => !['source', 'probedFor', 'probedAt'].includes(key))) return false
+  if (typeof record.probedAt !== 'string' || !ISO_DATE_TIME.test(record.probedAt) || Number.isNaN(Date.parse(record.probedAt))) {
+    return false
+  }
+  const fp = record.probedFor
+  if (!fp || typeof fp !== 'object' || Array.isArray(fp)) return false
+  const fpRecord = fp as Record<string, unknown>
+  const fpKeys = Object.keys(fpRecord)
+  if (fpKeys.length !== 3 || fpKeys.some(key => !['protocol', 'requestUrl', 'modelName'].includes(key))) {
+    return false
+  }
+  return isNonEmptyString(fpRecord.protocol)
+    && typeof fpRecord.requestUrl === 'string' && SHA256_FINGERPRINT.test(fpRecord.requestUrl)
+    && isNonEmptyString(fpRecord.modelName)
+}
+
 export interface ReasoningPolicyResolution {
   requested: ReasoningEffort
   effective: EffectiveReasoningEffort | null

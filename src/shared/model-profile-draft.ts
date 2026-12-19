@@ -97,7 +97,7 @@ export function applyModelProfileSelection(model: ModelProfile,
     ? Math.min(model.maxTokens, previousCap) : model.maxTokens
   const preset = { ...features, ...(capacity ? { contextWindowTokens: capacity.contextWindowTokens,
     maxOutputTokens: capacity.maxOutputTokens } : {}),
-    ...(!features && resolveModelProfileReasoningMapping({ ...next, reasoningMapping: undefined }) ? { reasoning: true } : {}) }
+    ...(!features && resolveModelProfileReasoningMapping({ ...next, reasoningMapping: undefined, reasoningMappingProvenance: undefined }) ? { reasoning: true } : {}) }
   let capabilities = { contextWindowTokens: null, maxOutputTokens: maxTokens,
     reasoning: false, structuredOutput: false, usage: false } as NonNullable<ModelProfile['capabilities']>
   const capabilitySources: NonNullable<ModelProfile['capabilitySources']> = {}
@@ -113,7 +113,9 @@ export function applyModelProfileSelection(model: ModelProfile,
   if (capabilities.temperature === undefined) delete capabilitySources.temperature
   return { ...next, maxTokens, capabilitySources,
     reasoningOverride: sameIdentity ? model.reasoningOverride : 'auto',
-    ...(!sameIdentity && model.reasoningMapping ? { reasoningMapping: undefined } : {}),
+    ...(!sameIdentity && (model.reasoningMapping || model.reasoningMappingProvenance)
+      ? { reasoningMapping: undefined, reasoningMappingProvenance: undefined }
+      : {}),
     capabilities: Object.values(capabilitySources).some(source => source !== 'unknown') ? capabilities : undefined }
 }
 

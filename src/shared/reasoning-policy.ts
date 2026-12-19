@@ -1,5 +1,5 @@
 import type { ModelProfile } from './ipc-channels'
-import { resolveModelProfileReasoningMapping } from './provider-presets'
+import { resolveModelProfileReasoningMapping, resolveModelProfileReasoningSource } from './provider-presets'
 import type {
   CreativeStrategy,
   EffectiveReasoningEffort,
@@ -109,17 +109,24 @@ export function resolveReasoningPolicy(input: {
   const requested = override === 'auto'
     ? STAGE_REQUESTS[strategy][input.stage ?? 'general']
     : override
+  const mappingSource = resolveModelProfileReasoningSource(input.model)
   const mapping = resolveModelProfileReasoningMapping(input.model)
-  if (!mapping) return { requested, effective: null, status: 'unsupported', source }
-  if (!input.model.reasoningMapping && input.model.modelName.trim() === 'Qwen/Qwen3.8-27B'
+  if (!mapping || mappingSource === 'none') return { requested, effective: null, status: 'unsupported', source }
+  if (mappingSource === 'preset' && input.model.modelName.trim() === 'Qwen/Qwen3.8-27B'
     && (source !== 'model-override' || requested !== 'medium' && requested !== 'off')) {
     return { requested, effective: null, status: 'unsupported', source }
   }
-  if (!input.model.reasoningMapping && mapping.adapter === 'siliconflow-v4-thinking') {
+  if (mappingSource === 'preset' && mapping.adapter === 'siliconflow-v4-thinking') {
     if (input.stage === 'extraction' && requested === 'off') {
       return { requested, effective: 'off', status: 'mapped', source, providerDirective: { adapter: mapping.adapter, reasoningEffort: 'off' } }
     }
     if (source !== 'model-override' || requested !== 'high' && requested !== 'max') {
+      return { requested, effective: null, status: 'unsupported', source }
+    }
+  }
+  if (mappingSource === 'probed' && requested !== 'off') {
+    const maxSupportedRank = Math.max(...mapping.supportedEfforts.map(effort => EFFORT_RANK[effort]))
+    if (EFFORT_RANK[requested] > maxSupportedRank) {
       return { requested, effective: null, status: 'unsupported', source }
     }
   }

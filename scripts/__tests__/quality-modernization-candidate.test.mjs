@@ -13,7 +13,7 @@ import { targetUnitRange } from '../quality-modernization-receipt.mjs'
 import { buildMainGenerationPlan, MAIN_GENERATION_POLICY } from '../../electron/services/main-generation-plan'
 import { resolveModelExecutionCapabilityEvidence } from '../../electron/services/model-execution-lease'
 import { resolveReasoningPolicy } from '../../src/shared/reasoning-policy'
-import { OpenAIProvider } from '../../electron/llm/openai-provider'
+import { serializeOpenAIChatRequestBody } from '../../electron/llm/openai-provider'
 
 const revision = 's14b-candidate-only-three-rounds-v1'
 fs.mkdirSync(path.join(ROOT, '.runtime/.cache/novel-quality-modernization'), { recursive: true })
@@ -70,7 +70,7 @@ test('forward formal review recovery preserves old scenarios, author input and e
 test('formal operations use one official Pro profile and native wire without changing windows', () => {
   const protocol = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/research/novel-quality-modernization/protocol.json')))
   assert.deepEqual(protocol.forwardStageModels, QUALIFICATION_STAGE_MODELS)
-  const provider = new OpenAIProvider(), messages = [{ role: 'user', content: 'offline parameter preview' }]
+  const messages = [{ role: 'user', content: 'offline parameter preview' }]
   for (const { phase, milestone } of QUALIFICATION_STAGE_MODELS.scopes) {
     const scenario = selectPhase(protocol, phase, milestone), registration = forwardReasoningFor(protocol, phase, milestone)
     assert.equal(forwardQualificationWindowFor(protocol, phase, milestone).revision, 'native-budget-aligned-qualification-window-v5')
@@ -83,7 +83,7 @@ test('formal operations use one official Pro profile and native wire without cha
       const plan = buildMainGenerationPlan(model, { capabilityEvidence }, { purpose: review ? 'review-chapter' : 'chapter-draft',
         output: review ? 'structured-data' : 'visible-text', messages, reasoningStage: review ? 'review' : 'general' },
       { policy: MAIN_GENERATION_POLICY.budget, attempts: [] }, 'auto')
-      const body = provider.buildRequestBody(model, messages, plan.options, true)
+      const body = serializeOpenAIChatRequestBody(model, messages, plan.options, true)
       const resolution = resolveReasoningPolicy({ model, creativeStrategy: 'auto', stage: 'general' })
       const input = { arm: 'candidate', phase, milestone, caseId: scenario.caseIds[0], operationId: operation.id,
         model, body, resolution, creativeStrategy: 'auto' }
@@ -118,7 +118,7 @@ test.each([
     budgetDemand: { kind: 'draft-units', writingLanguage: 'zh-CN', requestedUnits, segmentable: false } }
   const plan = buildMainGenerationPlan(model, { capabilityEvidence: resolveModelExecutionCapabilityEvidence(model) }, task,
     { policy: { ...MAIN_GENERATION_POLICY.budget, maxOutputPerRequest }, attempts: [] }, 'auto')
-  const body = new OpenAIProvider().buildRequestBody(model, task.messages, plan.options, true)
+  const body = serializeOpenAIChatRequestBody(model, task.messages, plan.options, true)
   const input = { arm: 'candidate', phase: 'full', milestone: 'final', caseId: '场景1/1', operationId: '连续章节正文',
     model, body, creativeStrategy: 'auto', resolution: resolveReasoningPolicy({ model, creativeStrategy: 'auto', stage: reasoningStage }) }
   assert.ok(plan.budgetDecision.requestedOutputTokens > 0 && plan.budgetDecision.requestedOutputTokens < model.maxTokens)

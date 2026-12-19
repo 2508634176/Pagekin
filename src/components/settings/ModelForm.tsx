@@ -314,6 +314,7 @@ export function ModelForm({
       capabilitySources: { ...capabilitySources, maxOutputTokens: providerOutputLimit === undefined ? 'unknown' : 'preset' },
       reasoningOverride: 'auto',
       reasoningMapping: undefined,
+      reasoningMappingProvenance: undefined,
     })
   }
 

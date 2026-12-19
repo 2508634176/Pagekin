@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { resolveReasoningPolicy } from '../reasoning-policy'
+import { resolveReasoningRequestFingerprint } from '../openai-compatible-endpoint'
 import { reasoningAdapterFitsProtocol } from '../reasoning-types'
 import type { ModelProfile } from '../ipc-channels'
 
@@ -567,5 +568,60 @@ describe('定稿后整理要点与角色状态（extraction）', () => {
       expect(resolveReasoningPolicy({ model: silicon('deepseek-ai/DeepSeek-V4.1-Flash'), stage }))
         .toMatchObject({ effective: null, status: 'unsupported' })
     }
+  })
+
+  it('partial probed mapping never silently downgrades higher requested efforts', () => {
+    const probedModel: ModelProfile = {
+      ...geminiModel,
+      provider: 'custom',
+      protocol: 'openai',
+      baseUrl: 'https://relay.example.test/v1',
+      modelName: 'custom-thinker',
+      reasoningOverride: 'auto',
+      reasoningMapping: {
+        adapter: 'openai-reasoning-effort',
+        supportedEfforts: ['low'],
+        providerValues: { low: 'low' },
+      },
+      reasoningMappingProvenance: {
+        source: 'probed',
+        probedFor: {
+          protocol: 'openai',
+          requestUrl: resolveReasoningRequestFingerprint({
+            protocol: 'openai',
+            baseUrl: 'https://relay.example.test/v1',
+            provider: 'custom',
+          })!,
+          modelName: 'custom-thinker',
+        },
+        probedAt: '2026-12-19T12:00:00.000Z',
+      },
+    }
+    expect(resolveReasoningPolicy({ model: probedModel, creativeStrategy: 'auto', stage: 'drafting' })).toEqual({
+      requested: 'low',
+      effective: 'low',
+      status: 'mapped',
+      source: 'project-strategy',
+      providerDirective: { adapter: 'openai-reasoning-effort', reasoningEffort: 'low' },
+    })
+    expect(resolveReasoningPolicy({ model: probedModel, creativeStrategy: 'auto', stage: 'extraction' })).toEqual({
+      requested: 'off',
+      effective: 'low',
+      status: 'forced',
+      source: 'project-strategy',
+      providerDirective: { adapter: 'openai-reasoning-effort', reasoningEffort: 'low' },
+    })
+    expect(resolveReasoningPolicy({ model: probedModel, creativeStrategy: 'auto', stage: 'planning' })).toEqual({
+      requested: 'medium',
+      effective: null,
+      status: 'unsupported',
+      source: 'project-strategy',
+    })
+    expect(resolveReasoningPolicy({ model: probedModel, creativeStrategy: 'auto', stage: 'review' })).toEqual({
+      requested: 'high',
+      effective: null,
+      status: 'unsupported',
+      source: 'project-strategy',
+    })
   })
 })
