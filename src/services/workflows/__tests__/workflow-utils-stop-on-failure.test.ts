@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { WorkflowContext } from '../../../stores/workflow-store'
 import { runPostProcessPipeline } from '../workflow-utils'
+import { globalEventBus } from '../../../shared/event-bus'
 import { POST_PROCESS_INTERRUPTED } from '../../../shared/finalization-step-error'
 import { shown } from '../../../i18n/__tests__/shown-locale'
 import { authorError, failureText } from '../../../i18n/app-errors'
@@ -309,5 +310,53 @@ describe('runPostProcessPipeline stopOnFailure', () => {
     const logs = vi.mocked(callbacks.log).mock.calls.flat().join('\n')
     expect(logs).toContain('Failed: Chapter plot notes — This step did not finish generating')
     expect(logs).not.toMatch(/FINALIZATION_/u)
+  })
+
+  it('emits POST_PROCESS_UPDATED after create-run, step ok, step failed, and interrupted step updates', async () => {
+    const events: Array<{ projectPath: string; scope: string }> = []
+    const unsub = globalEventBus.on('POST_PROCESS_UPDATED', payload => {
+      events.push({ projectPath: payload.projectPath, scope: payload.scope })
+    })
+    try {
+      const invoke = stubIpcInvoke()
+      invoke.mockImplementation(async (channel: string) => {
+        if (channel === 'db:post-process-get-latest-run') return null
+        if (channel === 'db:post-process-create-run') return { success: true, id: 'run-1' }
+        if (channel === 'db:post-process-get-steps') return [] as never
+        if (channel === 'db:post-process-mark-step-ok') return { success: true }
+        if (channel === 'db:post-process-mark-step-failed') return { success: true }
+        throw new Error(`Unexpected IPC channel: ${channel}`)
+      })
+      await runPostProcessPipeline('C:/novel', 'chapter_3_finalize', 'Chapter 3 finalization', [
+        { key: 'ok-step', label: 'OK step', critical: false, executor: async () => undefined },
+        { key: 'fail-step', label: 'Fail step', critical: false, executor: async () => { throw new Error('boom') } },
+      ], { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }, { retryCount: 0, cancellation: englishContext(), projectSession })
+      expect(events).toEqual([
+        { projectPath: 'C:/novel', scope: 'chapter_3_finalize' },
+        { projectPath: 'C:/novel', scope: 'chapter_3_finalize' },
+        { projectPath: 'C:/novel', scope: 'chapter_3_finalize' },
+      ])
+
+      events.length = 0
+      const pending = { id: 1, runId: 'run-1', stepKey: 'unstarted', label: 'Unstarted', critical: false, ok: false, errorMsg: '', attemptCount: 0, completedAt: '', lastAttemptAt: '' }
+      invoke.mockImplementation(async (channel: string) => {
+        if (channel === 'db:post-process-get-latest-run') return null
+        if (channel === 'db:post-process-create-run') return { success: true, id: 'run-1' }
+        if (channel === 'db:post-process-get-steps') return [pending] as never
+        if (channel === 'db:post-process-mark-step-failed') return { success: true }
+        throw new Error(`Unexpected IPC channel: ${channel}`)
+      })
+      await expect(runPostProcessPipeline('C:/novel', 'chapter_4_finalize', 'Chapter 4 finalization', [
+        { key: 'first', label: 'First', critical: true, executor: async () => { throw new Error('boom') } },
+        { key: 'unstarted', label: 'Unstarted', critical: false, executor: async () => undefined },
+      ], { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }, { retryCount: 0, stopOnFailure: true, cancellation: englishContext(), projectSession })).rejects.toThrow('Post-processing step failed')
+      expect(events).toEqual([
+        { projectPath: 'C:/novel', scope: 'chapter_4_finalize' },
+        { projectPath: 'C:/novel', scope: 'chapter_4_finalize' },
+        { projectPath: 'C:/novel', scope: 'chapter_4_finalize' },
+      ])
+    } finally {
+      unsub()
+    }
   })
 })

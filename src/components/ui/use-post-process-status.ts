@@ -56,8 +56,11 @@ export function usePostProcessStatus(scope: string, busy = false) {
     const unsub2 = globalEventBus.on('WORKFLOW_COMPLETE', ({ projectSession }) => {
       if (matchesCurrentProject(projectSession)) void loadStatus()
     })
-    return () => { unsub1(); unsub2() }
-  }, [loadStatus, project])
+    const unsub3 = globalEventBus.on('POST_PROCESS_UPDATED', ({ projectSession, scope: eventScope }) => {
+      if (eventScope === scope && matchesCurrentProject(projectSession)) void loadStatus()
+    })
+    return () => { unsub1(); unsub2(); unsub3() }
+  }, [loadStatus, project, scope])
 
   useEffect(() => useWorkflowStore.subscribe(({ history }, previous) => {
     if (history[0] !== previous.history[0]) void loadStatus()

@@ -14,6 +14,7 @@ const LOST_MAP = '灯油打翻在桌上，父亲留下的那张海图转眼烧�
 const CHAPTER3 = `${STAGE_SAMPLE.drafts[3].text}\n\n${LOST_MAP}`
 const STATE_ISSUE = '第 3 章里父亲的海图已经烧毁，第 4 章蓝图仍写林岚摊开父亲的海图核对潮位。'
 const NOTICE_TITLE = '和第 3 章定稿后的状态对不上'
+const REAL_FINALIZE_TIMEOUT = 10 * 60_000
 
 const withLostMapInChapter3 = context => seedStageSample(context, {
   landOnChapter3: false,
@@ -229,7 +230,7 @@ async function waitForRealStateCheckAttempt(projectPath, page, timeoutMs = 240_0
 
 async function runRealStateCheck(context, { expectNotice = false } = {}) {
   const { page, samplePath } = context
-  await finalizeChapter(page, 3)
+  await finalizeChapter(page, 3, { timeout: REAL_FINALIZE_TIMEOUT })
   const finalizedAt = Date.now()
   await closeRuns(page)
 

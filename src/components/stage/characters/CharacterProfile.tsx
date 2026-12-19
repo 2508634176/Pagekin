@@ -174,8 +174,9 @@ export default function CharacterProfile({ projectKey }: { projectKey: string })
                 derived: text('定稿派生', 'Derived from finalized prose', '定稿に基づく値'),
                 unknown: text('来源未知', 'Unknown source', '出所不明'),
               }[state.source]
+              const showSource = state.source !== 'unknown' || Boolean(state.value.trim()) || Boolean(state.history)
               return (
-                <Field key={field} label={text(zh, en, ja)} hint={source}>
+                <Field key={field} label={text(zh, en, ja)} hint={showSource ? source : undefined}>
                   {id => (
                     <>
                       <textarea id={id} className="pi-input cast-input cast-textarea" rows={2} value={state.value}

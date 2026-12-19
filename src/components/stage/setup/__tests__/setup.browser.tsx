@@ -474,6 +474,15 @@ describe('设定页', () => {
     await act(async () => input.blur())
     expect(input.value).toBe('3')
   })
+
+  it('桌面宽度下篇幅分隔文字「章 · 每章」不被截断', async () => {
+    project({ totalChapters: 100, wordsPerChapter: 3000 })
+    await mount()
+    const separator = [...host!.querySelectorAll<HTMLElement>('.stage-setup-length > span')]
+      .find(node => node.textContent === '章 · 每章')
+    expect(separator).toBeTruthy()
+    expect(separator!.scrollWidth).toBeLessThanOrEqual(separator!.clientWidth)
+  })
 })
 
 describe('设定页的保存跨切标签', () => {
