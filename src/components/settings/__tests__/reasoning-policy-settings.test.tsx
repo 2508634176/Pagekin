@@ -313,5 +313,19 @@ describe('reasoning policy settings', () => {
     expect(geminiMarkup).toContain('data-reasoning-mapping-source="none"')
     expect(geminiMarkup).toContain('未识别 / 服务默认')
     expect(geminiMarkup).not.toContain('探测思考控制')
+
+    const novelAiMarkup = renderToStaticMarkup(
+      <ReasoningPolicySettings
+        model={{
+          ...grok,
+          provider: 'novelai',
+          protocol: 'openai',
+          baseUrl: 'https://text.novelai.net/oa',
+          modelName: 'novelai-model',
+        }}
+        onModelChange={() => {}}
+      />,
+    )
+    expect(novelAiMarkup).not.toContain('探测思考控制')
   })
 })

@@ -414,5 +414,27 @@ describe('provider catalog', () => {
     }
     expect(resolveModelProfileReasoningSource(nullProvenance)).toBe('none')
     expect(resolveModelProfileReasoningMapping(nullProvenance)).toBeUndefined()
+
+    const pathlessBase = {
+      provider: 'custom',
+      protocol: 'openai',
+      baseUrl: 'https://relay.example.test',
+      modelName: 'unlisted-model',
+    }
+    const pathlessProbed = {
+      ...pathlessBase,
+      reasoningMapping: probedMapping,
+      reasoningMappingProvenance: {
+        source: 'probed' as const,
+        probedFor: {
+          protocol: 'openai',
+          requestUrl: resolveReasoningRequestFingerprint(pathlessBase)!,
+          modelName: 'unlisted-model',
+        },
+        probedAt: '2026-12-19T12:00:00.000Z',
+      },
+    }
+    expect(resolveModelProfileReasoningSource(pathlessProbed)).toBe('probed')
+    expect(resolveModelProfileReasoningSource({ ...pathlessProbed, provider: 'novelai' })).toBe('none')
   })
 })

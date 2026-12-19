@@ -1,6 +1,6 @@
 import { ignoreFailure } from '../../src/shared/ignore-failure'
 import type { ModelProfile } from '../../src/shared/ipc-channels'
-import { resolveReasoningRequestFingerprint, resolveReasoningRequestUrl } from '../../src/shared/openai-compatible-endpoint'
+import { resolveReasoningRequestFingerprint } from '../../src/shared/openai-compatible-endpoint'
 import { isLocalModelEndpoint } from '../../src/shared/provider-presets'
 import type {
   ProviderReasoningDirective,
@@ -149,9 +149,6 @@ function bodyCarriesDirective(body: Record<string, unknown>, directive: Provider
     const thinking = body.thinking
     return typeof thinking === 'object' && thinking !== null
       && (thinking as Record<string, unknown>).type === directive.thinking
-  }
-  if (directive.adapter === 'siliconflow-v4-thinking') {
-    return body.enable_thinking === (directive.reasoningEffort !== 'off')
   }
   return false
 }
@@ -423,12 +420,14 @@ async function runProbeCall(
   }
 }
 
-function classifyOffOutcome(call: ProbeStreamOutcome): ReasoningProbeOutcome {
+function classifyOffOutcome(call: ProbeStreamOutcome, baseline: ReasoningProbeBaseline): ReasoningProbeOutcome {
   if (call.httpStatus === 400 || call.httpStatus === 422) return 'rejected'
   if (call.httpStatus !== 200 || call.error) return 'error'
   if (call.abortedEarly || call.reasoningChars > 64 || (call.reasoningTokens !== null && call.reasoningTokens > 16)) {
     return 'silent-ignore'
   }
+  const hiddenTokenBaseline = baseline.reasoningTokens !== null && baseline.reasoningTokens > 0 && baseline.reasoningChars === 0
+  if (hiddenTokenBaseline && call.reasoningTokens === null) return 'silent-ignore'
   if (call.finishReason !== 'stop' || !hasValidConflictJson(call.visibleText)) return 'invalid-output'
   return 'passed'
 }
@@ -437,13 +436,19 @@ function classifyLowOutcome(call: ProbeStreamOutcome, baseline: ReasoningProbeBa
   if (call.httpStatus === 400 || call.httpStatus === 422) return 'rejected'
   if (call.httpStatus !== 200 || call.error) return 'error'
   if (call.abortedEarly) return 'silent-ignore'
-  const reduced = baseline.reasoningTokens !== null && baseline.reasoningTokens > 0 && call.reasoningTokens !== null
-    ? call.reasoningTokens < baseline.reasoningTokens * 0.65
+  let reduced = false
+  if (baseline.reasoningTokens !== null && baseline.reasoningTokens > 0 && call.reasoningTokens !== null) {
+    reduced = call.reasoningTokens < baseline.reasoningTokens * 0.65
       && call.reasoningTokens <= Math.max(128, baseline.reasoningTokens * 0.35)
-    : baseline.reasoningChars > 0
-      ? call.reasoningChars < baseline.reasoningChars * 0.65
-        && call.reasoningChars <= Math.max(400, baseline.reasoningChars * 0.35)
-      : false
+  } else if (baseline.reasoningTokens === null && call.reasoningTokens !== null) {
+    reduced = call.reasoningTokens <= 128
+      && baseline.reasoningChars > 0
+      && call.reasoningChars < baseline.reasoningChars * 0.65
+      && call.reasoningChars <= Math.max(400, baseline.reasoningChars * 0.35)
+  } else if (baseline.reasoningChars > 0) {
+    reduced = call.reasoningChars < baseline.reasoningChars * 0.65
+      && call.reasoningChars <= Math.max(400, baseline.reasoningChars * 0.35)
+  }
   if (!reduced) return 'silent-ignore'
   if (call.finishReason !== 'stop' || !hasValidConflictJson(call.visibleText)) return 'invalid-output'
   return 'passed'
@@ -494,9 +499,8 @@ export async function probeOpenAIReasoning(
   if (model.protocol !== 'openai' || model.provider === 'novelai') {
     return { status: 'unsupported-protocol', attempts: [] }
   }
-  const requestUrl = resolveReasoningRequestUrl(model)
   const requestFingerprint = resolveReasoningRequestFingerprint(model)
-  if (!requestUrl || !requestFingerprint) {
+  if (!requestFingerprint) {
     return { status: 'error', attempts: [], error: 'MODEL_ENDPOINT_INVALID' }
   }
 
@@ -574,7 +578,7 @@ export async function probeOpenAIReasoning(
       return null
     }
     const call = await runProbeCall(model, candidate, abortChars, callTimeoutMs, deadlineAt, signal)
-    const outcome = candidate.axis === 'off' ? classifyOffOutcome(call) : classifyLowOutcome(call, baseline)
+    const outcome = candidate.axis === 'off' ? classifyOffOutcome(call, baseline) : classifyLowOutcome(call, baseline)
     attempts.push(toAttempt(candidate, call, outcome))
     if (outcome === 'error') {
       lastCandidateError = call.error ?? (call.httpStatus !== null ? `HTTP ${call.httpStatus}` : 'PROBE_FAILED')
@@ -609,13 +613,22 @@ export async function probeOpenAIReasoning(
     if (attempts.length === 0) {
       return { status: interrupted ? 'inconclusive' : 'unsupported-protocol', baseline, attempts }
     }
-    if (attempts.every(attempt => attempt.outcome === 'error')) {
-      return { status: 'error', baseline, attempts, error: lastCandidateError ?? 'PROBE_FAILED' }
-    }
     if (interrupted) {
       return { status: 'inconclusive', baseline, attempts }
     }
+    if (attempts.every(attempt => attempt.outcome === 'error')) {
+      return { status: 'error', baseline, attempts, error: lastCandidateError ?? 'PROBE_FAILED' }
+    }
+    if (attempts.some(attempt => attempt.outcome === 'error')) {
+      return { status: 'inconclusive', baseline, attempts }
+    }
     return { status: 'uncontrollable', baseline, attempts }
+  }
+
+  for (const attempt of attempts) {
+    if (attempt.outcome === 'passed') {
+      attempt.selected = attempt.adapter === merged.adapter && merged.supportedEfforts.includes(attempt.effort)
+    }
   }
 
   return {

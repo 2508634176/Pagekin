@@ -339,4 +339,92 @@ describe('probeOpenAIReasoning', () => {
     expect(result.attempts.length).toBeGreaterThan(0)
     expect(result.attempts.every(a => a.outcome === 'error')).toBe(true)
   })
+
+  it('does not pass off when baseline reported hidden reasoning tokens and candidate omits usage', async () => {
+    const baseUrl = await startServer(async (body, _req, res) => {
+      if (body.reasoning_effort === 'none' || body.enable_thinking === false || (body.thinking as { type?: string } | undefined)?.type === 'disabled') {
+        await sseChunks(res, normalEvents({}))
+        return
+      }
+      await sseChunks(res, normalEvents({ reasoningTokens: 300 }))
+    })
+    const result = await probeOpenAIReasoning(makeModel(baseUrl))
+    expect(result.attempts.filter(a => a.axis === 'off').every(a => a.outcome === 'silent-ignore')).toBe(true)
+    expect(result.status).toBe('uncontrollable')
+  })
+
+  it('does not fall back to reasoningChars when early-aborted baseline has null tokens and candidate reports >128 tokens', async () => {
+    const baseUrl = await startServer(async (body, _req, res) => {
+      if (body.reasoning_effort === 'low') {
+        await sseChunks(res, normalEvents({ reasoning: '短'.repeat(200), reasoningTokens: 300 }))
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      for (let i = 0; i < 6; i += 1) {
+        if (res.destroyed) break
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: '想'.repeat(300) } }] })}\n\n`)
+        await new Promise(r => setTimeout(r, 10))
+      }
+      if (!res.destroyed) {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: VALID_JSON }, finish_reason: 'stop' }] })}\n\n`)
+        res.write('data: [DONE]\n\n')
+        res.end()
+      }
+    })
+    const result = await probeOpenAIReasoning(makeModel(baseUrl))
+    expect(result.baseline?.reasoningTokens).toBeNull()
+    expect(result.attempts.find(a => a.axis === 'low' && a.adapter === 'openai-reasoning-effort')?.outcome).toBe('silent-ignore')
+  })
+
+  it('returns inconclusive when candidate attempts mix negative evidence with operational errors or interruption', async () => {
+    const mixedUrl = await startServer(async (body, _req, res) => {
+      if (body.reasoning_effort === 'none') {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'unsupported' } }))
+        return
+      }
+      if (body.enable_thinking === false || (body.thinking as { type?: string } | undefined)?.type === 'disabled' || body.reasoning_effort === 'low' || body.enable_thinking === true) {
+        res.writeHead(503, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'unavailable' } }))
+        return
+      }
+      await sseChunks(res, normalEvents({ reasoning: '思'.repeat(900), reasoningTokens: 700 }))
+    })
+    const mixed = await probeOpenAIReasoning(makeModel(mixedUrl))
+    expect(mixed.status).toBe('inconclusive')
+
+    const controller = new AbortController()
+    let calls = 0
+    const cancelUrl = await startServer(async (_body, _req, res) => {
+      calls += 1
+      if (calls === 1) {
+        await sseChunks(res, normalEvents({ reasoning: '思'.repeat(900), reasoningTokens: 700 }))
+        return
+      }
+      controller.abort()
+      res.writeHead(500, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: 'aborted' } }))
+    })
+    const interrupted = await probeOpenAIReasoning(makeModel(cancelUrl), controller.signal)
+    expect(interrupted.status).toBe('inconclusive')
+  })
+
+  it('marks non-selected off winner as selected=false when low wins via openai-reasoning-effort', async () => {
+    const baseUrl = await startServer(async (body, _req, res) => {
+      if (body.enable_thinking === false) {
+        await sseChunks(res, normalEvents({ reasoningTokens: 0 }))
+        return
+      }
+      if (body.reasoning_effort === 'low') {
+        await sseChunks(res, normalEvents({ reasoning: '短'.repeat(50), reasoningTokens: 60 }))
+        return
+      }
+      await sseChunks(res, normalEvents({ reasoning: '思'.repeat(900), reasoningTokens: 700 }))
+    })
+    const result = await probeOpenAIReasoning(makeModel(baseUrl))
+    expect(result.status).toBe('probed')
+    expect(result.mapping?.adapter).toBe('openai-reasoning-effort')
+    expect(result.attempts.find(a => a.adapter === 'openai-thinking-budget')).toMatchObject({ outcome: 'passed', selected: false })
+    expect(result.attempts.find(a => a.adapter === 'openai-reasoning-effort' && a.axis === 'low')).toMatchObject({ outcome: 'passed', selected: true })
+  })
 })

@@ -147,6 +147,7 @@ export interface ReasoningProbeAttempt {
   reasoningChars: number
   visibleChars: number
   outcome: ReasoningProbeOutcome
+  selected?: boolean
 }
 
 export interface ReasoningProbeResult {
@@ -159,6 +160,7 @@ export interface ReasoningProbeResult {
 }
 
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u
+const SHA256_FINGERPRINT = /^sha256:[0-9a-f]{64}$/u
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
@@ -184,7 +186,7 @@ export function isReasoningMappingProvenance(value: unknown): value is Reasoning
     return false
   }
   return isNonEmptyString(fpRecord.protocol)
-    && isNonEmptyString(fpRecord.requestUrl)
+    && typeof fpRecord.requestUrl === 'string' && SHA256_FINGERPRINT.test(fpRecord.requestUrl)
     && isNonEmptyString(fpRecord.modelName)
 }
 

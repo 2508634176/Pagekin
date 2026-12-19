@@ -706,6 +706,10 @@ export interface LLMChannels {
     args: [model: ModelProfile]
     return: ReasoningProbeResult
   }
+  'llm:cancel-probe-reasoning': {
+    args: []
+    return: { success: boolean }
+  }
 }
 
 export interface ProjectData {

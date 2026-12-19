@@ -693,6 +693,7 @@ function isMatchingProbedMapping(profile: ModelCapabilityProfile): boolean {
   const { reasoningMapping, reasoningMappingProvenance } = profile
   if (
     reasoningMapping === undefined
+    || profile.provider === 'novelai'
     || !isReasoningMapping(reasoningMapping)
     || !reasoningAdapterFitsProtocol(profile.protocol, reasoningMapping.adapter)
     || !isReasoningMappingProvenance(reasoningMappingProvenance)

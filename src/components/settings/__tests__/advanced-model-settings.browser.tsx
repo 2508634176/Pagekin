@@ -314,13 +314,15 @@ it('discards stale probe receipt when model identity changes during probing', as
   }
   let resolveProbe!: (value: unknown) => void
   const probeReasoning = vi.fn(() => new Promise(resolve => { resolveProbe = resolve }))
-  await act(async () => useLLMStore.setState({ models: [unlisted], probeReasoning: probeReasoning as never }))
+  const cancelProbeReasoning = vi.fn(async () => {})
+  await act(async () => useLLMStore.setState({ models: [unlisted], probeReasoning: probeReasoning as never, cancelProbeReasoning }))
   await clickEdit()
   await act(async () => page.getByRole('button', { name: '高级设置', exact: true }).click())
   await act(async () => page.getByRole('button', { name: '探测思考控制', exact: true }).click())
   await vi.waitFor(() => expect(probeReasoning).toHaveBeenCalledTimes(1))
 
   await act(async () => page.getByPlaceholder('https://api.openai.com').fill('https://other.example.test/v1'))
+  expect(cancelProbeReasoning).toHaveBeenCalledTimes(1)
   await act(async () => {
     resolveProbe({
       status: 'probed',
@@ -330,7 +332,7 @@ it('discards stale probe receipt when model identity changes during probing', as
         source: 'probed',
         probedFor: {
           protocol: 'openai',
-          requestUrl: 'https://relay.example.test/v1/chat/completions',
+          requestUrl: resolveReasoningRequestFingerprint(unlisted)!,
           modelName: 'model-before',
         },
         probedAt: '2026-12-19T12:00:00.000Z',
@@ -339,4 +341,30 @@ it('discards stale probe receipt when model identity changes during probing', as
   })
   expect(container?.querySelector('[data-reasoning-probe-receipt]')).toBeNull()
   expect(container?.querySelector('[data-reasoning-mapping-source="none"]')).not.toBeNull()
+})
+
+it('hides apply button for probed results on a built-in preset model', async () => {
+  await renderSettings()
+  const probeReasoning = vi.fn(async () => ({
+    status: 'probed' as const,
+    attempts: [],
+    mapping: { adapter: 'openai-reasoning-effort' as const, supportedEfforts: ['low'] as const, providerValues: { low: 'low' } },
+    provenance: {
+      source: 'probed' as const,
+      probedFor: {
+        protocol: 'openai',
+        requestUrl: resolveReasoningRequestFingerprint(model())!,
+        modelName: model().modelName,
+      },
+      probedAt: '2026-12-19T12:00:00.000Z',
+    },
+  }))
+  await act(async () => useLLMStore.setState({ probeReasoning }))
+  await clickEdit()
+  await act(async () => page.getByRole('button', { name: '高级设置', exact: true }).click())
+  await act(async () => page.getByRole('button', { name: '探测思考控制', exact: true }).click())
+  await vi.waitFor(() => expect(probeReasoning).toHaveBeenCalledTimes(1))
+  await expect.element(page.getByText('已探测到可控参数')).toBeVisible()
+  expect(container?.textContent).not.toContain('应用实测映射')
+  expect(container?.textContent).toContain('忽略')
 })

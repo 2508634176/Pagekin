@@ -34,6 +34,7 @@ interface LLMState {
   setStageModel: (stage: ModelStage, modelId: string | null) => Promise<boolean>
   testConnection: (model: ModelProfile) => Promise<ConnectionTestResult>
   probeReasoning: (model: ModelProfile) => Promise<ReasoningProbeResult>
+  cancelProbeReasoning: () => Promise<void>
   discoverModels: (request: ModelDiscoveryRequest) => Promise<ModelDiscoveryResult>
   discoverLocalContextWindow: (request: LocalContextWindowRequest) => Promise<number | null>
 }
@@ -188,6 +189,7 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
   },
 
   probeReasoning: async (model) => ipc.invoke('llm:probe-reasoning', model),
+  cancelProbeReasoning: async () => { await ipc.invoke('llm:cancel-probe-reasoning') },
 
   discoverModels: async (request) => ipc.invoke('llm:discover-models', request),
   discoverLocalContextWindow: async (request) => ipc.invoke('llm:discover-local-context-window', request),

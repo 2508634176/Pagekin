@@ -95,6 +95,7 @@ export function ModelReasoningOverrideSettings({
 }) {
   const text = useLocaleStore(state => state.text)
   const probeReasoning = useLLMStore(state => state.probeReasoning)
+  const cancelProbeReasoning = useLLMStore(state => state.cancelProbeReasoning)
   const creativeStrategy = useProjectStore(state => state.currentProject?.novelConfig.creativeStrategy ?? 'auto')
   const mappingSource = resolveModelProfileReasoningSource(model)
   const mapping = resolveModelProfileReasoningMapping(model)
@@ -108,6 +109,8 @@ export function ModelReasoningOverrideSettings({
     result: ReasoningProbeResult
   } | null>(null)
   const probeRunRef = useRef(0)
+  const probingRef = useRef(false)
+  const probeIdentityRef = useRef<Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'> | null>(null)
   const latestIdentityRef = useRef<Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'>>({
     provider: model.provider,
     protocol: model.protocol,
@@ -115,19 +118,35 @@ export function ModelReasoningOverrideSettings({
     modelName: model.modelName,
   })
   useLayoutEffect(() => {
-    latestIdentityRef.current = {
+    const nextIdentity = {
       provider: model.provider,
       protocol: model.protocol,
       baseUrl: model.baseUrl,
       modelName: model.modelName,
     }
-  }, [model.baseUrl, model.modelName, model.protocol, model.provider])
-  useEffect(() => () => { probeRunRef.current += 1 }, [])
+    latestIdentityRef.current = nextIdentity
+    if (probingRef.current && probeIdentityRef.current && !sameModelIdentity(probeIdentityRef.current, nextIdentity)) {
+      probeRunRef.current += 1
+      probingRef.current = false
+      probeIdentityRef.current = null
+      setProbing(false)
+      void cancelProbeReasoning().catch(() => {})
+    }
+  }, [cancelProbeReasoning, model.baseUrl, model.modelName, model.protocol, model.provider])
+  useEffect(() => () => {
+    probeRunRef.current += 1
+    if (probingRef.current) {
+      probingRef.current = false
+      probeIdentityRef.current = null
+      void cancelProbeReasoning().catch(() => {})
+    }
+  }, [cancelProbeReasoning])
 
   const activeReceipt = probeReceipt && sameModelIdentity(probeReceipt.identity, model)
     ? probeReceipt.result
     : null
-  const canProbe = model.protocol === 'openai'
+  const supportsProbe = model.protocol === 'openai' && model.provider !== 'novelai'
+  const canProbe = supportsProbe
     && parseHttpEndpoint(model.baseUrl) !== null
     && model.modelName.trim().length > 0
     && hasRequiredApiKey(model)
@@ -142,6 +161,8 @@ export function ModelReasoningOverrideSettings({
       baseUrl: model.baseUrl,
       modelName: model.modelName,
     }
+    probingRef.current = true
+    probeIdentityRef.current = identity
     setProbing(true)
     setProbeReceipt(null)
     try {
@@ -159,7 +180,11 @@ export function ModelReasoningOverrideSettings({
         },
       })
     } finally {
-      if (probeRunRef.current === run) setProbing(false)
+      if (probeRunRef.current === run) {
+        probingRef.current = false
+        probeIdentityRef.current = null
+        setProbing(false)
+      }
     }
   }
 
@@ -344,7 +369,7 @@ export function ModelReasoningOverrideSettings({
       <div className="space-y-1.5 rounded-md bg-[var(--surface)] p-2" aria-label={text('实际生效推理强度', 'Effective reasoning effort', '実際に適用される推論強度')}>
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs" data-reasoning-mapping-source={mappingSource}>{mappingSourceLabel}</p>
-          {model.protocol === 'openai' && (
+          {supportsProbe && (
             <Button
               type="button"
               variant="secondary"
@@ -359,7 +384,7 @@ export function ModelReasoningOverrideSettings({
             </Button>
           )}
         </div>
-        {model.protocol === 'openai' && mappingSource === 'preset' && (
+        {supportsProbe && mappingSource === 'preset' && (
           <p className="text-[0.7rem] text-[var(--ink-3)]">
             {text(
               '已有内置资料匹配，探测结果仅供参考。',
@@ -391,7 +416,9 @@ export function ModelReasoningOverrideSettings({
                   <li key={`${attempt.axis}-${attempt.adapter}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 text-[0.7rem] text-[var(--ink-2)]">
                     <span className="font-mono text-[var(--ink)]">{attempt.axis}: {attempt.wireSummary}</span>
                     <span className="text-[var(--ink-3)]">
-                      {attemptOutcomeLabel(attempt.outcome)}
+                      {attempt.outcome === 'passed' && attempt.selected === false
+                        ? text('通过（未选用）', 'Passed (not selected)', '有効（未採用）')
+                        : attemptOutcomeLabel(attempt.outcome)}
                       {attempt.httpStatus !== null ? ` · ${attempt.httpStatus}` : ''}
                       {attempt.reasoningTokens !== null ? ` · ${attempt.reasoningTokens} tok` : ` · ${attempt.reasoningChars} ch`}
                       {` · ${attempt.elapsedMs}ms`}
@@ -405,9 +432,11 @@ export function ModelReasoningOverrideSettings({
                 <Button type="button" variant="text" size="sm" onClick={() => setProbeReceipt(null)}>
                   {text('忽略', 'Dismiss', '無視')}
                 </Button>
-                <Button type="button" variant="secondary" size="sm" onClick={applyProbeResult}>
-                  {text('应用实测映射', 'Apply probed mapping', '実測マッピングを適用')}
-                </Button>
+                {mappingSource !== 'preset' && (
+                  <Button type="button" variant="secondary" size="sm" onClick={applyProbeResult}>
+                    {text('应用实测映射', 'Apply probed mapping', '実測マッピングを適用')}
+                  </Button>
+                )}
               </div>
             )}
           </div>

@@ -169,6 +169,7 @@ function providerConnectionFailure(response: Extract<LLMResponse, { success: fal
 export function registerLLMController() {
   const modelExecutionLeases = new ModelExecutionLeaseRegistry({ loadModel: getModelConfig })
   const modelDiscovery = new ModelDiscoveryService()
+  const activeProbes = new Map<number, AbortController>()
 
   handle('llm:list-models', async () => loadModelConfigs())
 
@@ -386,9 +387,18 @@ export function registerLLMController() {
     }
   })
 
-  handle('llm:probe-reasoning', async (_event, model: ModelProfile) => {
+  handle('llm:probe-reasoning', async (event, model: ModelProfile) => {
+    const sender = (event as { sender?: { id?: number; once?: (name: string, fn: () => void) => void; removeListener?: (name: string, fn: () => void) => void } } | undefined)?.sender
+    const senderId = typeof sender?.id === 'number' ? sender.id : undefined
+    const controller = new AbortController()
+    const onDestroyed = () => controller.abort()
+    if (senderId !== undefined) {
+      activeProbes.get(senderId)?.abort()
+      activeProbes.set(senderId, controller)
+      sender?.once?.('destroyed', onDestroyed)
+    }
     try {
-      return await probeOpenAIReasoning(model)
+      return await probeOpenAIReasoning(model, controller.signal)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       return {
@@ -396,7 +406,21 @@ export function registerLLMController() {
         attempts: [],
         error: withoutKeys(message, model).replace(/\s+/gu, ' ').trim().slice(0, 240),
       }
+    } finally {
+      if (senderId !== undefined) {
+        sender?.removeListener?.('destroyed', onDestroyed)
+        if (activeProbes.get(senderId) === controller) activeProbes.delete(senderId)
+      }
     }
+  })
+
+  handle('llm:cancel-probe-reasoning', async (event) => {
+    const senderId = (event as { sender?: { id?: number } } | undefined)?.sender?.id
+    if (typeof senderId === 'number') {
+      activeProbes.get(senderId)?.abort()
+      activeProbes.delete(senderId)
+    }
+    return { success: true }
   })
 
   return { modelExecutionLeases, loadModel: getModelConfig, rememberContextWindow }

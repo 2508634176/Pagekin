@@ -45,7 +45,9 @@ const SHORTEST_SECRET = 4
 
 const SECRET_PARAMETER = /key|token|secret|sig|auth|pass|pwd/iu
 
-function configuredSecrets({ apiKey, baseUrl }: Credentials): string[] {
+function configuredSecrets(credentials: Partial<Credentials> | null | undefined): string[] {
+  const apiKey = typeof credentials?.apiKey === 'string' ? credentials.apiKey : ''
+  const baseUrl = typeof credentials?.baseUrl === 'string' ? credentials.baseUrl : ''
   const endpoint = URL.canParse(baseUrl.trim()) ? new URL(baseUrl.trim()) : null
   if (!endpoint) return [apiKey]
   const parameters = [...endpoint.searchParams].filter(([name]) => SECRET_PARAMETER.test(name)).map(([, value]) => value)
@@ -80,7 +82,7 @@ function* earliestFirst(streams: Iterator<Range>[]): Generator<Range> {
   }
 }
 
-export function withoutKeys(text: string, model: Credentials): string {
+export function withoutKeys(text: string, model: Partial<Credentials> | null | undefined): string {
   const ranges = earliestFirst([shapeRanges(text), ...configuredSecrets(model).flatMap(secretForms).map(form => literalRanges(text, form))])
   let shown = ''
   let cursor = 0
