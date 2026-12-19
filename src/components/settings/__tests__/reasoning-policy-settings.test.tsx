@@ -198,4 +198,41 @@ describe('reasoning policy settings', () => {
     expect(statuses).toEqual(['mapped', 'mapped', 'mapped', 'forced'])
     expect(wires).toEqual(['reasoning.effort=low', 'reasoning.effort=medium', 'reasoning.effort=high', 'reasoning.effort=low'])
   })
+
+  it('hides the Gemini 3 off-sends-lowest notice when a manual gemini-thinking-level mapping only supports high', () => {
+    useLocaleStore.setState({ locale: 'zh-CN' })
+    const highOnlyGemini: ModelProfile = {
+      ...grok,
+      id: 'gemini-high-only',
+      provider: 'custom',
+      protocol: 'gemini',
+      modelName: 'gemini-custom',
+      baseUrl: 'https://gemini-proxy.example/v1',
+      reasoningOverride: 'off',
+      reasoningMapping: {
+        adapter: 'gemini-thinking-level',
+        supportedEfforts: ['high'],
+        providerValues: { high: 'high' },
+      },
+    }
+    const highOnlyMarkup = renderToStaticMarkup(
+      <ReasoningPolicySettings model={highOnlyGemini} onModelChange={() => {}} />,
+    )
+    expect(highOnlyMarkup).not.toContain('Gemini 3 无法完全关闭思考')
+
+    const withLowMarkup = renderToStaticMarkup(
+      <ReasoningPolicySettings
+        model={{
+          ...highOnlyGemini,
+          reasoningMapping: {
+            adapter: 'gemini-thinking-level',
+            supportedEfforts: ['low', 'high'],
+            providerValues: { low: 'low', high: 'high' },
+          },
+        }}
+        onModelChange={() => {}}
+      />,
+    )
+    expect(withLowMarkup).toContain('Gemini 3 无法完全关闭思考')
+  })
 })

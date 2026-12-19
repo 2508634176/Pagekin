@@ -194,7 +194,7 @@ export function ModelReasoningOverrideSettings({
             'ここで指定するのは希望する推論強度で、プロバイダーに共通の品質尺度ではありません。実際の値はモデルごとに検証されたマッピングで決まります。',
           )}
         </p>
-        {mapping?.adapter === 'gemini-thinking-level' && (
+        {mapping?.adapter === 'gemini-thinking-level' && mapping.supportedEfforts.some(e => e === 'off' || e === 'low') && (
           <p className="mt-1 text-[0.7rem] text-[var(--ink-3)]">
             {text(
               'Gemini 3 无法完全关闭思考。选「关闭」时发送该模型支持的最低一档。',

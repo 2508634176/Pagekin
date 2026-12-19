@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ModelProfile } from '../ipc-channels'
 import { BUILTIN_PRESETS } from '../provider-presets'
-import { applyModelProfileSelection, clearContextWindowOverride, createModelProfileDraft, DEFAULT_GENERATION_OUTPUT_TOKENS, resolveContextWindow, withLearnedContextWindow } from '../model-profile-draft'
+import { applyModelProfileSelection, clearContextWindowOverride, createModelProfileDraft, DEFAULT_GENERATION_OUTPUT_TOKENS, resolveContextWindow, sameModelIdentity, withLearnedContextWindow } from '../model-profile-draft'
 
 describe('model profile drafts', () => {
   it('starts a generation draft on the OpenAI endpoint with no model name and the default output limit', () => {
@@ -90,6 +90,31 @@ describe('model profile drafts', () => {
     expect(slashChangedWithDeclared.reasoningOverride).toBe('high')
     expect(slashChangedWithDeclared.reasoningMapping).toEqual(mapping)
     expect(slashChangedWithDeclared.capabilities?.contextWindowTokens).toBe(128_000)
+
+    const learnedBase = withLearnedContextWindow({
+      ...base,
+      capabilitySources: { ...base.capabilitySources, contextWindowTokens: 'endpoint' },
+    }, 32_768)
+    expect(sameModelIdentity(learnedBase, { ...learnedBase, baseUrl: 'https://relay.example/v1/' })).toBe(true)
+    expect(resolveContextWindow({ ...learnedBase, baseUrl: 'https://relay.example/v1/' })).toEqual({ tokens: 32_768, source: 'learned' })
+
+    const queryBase = { ...base, baseUrl: 'https://relay.example/v1?route=small' }
+    const queryChanged = applyModelProfileSelection(queryBase, { baseUrl: 'https://relay.example/v1?route=small/' })
+    expect(sameModelIdentity(queryBase, queryChanged)).toBe(false)
+    expect(queryChanged.reasoningOverride).toBe('auto')
+    expect(queryChanged.reasoningMapping).toBeUndefined()
+
+    const hashBase = { ...base, baseUrl: 'https://relay.example/v1#a' }
+    const hashChanged = applyModelProfileSelection(hashBase, { baseUrl: 'https://relay.example/v1#a/' })
+    expect(sameModelIdentity(hashBase, hashChanged)).toBe(false)
+    expect(hashChanged.reasoningOverride).toBe('auto')
+    expect(hashChanged.reasoningMapping).toBeUndefined()
+
+    const emptyBase = { ...base, baseUrl: '' }
+    const rootChanged = applyModelProfileSelection(emptyBase, { baseUrl: '/' })
+    expect(sameModelIdentity(emptyBase, rootChanged)).toBe(false)
+    expect(rootChanged.reasoningOverride).toBe('auto')
+    expect(rootChanged.reasoningMapping).toBeUndefined()
   })
   it('matches selected models by endpoint while preserving the author output limit', () => {
     const draft = { ...createModelProfileDraft({ id: 'choice', purposes: ['generation'], locale: 'en-US' }),

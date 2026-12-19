@@ -27,8 +27,27 @@ export const MODEL_VALUE_SOURCE_LABELS: Record<ContextWindowSource, readonly [st
 
 const LOCAL_DEFAULT_CONTEXT_WINDOW_TOKENS = 4_096
 
+function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    parsed.pathname = parsed.pathname.replace(/\/+$/u, '') || '/'
+    return parsed.href
+  } catch {
+    const suffixIndex = trimmed.search(/[?#]/u)
+    const path = suffixIndex === -1 ? trimmed : trimmed.slice(0, suffixIndex)
+    const suffix = suffixIndex === -1 ? '' : trimmed.slice(suffixIndex)
+    const normalizedPath = path.replace(/\/+$/u, '')
+    return `${normalizedPath || (path.startsWith('/') ? '/' : '')}${suffix}`
+  }
+}
+
 export function sameModelIdentity(a: Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'>, b: Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'>): boolean {
-  return a.provider === b.provider && a.protocol === b.protocol && a.baseUrl === b.baseUrl && a.modelName === b.modelName
+  return a.provider === b.provider
+    && a.protocol === b.protocol
+    && a.modelName.trim() === b.modelName.trim()
+    && normalizeBaseUrl(a.baseUrl) === normalizeBaseUrl(b.baseUrl)
 }
 
 export function resolveContextWindow(model: ModelProfile): ResolvedContextWindow {
@@ -65,16 +84,11 @@ export function clearContextWindowOverride(model: ModelProfile, discoveredTokens
   return { ...cleared, maxTokens: model.maxTokens }
 }
 
-const normalizeBaseUrl = (url: string) => url.trim().replace(/\/+$/u, '')
-
 export function applyModelProfileSelection(model: ModelProfile,
   selection: Partial<Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'>>,
   declared?: Partial<NonNullable<ModelProfile['capabilities']>>): ModelProfile {
   const next = { ...model, ...selection }
-  const sameIdentity = next.provider === model.provider
-    && next.protocol === model.protocol
-    && next.modelName.trim() === model.modelName.trim()
-    && normalizeBaseUrl(next.baseUrl) === normalizeBaseUrl(model.baseUrl)
+  const sameIdentity = sameModelIdentity(next, model)
   if (!declared && sameIdentity) return next
   const capacity = resolveModelProfileBudgetCapabilities(next)
   const features = resolveModelProfileCapabilities(next)
