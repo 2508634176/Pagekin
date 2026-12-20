@@ -203,7 +203,7 @@ export const enUS = {
   'error.blueprintCheckTimelineNotInForce': 'No character timeline applies to these chapters yet, so there is nothing to check against.',
   'error.stateCheckNothingNew': 'The character states in the next chapters have all been checked already, so there is nothing new to check.',
   'error.generationSourceChanged': 'Not saved: the setup, blueprint, or earlier text changed meanwhile. Generate again.',
-  'error.generationReviewHistoryChanged': 'Could not start, and your draft is unchanged. An earlier chapter this draft depends on has changed. Finalize the previous chapter or regenerate this chapter.',
+  'error.generationReviewHistoryChanged': 'Not finished; your draft is unchanged. An earlier chapter this draft depends on changed. Finalize it or rewrite this chapter.',
   'error.generationAgentSourceChanged': 'Not saved: the blueprint or setup has changed. Copy anything you need first.',
   'error.generationRecoveryUnauthorized': 'Can’t continue; nothing was added to the book. The blueprint, setup, or similar has changed. Copy anything you need first.',
   'error.projectCoreUpdateFailed': 'Not applied; your settings are unchanged. Try again, or reopen the book.',

@@ -506,6 +506,30 @@ describe('review and revision generation through the actual owner and SQLite', (
       contentRevision: 1, targetFileName: '1.txt' })
     expect(() => f.owner.begin({ ...f.selection(prepared), chapterNumber: 2 })).toThrow('GENERATION_REVIEW_CONTEXT_CHANGED')
   })
+  it('审修开跑后、提交前前一章改稿并定稿，提交仍抛 GENERATION_REVIEW_CONTEXT_CHANGED 且不落库（#1394）', async () => {
+    const f = fixture()
+    f.db.exec('UPDATE drafts_all SET chapter_number=2 WHERE id=1')
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('第一章旧候选。')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id,word_count) VALUES(2,1,1,'draft',2,8)")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('第一章旧候选。') }]))
+    const prepared = f.owner.prepareReviewRevision({ operation: 'review-chapter', draftId: 1,
+      expectedDraft: { chapterNumber: 2, version: 1, status: 'draft', contentHash: textHash(prose) }, authorInputs: [], uiLocale: 'zh-CN' })
+    const view = f.owner.begin({ ...f.selection(prepared), chapterNumber: 2 })
+    f.owner.bindMaterialDecision(view.handle, materialDecision('检查冻结正文'))
+    const executed = await f.owner.execute({ handle: view.handle, invocationNonce: 'commit-after-final',
+      task: { purpose: 'review-chapter', output: 'structured-data', messages: [{ role: 'user', content: '检查冻结正文' }] } })
+    const artifact = executed.run.artifacts.at(-1)!
+    f.db.prepare('UPDATE contents SET body=? WHERE id=2').run('第一章定稿新正文。')
+    FinalizationRepository.commit({ finalizationId: 'ch1-final-before-commit', draftId: 2, chapterNumber: 1,
+      chapterTitle: '北塔', content: '第一章定稿新正文。', contentHash: textHash('第一章定稿新正文。'),
+      contentRevision: 1, targetFileName: '1.txt' })
+    expect(() => f.owner.commitReview({ contextId: prepared.contextId, handle: view.handle,
+      artifact: { artifactId: artifact.artifactId, revision: artifact.revision, textHash: artifact.textHash } }))
+      .toThrow('GENERATION_REVIEW_CONTEXT_CHANGED')
+    expect(f.db.prepare('SELECT COUNT(*) FROM reviews').pluck().get()).toBe(0)
+    expect(f.db.prepare('SELECT COUNT(*) FROM revisions').pluck().get()).toBe(0)
+  })
   it('admits the renderer author-material receipt through main and retains the frozen recovery context', async () => {
     const f = fixture(), prepared = f.prepare(), selection = f.selection(prepared)
     const view = f.owner.begin(selection)

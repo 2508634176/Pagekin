@@ -159,7 +159,7 @@ export function captureReviewRevisionContext(db: Database.Database, request: Pre
       const row = db.prepare('SELECT d.id,d.chapter_number,d.version,c.body FROM drafts d JOIN contents c ON c.id=d.content_id WHERE d.id=?')
         .get(dependency.draftId) as { id: number; chapter_number: number; version: number; body: string } | undefined
       if (!row) {
-        const deletedChapter = db.prepare('SELECT chapter_number FROM drafts_all WHERE id=?').pluck().get(dependency.draftId) as number | undefined
+        const deletedChapter = db.prepare("SELECT chapter_number FROM drafts_all WHERE id=? AND status='deleted'").pluck().get(dependency.draftId) as number | undefined
         if (deletedChapter !== undefined && finalizedChapters.has(deletedChapter)) continue
         throw new Error('GENERATION_REVIEW_HISTORY_CHANGED')
       }
