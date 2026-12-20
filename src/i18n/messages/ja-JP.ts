@@ -205,6 +205,7 @@ export const jaJP = {
   'error.blueprintCheckTimelineNotInForce': '対象の章に当てはまる人物のタイムラインがまだないため、照合できません。',
   'error.stateCheckNothingNew': '後続の章に出てくる人物の状態はすべて照合済みのため、今回は確認するものがありません。',
   'error.generationSourceChanged': '保存されていません。途中で設定、ブループリント、前の本文のいずれかが変わりました。もう一度生成してください。',
+  'error.generationReviewHistoryChanged': '完了できませんでした。草稿は変更されていません。参照していた前の章が変わっています。対象の章を定稿するか、この章を書き直してください。',
   'error.generationAgentSourceChanged': '保存されていません。ブループリントか設定が変わりました。必要な内容は先にコピーしてください。',
   'error.generationRecoveryUnauthorized': '続けられず、作品には反映していません。ブループリントや設定などが変わりました。必要な内容は先にコピーしてください。',
   'error.projectCoreUpdateFailed': '反映されていません。設定はそのままです。もう一度試すか、作品を開き直してください。',

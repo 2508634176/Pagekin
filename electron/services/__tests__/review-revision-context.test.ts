@@ -198,6 +198,147 @@ it('accepts a same-hash predecessor whose final was later replaced', () => {
  expect(f.capture().predecessor?.content).toBe('前驱正文')
 })
 
+describe('已定稿前文封存候选依赖（#1394）', () => {
+  function finalizedChapter1(f: ReturnType<typeof fixture>, draftId: number, contentId: number, version: number, body: string, finalizationId: string) {
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(?,?)').run(contentId, body)
+    f.db.prepare("INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(?,1,?,'draft',?)").run(draftId, version, contentId)
+    FinalizationRepository.commit({ finalizationId, draftId, chapterNumber: 1,
+      chapterTitle: '第一章', content: body, contentHash: textHash(body), contentRevision: 1, targetFileName: '1.txt' })
+  }
+
+  it('前一章候选被就地改稿并定稿后，下一章审修采用最新定稿，不再注入旧候选', () => {
+    const f = fixture()
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('旧候选正文')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(2,1,1,'draft',2)")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('旧候选正文') }]))
+    f.db.prepare('UPDATE contents SET body=? WHERE id=2').run('定稿新正文')
+    FinalizationRepository.commit({ finalizationId: 'ch1-final', draftId: 2, chapterNumber: 1,
+      chapterTitle: '第一章', content: '定稿新正文', contentHash: textHash('定稿新正文'), contentRevision: 1, targetFileName: '1.txt' })
+    const captured = f.capture()
+    expect(captured.history).toEqual([expect.objectContaining({ draftId: 2, chapterNumber: 1, content: '定稿新正文' })])
+    expect(captured.predecessor).toBeUndefined()
+  })
+
+  it.each(['archived', 'superseded'] as const)('前一章换用新草稿定稿、旧候选留在 %s 时，不重复注入旧候选', oldStatus => {
+    const f = fixture()
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('旧候选正文')
+    f.db.prepare('INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(2,1,1,?,2)').run(oldStatus)
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('旧候选正文') }]))
+    finalizedChapter1(f, 3, 3, 2, '另一份定稿正文', 'ch1-final-v2')
+    const captured = f.capture()
+    expect(captured.history).toEqual([expect.objectContaining({ draftId: 3, chapterNumber: 1, content: '另一份定稿正文' })])
+    expect(captured.predecessor).toBeUndefined()
+  })
+
+  it('前一章已定稿且旧候选已软删除时放行', () => {
+    const f = fixture()
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('旧候选正文')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(2,1,1,'draft',2)")
+    f.db.exec("UPDATE drafts_all SET status='deleted',deletion_id='del-1',deleted_from_status='superseded',deleted_at='now' WHERE id=2")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('旧候选正文') }]))
+    finalizedChapter1(f, 3, 3, 2, '已定稿正文', 'ch1-final-soft')
+    const captured = f.capture()
+    expect(captured.history).toEqual([expect.objectContaining({ draftId: 3, chapterNumber: 1, content: '已定稿正文' })])
+    expect(captured.predecessor).toBeUndefined()
+  })
+
+  it('前一章已定稿但旧候选被物理删除找不到行时仍拒绝', () => {
+    const f = fixture()
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('旧候选正文')
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('旧候选正文') }]))
+    finalizedChapter1(f, 3, 3, 2, '已定稿正文', 'ch1-final-hard')
+    expect(f.capture).toThrow('GENERATION_REVIEW_HISTORY_CHANGED')
+  })
+
+  it('旧候选已软删除且该章没有定稿时仍拒绝', () => {
+    const f = fixture()
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('旧候选正文')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(2,1,1,'draft',2)")
+    f.db.exec("UPDATE drafts_all SET status='deleted',deletion_id='del-2',deleted_from_status='superseded',deleted_at='now' WHERE id=2")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('旧候选正文') }]))
+    expect(f.capture).toThrow('GENERATION_REVIEW_HISTORY_CHANGED')
+  })
+
+  it('未写 kind 的旧候选依赖在对应章定稿后同样被封存', () => {
+    const f = fixture()
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('旧候选正文')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(2,1,1,'draft',2)")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ draftId: 2, contentHash: textHash('旧候选正文') }]))
+    f.db.prepare('UPDATE contents SET body=? WHERE id=2').run('定稿新正文')
+    FinalizationRepository.commit({ finalizationId: 'ch1-final-nokind', draftId: 2, chapterNumber: 1,
+      chapterTitle: '第一章', content: '定稿新正文', contentHash: textHash('定稿新正文'), contentRevision: 1, targetFileName: '1.txt' })
+    const captured = f.capture()
+    expect(captured.history).toEqual([expect.objectContaining({ draftId: 2, chapterNumber: 1, content: '定稿新正文' })])
+    expect(captured.predecessor).toBeUndefined()
+  })
+
+  it('无 outbox 收据的 legacy 定稿同样封存同章旧候选依赖', () => {
+    const f = fixture()
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('旧候选正文')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(2,1,1,'archived',2)")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('旧候选正文') }]))
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(3,?)').run('旧版定稿正文')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(3,1,2,'finalized',3)")
+    const captured = f.capture()
+    expect(captured.history).toEqual([expect.objectContaining({ draftId: 3, chapterNumber: 1, content: '旧版定稿正文',
+      identity: expect.objectContaining({ provenance: 'legacy' }) })])
+    expect(captured.predecessor).toBeUndefined()
+  })
+
+  it('更早章节（非紧邻前章）已定稿时封存旧候选，未定稿且正文改过时仍拒绝', () => {
+    const f = fixture()
+    f.db.exec('UPDATE drafts_all SET chapter_number=3 WHERE id=1')
+    f.request.expectedDraft.chapterNumber = 3
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('第一章旧候选')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(2,1,1,'draft',2)")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('第一章旧候选') }]))
+    f.db.prepare('UPDATE contents SET body=? WHERE id=2').run('第一章改动')
+    expect(f.capture).toThrow('GENERATION_REVIEW_HISTORY_CHANGED')
+    FinalizationRepository.commit({ finalizationId: 'ch1-final-earlier', draftId: 2, chapterNumber: 1,
+      chapterTitle: '第一章', content: '第一章改动', contentHash: textHash('第一章改动'), contentRevision: 1, targetFileName: '1.txt' })
+    const captured = f.capture()
+    expect(captured.history).toEqual([expect.objectContaining({ draftId: 2, chapterNumber: 1, content: '第一章改动' })])
+    expect(captured.predecessor).toBeUndefined()
+  })
+
+  it('同章存在多条旧候选依赖时：定稿后全部跳过，未定稿时仍拒绝', () => {
+    const f = fixture()
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('旧候选一')
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(3,?)').run('旧候选二')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(2,1,1,'archived',2),(3,1,2,'draft',3)")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([
+        { kind: 'candidate', draftId: 2, contentHash: textHash('旧候选一') },
+        { kind: 'candidate', draftId: 3, contentHash: textHash('旧候选二') },
+      ]))
+    expect(f.capture).toThrow('GENERATION_REVIEW_HISTORY_CHANGED')
+    f.db.prepare('UPDATE contents SET body=? WHERE id=3').run('第一章新定稿')
+    FinalizationRepository.commit({ finalizationId: 'ch1-final-multi', draftId: 3, chapterNumber: 1,
+      chapterTitle: '第一章', content: '第一章新定稿', contentHash: textHash('第一章新定稿'), contentRevision: 1, targetFileName: '1.txt' })
+    const captured = f.capture()
+    expect(captured.history).toEqual([expect.objectContaining({ draftId: 3, chapterNumber: 1, content: '第一章新定稿' })])
+    expect(captured.predecessor).toBeUndefined()
+  })
+
+  it('前一章仍未定稿且正文被改动时，继续拒绝', () => {
+    const f = fixture()
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('旧候选正文')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(2,1,1,'draft',2)")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('旧候选正文') }]))
+    f.db.prepare('UPDATE contents SET body=? WHERE id=2').run('未定稿改动')
+    expect(f.capture).toThrow('GENERATION_REVIEW_HISTORY_CHANGED')
+  })
+})
+
 describe('写稿时冻结的线索任务进本章审稿目标', () => {
   const task = { planId: 4, title: '青铜钥匙', authorIntent: '交代钥匙来历。', schedule: { kind: 'overdue', chaptersOverdue: 1 } }
   function writtenBy(db: import('better-sqlite3').Database, chapterInfo: Record<string, unknown>, draftId = 1, chapterNumber = 2) {
