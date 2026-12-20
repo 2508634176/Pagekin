@@ -36,7 +36,7 @@ beforeEach(() => {
   authorityGap = null
   blueprintChapterNumbers = []
   planningPreferences = {}
-  useLocaleStore.setState({ locale: 'zh-CN' })
+  useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
   useProjectStore.setState({ currentProject: project as never })
   useWorkflowStore.setState({
     activeRuns: [], history: [], globalLogs: [], waitingRuns: {},
@@ -540,22 +540,31 @@ it('rejects a new 200-chapter action while retaining the entered value', async (
   const onConfirm = vi.fn(async () => true)
   await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
   await act(async () => page.getByRole('spinbutton').nth(0).fill('200'))
+  expect(document.body.textContent).not.toContain('预计至少')
+  expect(document.body.textContent).not.toContain('大范围可能耗尽本次预算')
+  await expect.element(page.getByText(/一次最多 10 章。请改「接着生成」的章数，或填起止章。/)).toBeVisible()
+  expect(document.querySelector('[role="alert"]')).toBeNull()
   await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
   await act(async () => page.getByRole('button', { name: '开始生成' }).click())
   expect(onConfirm).not.toHaveBeenCalled()
-  await expect.element(page.getByText(/一次最多 10 章。请改「接着生成」的章数，或填起止章。/)).toBeVisible()
+  await expect.element(page.getByRole('alert')).toHaveTextContent('一次最多 10 章。请改「接着生成」的章数，或填起止章。')
   await expect.element(page.getByRole('spinbutton', { name: '本次蓝图章数' })).toHaveValue(200)
 })
 
-it('选「全部 200 章」时说明一次最多几章、去哪里改', async () => {
+it('200 章书隐藏「全部 200 章」快捷项，顶部写明每次最多 10 章，默认 5 章可正常生成', async () => {
   useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 200 } } as never })
   const onConfirm = vi.fn(async () => true)
-  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
-  await act(async () => page.getByRole('radio', { name: '全部 200 章' }).click())
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={4} onConfirm={onConfirm} />))
+  await expect.element(page.getByRole('button', { name: '覆盖' })).toBeVisible()
+  expect(document.body.textContent).toContain('每次最多 10 章')
+  expect(page.getByRole('radio', { name: '全部 200 章' }).query()).toBeNull()
+  await act(async () => page.getByRole('button', { name: '覆盖' }).click())
+  expect(page.getByRole('radio', { name: '全部 200 章' }).query()).toBeNull()
+  await act(async () => page.getByRole('button', { name: '保留，只补空缺' }).click())
   await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
   await act(async () => page.getByRole('button', { name: '开始生成' }).click())
-  expect(onConfirm).not.toHaveBeenCalled()
-  await expect.element(page.getByText('一次最多 10 章。请改「接着生成」的章数，或填起止章。')).toBeVisible()
+  await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledOnce())
+  expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ mode: 'append', startChapter: 1, count: 5 }))
 })
 
 it.each([
@@ -588,9 +597,7 @@ it.each([
   ['保留，剩 2 章，章数填 11', { total: 10, next: 9, overwrite: false, count: '11' }, LIMIT_MESSAGE],
   ['覆盖，填起止章', { total: 10, next: 11, overwrite: true, range: ['3', '5'] }, LAST_CHAPTER_MESSAGE],
   ['覆盖，起止章超过 10 章', { total: 30, next: 5, overwrite: true, range: ['5', '15'] }, LIMIT_MESSAGE],
-  ['保留，全部章节', { total: 10, next: 11, overwrite: false }, LAST_CHAPTER_MESSAGE],
-  ['覆盖，全部章节超过 10 章', { total: 30, next: 5, overwrite: true }, LIMIT_MESSAGE],
-] as [string, { total: number; next: number; overwrite: boolean; count?: string; range?: [string, string] }, string][])('每种范围选法失败时都说对原因，不给前大后小的范围：%s', async (_name, input, expected) => {
+] as [string, { total: number; next: number; overwrite: boolean; count?: string; range: [string, string] }, string][])('每种范围选法失败时都说对原因，不给前大后小的范围：%s', async (_name, input, expected) => {
   authoritativeNextChapter = input.next
   useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: input.total } } as never })
   const onConfirm = vi.fn(async () => true)
@@ -598,12 +605,12 @@ it.each([
   await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
   if (input.overwrite) await act(async () => page.getByRole('button', { name: '覆盖' }).click())
   if (input.count !== undefined) await act(async () => page.getByRole('spinbutton', { name: '本次蓝图章数' }).fill(input.count!))
-  else if (input.range) {
-    await act(async () => page.getByRole('spinbutton', { name: '蓝图起始章' }).fill(input.range![0]))
-    await act(async () => page.getByRole('spinbutton', { name: '蓝图结束章' }).fill(input.range![1]))
-  } else await act(async () => page.getByRole('radio', { name: `全部 ${input.total} 章` }).click())
+  else await act(async () => {
+    await page.getByRole('spinbutton', { name: '蓝图起始章' }).fill(input.range[0])
+    await page.getByRole('spinbutton', { name: '蓝图结束章' }).fill(input.range[1])
+  })
   await act(async () => page.getByRole('button', { name: '开始生成' }).click())
-  await expect.element(page.getByText(expected, { exact: true })).toBeVisible()
+  await expect.element(page.getByRole('alert')).toHaveTextContent(expected)
   expect(onConfirm).not.toHaveBeenCalled()
 })
 
@@ -674,12 +681,12 @@ it.each(['outline', 'blueprint'] as const)('retains %s input and does not start 
   expect(onClose).not.toHaveBeenCalled()
 })
 
-it('rejects full-book generation above ten chapters and does not normalize an empty quantity', async () => {
+it('hides full-book option above ten chapters and does not normalize an empty quantity', async () => {
   useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 20 } } as never })
   const onConfirm = vi.fn(async () => true)
   await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
-  await act(async () => { await page.getByText('全部 20 章').click(); await page.getByRole('button', { name: '开始生成' }).click() })
-  expect(onConfirm).not.toHaveBeenCalled()
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  expect(page.getByRole('radio', { name: '全部 20 章' }).query()).toBeNull()
   await act(async () => {
     await page.getByRole('radio', { name: '接着生成' }).click()
     await page.getByRole('spinbutton', { name: '本次蓝图章数' }).fill('')
@@ -687,4 +694,247 @@ it('rejects full-book generation above ten chapters and does not normalize an em
   })
   expect(onConfirm).not.toHaveBeenCalled()
   await expect.element(page.getByRole('spinbutton', { name: '本次蓝图章数' })).toHaveValue(null)
+})
+
+it('total = 10 无进度时显示「全部 10 章」并提交 full 模式', async () => {
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
+  await expect.element(page.getByRole('radio', { name: '全部 10 章' })).toBeVisible()
+  await act(async () => page.getByRole('radio', { name: '全部 10 章' }).click())
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledOnce())
+  expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ mode: 'full', startChapter: 1, count: 10 }))
+})
+
+it('total = 160 剩 6 章时显示剩余快捷项，切覆盖后回退至接着生成，切回保留不抢焦点', async () => {
+  authoritativeNextChapter = 155
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 160 } } as never })
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={154} onConfirm={onConfirm} />))
+  const tailRadio = page.getByRole('radio', { name: '剩余 6 章（第 155–160 章）' })
+  await expect.element(tailRadio).toBeVisible()
+  await act(async () => tailRadio.click())
+  await expect.element(tailRadio).toBeChecked()
+
+  await act(async () => page.getByRole('button', { name: '覆盖' }).click())
+  expect(document.activeElement).toBe(page.getByRole('button', { name: '覆盖' }).element())
+  expect(page.getByRole('radio', { name: '剩余 6 章（第 155–160 章）' }).query()).toBeNull()
+  expect(page.getByRole('radio', { name: '全部 160 章' }).query()).toBeNull()
+  await expect.element(page.getByRole('radio', { name: '接着生成' })).toBeChecked()
+
+  await act(async () => page.getByRole('button', { name: '保留，只补空缺' }).click())
+  expect(document.activeElement).toBe(page.getByRole('button', { name: '保留，只补空缺' }).element())
+  await expect.element(page.getByRole('radio', { name: '剩余 6 章（第 155–160 章）' })).toBeVisible()
+  await expect.element(page.getByRole('radio', { name: '接着生成' })).toBeChecked()
+
+  await act(async () => page.getByRole('radio', { name: '剩余 6 章（第 155–160 章）' }).click())
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledOnce())
+  expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ mode: 'append', startChapter: 155, count: 6 }))
+})
+
+it('total = 160 剩 11 章时隐藏第 3 项', async () => {
+  authoritativeNextChapter = 150
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 160 } } as never })
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={149} onConfirm={vi.fn()} />))
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  expect(page.getByRole('radio', { name: /剩余 11 章/ }).query()).toBeNull()
+  expect(page.getByRole('radio', { name: '全部 160 章' }).query()).toBeNull()
+})
+
+it('total = 160 已排到末章时隐藏第 3 项，顶部不写从第 161 章开始，提示不含调用次数估算', async () => {
+  authoritativeNextChapter = 161
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 160 } } as never })
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={vi.fn()} />))
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  expect(document.body.textContent).not.toContain('蓝图从第 161 章开始')
+  expect(document.body.textContent).toContain('每次最多 10 章')
+  expect(document.querySelectorAll('[role="dialog"] input[type="radio"]')).toHaveLength(2)
+  await expect.element(page.getByText('已排到最后一章。要重生成请切换为「覆盖」，要加章请先到「设定」调大总章数。')).toBeVisible()
+  expect(document.body.textContent).not.toContain('预计至少')
+})
+
+it('total = 160 默认 5 章仍显示合法调用次数估算', async () => {
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 160 } } as never })
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={vi.fn()} />))
+  await expect.element(page.getByText(/预计至少 1 次模型调用，自动分裂和恢复最多调用 15 次/)).toBeVisible()
+})
+
+it('total = 10 剩 6 章时切覆盖仍保留选中态并改为「全部 10 章」', async () => {
+  authoritativeNextChapter = 5
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={4} onConfirm={vi.fn()} />))
+  const tailRadio = page.getByRole('radio', { name: '剩余 6 章（第 5–10 章）' })
+  await expect.element(tailRadio).toBeVisible()
+  await act(async () => tailRadio.click())
+  await expect.element(tailRadio).toBeChecked()
+
+  await act(async () => page.getByRole('button', { name: '覆盖' }).click())
+  const allRadio = page.getByRole('radio', { name: '全部 10 章' })
+  await expect.element(allRadio).toBeVisible()
+  await expect.element(allRadio).toBeChecked()
+})
+
+it('total = 160 仅剩末章 1 章时标签用单章形式', async () => {
+  authoritativeNextChapter = 160
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 160 } } as never })
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={159} onConfirm={vi.fn()} />))
+  await expect.element(page.getByRole('radio', { name: '剩余 1 章（第 160 章）' })).toBeVisible()
+})
+
+it('动态范围提示使用 role="status" 与 aria-live="polite"', async () => {
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={vi.fn()} />))
+  const hint = document.querySelector('.stage-bp-dialog-hint')
+  expect(hint).not.toBeNull()
+  expect(hint?.getAttribute('role')).toBe('status')
+  expect(hint?.getAttribute('aria-live')).toBe('polite')
+})
+
+it('选中剩余快捷项后，异步刷新让剩余超过 10 章时按「接着生成」提交且不复活隐藏选项', async () => {
+  authoritativeNextChapter = 155
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 160 } } as never })
+  const onConfirm = vi.fn(async () => true)
+  const renderDialog = async (isOpen = true) => act(async () => root.render(
+    <GenerateBlueprintsDialog isOpen={isOpen} onClose={() => {}} existingCount={154} onConfirm={onConfirm} />,
+  ))
+  await renderDialog(true)
+  const tailRadio = page.getByRole('radio', { name: '剩余 6 章（第 155–160 章）' })
+  await expect.element(tailRadio).toBeVisible()
+  await act(async () => tailRadio.click())
+  await expect.element(tailRadio).toBeChecked()
+
+  authoritativeNextChapter = 150
+  await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
+  await act(async () => useLocaleStore.setState({ locale: 'zh-CN' }))
+  await expect.element(page.getByRole('radio', { name: /剩余 11 章/ })).not.toBeInTheDocument()
+  await expect.element(page.getByRole('radio', { name: '接着生成' })).toBeChecked()
+
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledOnce())
+  expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ mode: 'append', startChapter: 150, count: 5 }))
+
+  authoritativeNextChapter = 155
+  await renderDialog(false)
+  await renderDialog(true)
+  await expect.element(page.getByRole('radio', { name: '剩余 6 章（第 155–160 章）' })).toBeVisible()
+  await expect.element(page.getByRole('radio', { name: '接着生成' })).toBeChecked()
+})
+
+it('totalChapters 调大隐藏已选快捷项后，界面与提交都按「接着生成」执行', async () => {
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
+  const allRadio = page.getByRole('radio', { name: '全部 10 章' })
+  await expect.element(allRadio).toBeVisible()
+  await act(async () => allRadio.click())
+  await expect.element(allRadio).toBeChecked()
+
+  await act(async () => useProjectStore.setState({
+    currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 20 } } as never,
+  }))
+  await expect.element(page.getByRole('radio', { name: '全部 20 章' })).not.toBeInTheDocument()
+  await expect.element(page.getByRole('radio', { name: '接着生成' })).toBeChecked()
+
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledOnce())
+  expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ mode: 'full', startChapter: 1, count: 5 }))
+})
+
+it.each([
+  ['total=10 appendStart=5 range 12–15', 10, 5, '12', '15'],
+  ['total=20 appendStart=5 range 1–3', 20, 5, '1', '3'],
+  ['total=20 appendStart=5 range 18–25', 20, 5, '18', '25'],
+  ['total=20 appendStart=5 range 1.5–3.5', 20, 5, '1.5', '3.5'],
+])('自定义范围越界/已排/小数端点不显示调用估算：%s', async (_name, totalChapters, next, from, to) => {
+  authoritativeNextChapter = next
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters } } as never })
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={vi.fn()} />))
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  await act(async () => page.getByRole('spinbutton', { name: '蓝图起始章' }).fill(from))
+  await act(async () => page.getByRole('spinbutton', { name: '蓝图结束章' }).fill(to))
+  expect(document.body.textContent).not.toContain('预计至少')
+})
+
+it('小数超限 frontN=11.5 与 range 1–12.5 提示口径与提交一致', async () => {
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 20 } } as never })
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+
+  await act(async () => page.getByRole('spinbutton', { name: '本次蓝图章数' }).fill('11.5'))
+  await expect.element(page.getByRole('status')).toHaveTextContent(LIMIT_MESSAGE)
+  expect(document.body.textContent).not.toContain('预计至少')
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await expect.element(page.getByRole('alert')).toHaveTextContent(LIMIT_MESSAGE)
+  expect(onConfirm).not.toHaveBeenCalled()
+
+  await act(async () => page.getByRole('spinbutton', { name: '蓝图起始章' }).fill('1'))
+  await act(async () => page.getByRole('spinbutton', { name: '蓝图结束章' }).fill('12.5'))
+  await expect.element(page.getByRole('status')).toHaveTextContent(LIMIT_MESSAGE)
+  expect(document.body.textContent).not.toContain('预计至少')
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await expect.element(page.getByRole('alert')).toHaveTextContent(LIMIT_MESSAGE)
+  expect(onConfirm).not.toHaveBeenCalled()
+})
+
+it('自定义范围且已排到末章时，引导先切回「接着生成」再切换「覆盖」', async () => {
+  authoritativeNextChapter = 11
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={10} onConfirm={vi.fn()} />))
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+
+  await act(async () => page.getByRole('spinbutton', { name: '蓝图起始章' }).fill('3'))
+  await expect.element(page.getByRole('button', { name: '覆盖' })).not.toBeInTheDocument()
+  await expect.element(page.getByRole('status')).toHaveTextContent('已排到最后一章。要重生成请先选「接着生成」，再切换为「覆盖」；要加章请先到「设定」调大总章数。')
+
+  await act(async () => page.getByRole('radio', { name: '接着生成' }).click())
+  await act(async () => page.getByRole('button', { name: '覆盖' }).click())
+  await act(async () => page.getByRole('spinbutton', { name: '蓝图起始章' }).fill('3'))
+  await expect.element(page.getByRole('status')).toHaveTextContent('已排到最后一章。要重生成请先选「接着生成」，当前已为「覆盖」；要加章请先到「设定」调大总章数。')
+})
+
+it.each([
+  ['ja-JP', 160, '残り1章（第160章）'],
+  ['ja-JP', 155, '残り6章（第155–160章）'],
+  ['en-US', 160, 'Remaining 1 chapter (chapter 160)'],
+  ['en-US', 155, 'Remaining 6 chapters (chapters 155–160)'],
+] as const)('%s 剩余章节标签单复数：%s -> %s', async (locale, next, expected) => {
+  authoritativeNextChapter = next
+  useLocaleStore.setState({ interfaceLocale: locale, locale: 'en-US' })
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 160 } } as never })
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={next - 1} onConfirm={vi.fn()} />))
+  await expect.element(page.getByRole('radio', { name: expected })).toBeVisible()
+  if (locale === 'ja-JP') {
+    await expect.element(page.getByRole('status')).toHaveTextContent('1つのまとまりは最大5章です。')
+  }
+})
+
+it('取消覆盖二次确认后重新打开时保留「全部 10 章」选中态并按 full 提交', async () => {
+  authoritativeNextChapter = 1
+  blueprintChapterNumbers = [1, 2, 3, 4]
+  let calls = 0
+  const renderDialog = async (isOpen: boolean) => act(async () => root.render(
+    <GenerateBlueprintsDialog isOpen={isOpen} onClose={() => void renderDialog(false)} existingCount={4} onConfirm={onConfirm} />,
+  ))
+  const onConfirm = vi.fn(async () => {
+    calls += 1
+    await renderDialog(false)
+    if (calls === 1) {
+      await renderDialog(true)
+      return false
+    }
+    return true
+  })
+
+  await renderDialog(true)
+  await act(async () => page.getByRole('button', { name: '覆盖' }).click())
+  const allRadio = page.getByRole('radio', { name: '全部 10 章' })
+  await expect.element(allRadio).toBeVisible()
+  await act(async () => allRadio.click())
+  await expect.element(allRadio).toBeChecked()
+
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1))
+  await expect.element(allRadio).toBeChecked()
+
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2))
+  expect(onConfirm).toHaveBeenNthCalledWith(2, expect.objectContaining({ mode: 'full', startChapter: 1, count: 10 }))
 })
