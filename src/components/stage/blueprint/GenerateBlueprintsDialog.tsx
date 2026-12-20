@@ -18,15 +18,41 @@ export default function GenerateBlueprintsDialog(props: DirectoryConfigProps) {
   if (!form) return null
   const { text, total, appendStart, hasPriorAuthority } = form
   const busy = form.isConfirming || form.isRecovering
-  const showExisting = (props.existingCount > 0 || hasPriorAuthority) && form.rangeMode !== 'range'
+  const showExisting = (props.existingCount > 0 || hasPriorAuthority) && form.effectiveRangeMode !== 'range'
   const overwrite = showExisting && form.overwriteMode === 'full'
   const zh = resolveWritingLanguage(form.currentProject.novelConfig.writingLanguage) === 'zh-CN'
 
   const description = props.existingCount > 0
-    ? text(`按情节大纲为章节生成蓝图。已有 ${props.existingCount} 章蓝图，默认保留不动。`, `Generate chapter blueprints from the plot outline. ${props.existingCount} existing ${pluralEn(props.existingCount, 'blueprint')} ${pluralEn(props.existingCount, 'is', 'are')} kept by default.`, `プロットのアウトラインから章のブループリントを生成します。既存の${props.existingCount}章分はデフォルトで保持します。`)
-    : hasPriorAuthority
-      ? text(`正文已定稿到第 ${appendStart - 1} 章，蓝图从第 ${appendStart} 章开始。`, `The manuscript is finalized through chapter ${appendStart - 1}; blueprints start at chapter ${appendStart}.`, `本文は第${appendStart - 1}章まで定稿済みです。ブループリントは第${appendStart}章から始まります。`)
-      : text(`按情节大纲为章节生成蓝图。作品共 ${total} 章。`, `Generate chapter blueprints from the plot outline. The book has ${total} ${pluralEn(total, 'chapter')}.`, `プロットのアウトラインから章のブループリントを生成します。この作品は全${total}章です。`)
+    ? text(
+        `按情节大纲为章节生成蓝图。已有 ${props.existingCount} 章蓝图，默认保留不动。每次最多 ${PLANNING_ACTION_CHAPTER_LIMIT} 章，完成后可继续下一批。`,
+        `Generate chapter blueprints from the plot outline. ${props.existingCount} existing ${pluralEn(props.existingCount, 'blueprint')} ${pluralEn(props.existingCount, 'is', 'are')} kept by default. Up to ${PLANNING_ACTION_CHAPTER_LIMIT} ${pluralEn(PLANNING_ACTION_CHAPTER_LIMIT, 'chapter')} per action; run again for the next batch.`,
+        `プロットのアウトラインから章のブループリントを生成します。既存の${props.existingCount}章分はデフォルトで保持します。一度に最大${PLANNING_ACTION_CHAPTER_LIMIT}章です。完了後に次のバッチを生成できます。`,
+      )
+    : hasPriorAuthority && appendStart <= total
+      ? text(
+          `正文已定稿到第 ${appendStart - 1} 章，蓝图从第 ${appendStart} 章开始。每次最多 ${PLANNING_ACTION_CHAPTER_LIMIT} 章，完成后可继续下一批。`,
+          `The manuscript is finalized through chapter ${appendStart - 1}; blueprints start at chapter ${appendStart}. Up to ${PLANNING_ACTION_CHAPTER_LIMIT} ${pluralEn(PLANNING_ACTION_CHAPTER_LIMIT, 'chapter')} per action; run again for the next batch.`,
+          `本文は第${appendStart - 1}章まで定稿済みです。ブループリントは第${appendStart}章から始まります。一度に最大${PLANNING_ACTION_CHAPTER_LIMIT}章です。完了後に次のバッチを生成できます。`,
+        )
+      : text(
+          `按情节大纲为章节生成蓝图。作品共 ${total} 章，每次最多 ${PLANNING_ACTION_CHAPTER_LIMIT} 章，完成后可继续下一批。`,
+          `Generate chapter blueprints from the plot outline. The book has ${total} ${pluralEn(total, 'chapter')}. Up to ${PLANNING_ACTION_CHAPTER_LIMIT} ${pluralEn(PLANNING_ACTION_CHAPTER_LIMIT, 'chapter')} per action; run again for the next batch.`,
+          `プロットのアウトラインから章のブループリントを生成します。この作品は全${total}章です。一度に最大${PLANNING_ACTION_CHAPTER_LIMIT}章です。完了後に次のバッチを生成できます。`,
+        )
+
+  const fullOptionLabel = form.isFullAppend && form.remaining < total
+    ? form.fullCount === 1
+      ? text(
+          `剩余 1 章（第 ${total} 章）`,
+          `Remaining 1 chapter (chapter ${total})`,
+          `残り1章（第${total}章）`,
+        )
+      : text(
+          `剩余 ${form.fullCount} 章（第 ${form.fullRangeStart}–${total} 章）`,
+          `Remaining ${form.fullCount} ${pluralEn(form.fullCount, 'chapter')} (chapters ${form.fullRangeStart}–${total})`,
+          `残り${form.fullCount}章（第${form.fullRangeStart}–${total}章）`,
+        )
+    : text(`全部 ${total} 章`, `All ${total} ${pluralEn(total, 'chapter')}`, `全${total}章`)
 
   return (
     <InkDialog
@@ -87,7 +113,7 @@ export default function GenerateBlueprintsDialog(props: DirectoryConfigProps) {
         <fieldset className="stage-bp-dialog-field">
           <legend id={ids.range}>{text('生成范围', 'Range', '生成範囲')}</legend>
           <label className="stage-bp-option">
-            <input type="radio" name={ids.range} checked={form.rangeMode === 'front'} onChange={() => form.setRangeMode('front')} />
+            <input type="radio" name={ids.range} checked={form.effectiveRangeMode === 'front'} onChange={() => form.setRangeMode('front')} />
             {text('接着生成', 'Next', '続きから生成')}
             <input
               type="number" className="pi-input stage-bp-num" min={1} max={PLANNING_ACTION_CHAPTER_LIMIT} step={1}
@@ -98,7 +124,7 @@ export default function GenerateBlueprintsDialog(props: DirectoryConfigProps) {
             {text('章', 'chapters', '章')}
           </label>
           <label className="stage-bp-option">
-            <input type="radio" name={ids.range} checked={form.rangeMode === 'range'} onChange={() => form.setRangeMode('range')} />
+            <input type="radio" name={ids.range} checked={form.effectiveRangeMode === 'range'} onChange={() => form.setRangeMode('range')} />
             {text('第', 'Chapters', '第')}
             <input
               type="number" className="pi-input stage-bp-num" min={1} max={total} step={1}
@@ -115,18 +141,35 @@ export default function GenerateBlueprintsDialog(props: DirectoryConfigProps) {
             />
             {text('章', '', '章')}
           </label>
-          <label className="stage-bp-option">
-            <input type="radio" name={ids.range} checked={form.rangeMode === 'full'} onChange={() => form.setRangeMode('full')} />
-            {text(`全部 ${total} 章`, `All ${total} ${pluralEn(total, 'chapter')}`, `全${total}章`)}
-          </label>
-          <p className="stage-bp-dialog-hint">
-            {text(getBlueprintBatchAdvice('zh-CN', form.previewCost.chapterCount), getBlueprintBatchAdvice('en-US', form.previewCost.chapterCount), getBlueprintBatchAdvice('ja-JP', form.previewCost.chapterCount))}
-            {form.previewCost.exceedsHardLimit && text(
-              ' 大范围可能耗尽本次预算；已验证的连续蓝图会保存，剩余范围保持未完成。',
-              ' Large ranges may exhaust this action’s budget. Validated consecutive blueprints are saved; the rest remain incomplete.',
-              '広い範囲を選ぶと今回の予算を使い切ることがあります。検証済みの連続したブループリントは保存し、残りは未完了のままです。',
-            )}
-          </p>
+          {form.showFullOption && (
+            <label className="stage-bp-option">
+              <input type="radio" name={ids.range} checked={form.effectiveRangeMode === 'full'} onChange={() => form.setRangeMode('full')} />
+              {fullOptionLabel}
+            </label>
+          )}
+          {form.hintState === 'valid' && (
+            <p className="stage-bp-dialog-hint">
+              {text(getBlueprintBatchAdvice('zh-CN', form.previewCost.chapterCount), getBlueprintBatchAdvice('en-US', form.previewCost.chapterCount), getBlueprintBatchAdvice('ja-JP', form.previewCost.chapterCount))}
+            </p>
+          )}
+          {form.hintState === 'over-limit' && (
+            <p className="stage-bp-dialog-hint">
+              {text(
+                `一次最多 ${PLANNING_ACTION_CHAPTER_LIMIT} 章。请改「接着生成」的章数，或填起止章。`,
+                `Generate up to ${PLANNING_ACTION_CHAPTER_LIMIT} ${pluralEn(PLANNING_ACTION_CHAPTER_LIMIT, 'chapter')} at a time. Set a number under Next, or enter a first and last chapter.`,
+                `一度に生成できるのは${PLANNING_ACTION_CHAPTER_LIMIT}章までです。「続きから生成」の章数か、開始章と終了章を指定してください。`,
+              )}
+            </p>
+          )}
+          {form.hintState === 'exhausted' && (
+            <p className="stage-bp-dialog-hint">
+              {text(
+                '已排到最后一章。要重生成请切换为「覆盖」，要加章请先到「设定」调大总章数。',
+                'The last chapter is already planned. Switch to Overwrite to regenerate, or raise Total chapters in Setup to add chapters.',
+                '最終章まで計画済みです。再生成するには「上書き」に切り替え、章を増やすには「作品設定」で総章数を増やしてください。',
+              )}
+            </p>
+          )}
         </fieldset>
 
         <div className="stage-bp-dialog-row">
