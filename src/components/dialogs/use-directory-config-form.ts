@@ -6,10 +6,7 @@ import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-stor
 import type { DirectoryGenerationCatalog } from '../../shared/generation-owner-contract'
 import { terminalDirectoryProgress } from '../../services/workflows/directory-workflow'
 import type { DirectoryWorkflowParams } from '../../services/workflows/directory-workflow'
-import {
-  DEFAULT_BLUEPRINT_GENERATION_COUNT,
-  planBlueprintGenerationCost,
-} from '../../services/workflows/blueprint-batch-policy'
+import { getBlueprintBatchAdvice } from '../../services/workflows/blueprint-batch-policy'
 import {
   captureProjectSession,
   isProjectSessionCurrent,
@@ -31,19 +28,102 @@ export interface DirectoryConfigProps {
   onConfirm: (params: DirectoryWorkflowParams) => Promise<boolean>
 }
 
-function requestedChapterCount(
-  params: DirectoryWorkflowParams,
-  totalChapters: number,
-  authoritativeNextChapter: number,
-): number {
-  if (params.mode === 'full') {
-    return params.count && params.count > 0
-      ? Math.min(totalChapters, params.count)
-      : totalChapters
+export type DirectoryFullOption =
+  | { kind: 'all'; count: number }
+  | { kind: 'remaining'; start: number; end: number; count: number }
+
+interface DirectoryAuthorityState {
+  sessionKey: string
+  nextChapter: number | null
+  highestBlueprint: number | null
+  error: string | null
+}
+
+type DirectoryRangeHint =
+  | { kind: 'valid'; chapterCount: number }
+  | { kind: 'over-limit' }
+  | { kind: 'exhausted' }
+  | { kind: 'none' }
+
+function resolveFullOption(input: {
+  total: number
+  appendStart: number
+  overwriteMode: 'append' | 'full'
+  existingCount: number
+  authorityReady: boolean
+}): DirectoryFullOption | null {
+  if (!input.authorityReady) return null
+  const remaining = Math.max(0, input.total - input.appendStart + 1)
+  const isFullAppend = input.overwriteMode === 'append' && (input.existingCount > 0 || input.appendStart > 1)
+  const count = input.overwriteMode === 'full' ? input.total : remaining
+  if (count < 1 || count > PLANNING_ACTION_CHAPTER_LIMIT) return null
+  return isFullAppend && remaining < input.total
+    ? { kind: 'remaining', start: input.appendStart, end: input.total, count }
+    : { kind: 'all', count: input.total }
+}
+
+function evaluateDirectoryRange(input: {
+  mode: 'front' | 'range' | 'full'
+  overwriteMode: 'append' | 'full'
+  existingCount: number
+  total: number
+  appendStart: number
+  frontN: number | ''
+  rangeStart: number | ''
+  rangeEnd: number | ''
+  fullOption: DirectoryFullOption | null
+  authorityReady: boolean
+}): DirectoryRangeHint {
+  if (!input.authorityReady) return { kind: 'none' }
+  const remaining = Math.max(0, input.total - input.appendStart + 1)
+  const isAppend = input.overwriteMode === 'append' && (input.existingCount > 0 || input.appendStart > 1)
+
+  if (input.mode === 'full') {
+    return input.fullOption
+      ? { kind: 'valid', chapterCount: input.fullOption.count }
+      : { kind: 'none' }
   }
-  const startChapter = params.startChapter || authoritativeNextChapter
-  const remaining = Math.max(0, totalChapters - startChapter + 1)
-  return params.count && params.count > 0 ? Math.min(remaining, params.count) : remaining
+
+  if (input.mode === 'front') {
+    if (input.appendStart > input.total && input.overwriteMode === 'append') {
+      return { kind: 'exhausted' }
+    }
+    const rawCount = input.frontN === '' ? Number.NaN : Number(input.frontN)
+    if (Number.isFinite(rawCount) && rawCount > PLANNING_ACTION_CHAPTER_LIMIT) {
+      return { kind: 'over-limit' }
+    }
+    if (!Number.isInteger(rawCount) || rawCount < 1) {
+      return { kind: 'none' }
+    }
+    const chapterCount = isAppend
+      ? Math.min(remaining, rawCount)
+      : Math.min(input.total, rawCount)
+    return chapterCount > 0 ? { kind: 'valid', chapterCount } : { kind: 'none' }
+  }
+
+  if (input.appendStart > input.total) {
+    return { kind: 'exhausted' }
+  }
+  const rawStart = input.rangeStart === '' ? Number.NaN : Number(input.rangeStart)
+  const rawEnd = input.rangeEnd === '' ? Number.NaN : Number(input.rangeEnd)
+  if (
+    Number.isFinite(rawStart)
+    && Number.isFinite(rawEnd)
+    && rawEnd >= rawStart
+    && rawEnd - rawStart + 1 > PLANNING_ACTION_CHAPTER_LIMIT
+  ) {
+    return { kind: 'over-limit' }
+  }
+  if (
+    !Number.isInteger(rawStart)
+    || !Number.isInteger(rawEnd)
+    || rawStart < input.appendStart
+    || rawEnd > input.total
+    || rawEnd < rawStart
+  ) {
+    return { kind: 'none' }
+  }
+  return { kind: 'valid', chapterCount: rawEnd - rawStart + 1 }
 }
 
 async function readHighestBlueprintChapter(
@@ -82,14 +162,30 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
   const [isRecoveryLoading, setIsRecoveryLoading] = useState(false)
   const [isRecovering, setIsRecovering] = useState(false)
   const [recoveryError, setRecoveryError] = useState<string | null>(null)
-  const [authoritativeNextChapter, setAuthoritativeNextChapter] = useState<number | null>(null)
-  const [highestBlueprintChapter, setHighestBlueprintChapter] = useState<number | null>(null)
-  const [authorityError, setAuthorityError] = useState<string | null>(null)
-  const [authorityLoading, setAuthorityLoading] = useState(false)
+  const [authorityState, setAuthorityState] = useState<DirectoryAuthorityState | null>(null)
   const [directoryCatalog, setDirectoryCatalog] = useState<DirectoryGenerationCatalog>({ progress: [], diagnostics: [] })
   const [progressError, setProgressError] = useState<string | null>(null)
   const [progressSessionKey, setProgressSessionKey] = useState('')
   const rangeDefaultsFor = useRef<string | null>(null)
+  const overwriteModeRef = useRef<'append' | 'full'>('append')
+  const existingCountRef = useRef(existingCount)
+  const activeProjectKey = currentProject ? `${currentProject.id}:${currentProject.sessionLease}` : ''
+
+  useEffect(() => {
+    overwriteModeRef.current = overwriteMode
+  }, [overwriteMode])
+
+  useEffect(() => {
+    existingCountRef.current = existingCount
+  }, [existingCount])
+
+  useEffect(() => {
+    if (!isOpen || !activeProjectKey) return
+    return () => {
+      setAuthorityState(null)
+      setRangeMode('front')
+    }
+  }, [activeProjectKey, isOpen])
   useEffect(() => {
     if (!isOpen) return
     let disposed = false
@@ -154,99 +250,138 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
     if (!isOpen || !currentProject) return
     const projectSession = captureProjectSession(currentProject)
     if (!projectSession) return
+    const sessionKey = `${projectSession.projectId}:${projectSession.leaseId}`
     let disposed = false
     const loadAuthority = async () => {
-      setAuthorityLoading(true)
       try {
         const [nextChapter, highestBlueprint] = await Promise.all([
           readWritableChapters(projectSession, locale).then(chapters => chapters.next),
           readHighestBlueprintChapter(currentProject.path, projectSession),
         ])
         if (disposed || !isProjectSessionCurrent(projectSession)) return
-        setAuthoritativeNextChapter(nextChapter)
-        setHighestBlueprintChapter(highestBlueprint)
-        const appendStart = Math.max(highestBlueprint + 1, nextChapter)
-        const defaultsKey = `${projectSession.projectId}:${projectSession.leaseId}:${appendStart}`
+        const nextAppendStart = Math.max(highestBlueprint + 1, nextChapter)
+        const defaultsKey = `${sessionKey}:${nextAppendStart}`
         if (rangeDefaultsFor.current !== defaultsKey) {
           rangeDefaultsFor.current = defaultsKey
-          setRangeStart(appendStart)
-          setRangeEnd(Math.min(currentProject.novelConfig.totalChapters, appendStart + DEFAULT_PLANNING_ACTION_CHAPTERS - 1))
+          setRangeStart(nextAppendStart)
+          setRangeEnd(Math.min(currentProject.novelConfig.totalChapters, nextAppendStart + DEFAULT_PLANNING_ACTION_CHAPTERS - 1))
         }
-        setAuthorityError(null)
+        const refreshedFullOption = resolveFullOption({
+          total: currentProject.novelConfig.totalChapters,
+          appendStart: nextAppendStart,
+          overwriteMode: overwriteModeRef.current,
+          existingCount: existingCountRef.current,
+          authorityReady: true,
+        })
+        if (!refreshedFullOption) setRangeMode(prev => prev === 'full' ? 'front' : prev)
+        setAuthorityState({ sessionKey, nextChapter, highestBlueprint, error: null })
       } catch (cause) {
         if (disposed || !isProjectSessionCurrent(projectSession)) return
-        setAuthoritativeNextChapter(null)
-        setHighestBlueprintChapter(null)
-        setAuthorityError(displayedErrorMessage(currentInterfaceLocale(), cause))
-      } finally {
-        if (!disposed && isProjectSessionCurrent(projectSession)) setAuthorityLoading(false)
+        setRangeMode(prev => prev === 'full' ? 'front' : prev)
+        setAuthorityState({
+          sessionKey,
+          nextChapter: null,
+          highestBlueprint: null,
+          error: displayedErrorMessage(currentInterfaceLocale(), cause),
+        })
       }
     }
     void loadAuthority()
     return () => { disposed = true }
   }, [currentProject, isOpen, locale])
 
-  const total = currentProject?.novelConfig.totalChapters ?? 0
+  if (!currentProject) return null
+
+  const authorityMatchesSession = isOpen && authorityState?.sessionKey === activeProjectKey
+  const authorityLoading = isOpen && !authorityMatchesSession
+  const authoritativeNextChapter = authorityMatchesSession ? authorityState?.nextChapter ?? null : null
+  const highestBlueprintChapter = authorityMatchesSession ? authorityState?.highestBlueprint ?? null : null
+  const authorityError = authorityMatchesSession ? authorityState?.error ?? null : null
+  const authorityReady = authorityMatchesSession && authorityError === null
+
+  const total = currentProject.novelConfig.totalChapters
   const appendStart = Math.max((highestBlueprintChapter ?? 0) + 1, authoritativeNextChapter ?? 1)
-  const remaining = Math.max(0, total - appendStart + 1)
-  const fullCount = overwriteMode === 'full' ? total : remaining
   const hasPriorAuthority = appendStart > 1
-  const isFullAppend = overwriteMode === 'append' && (existingCount > 0 || hasPriorAuthority)
-  const fullRangeStart = overwriteMode === 'full' ? 1 : appendStart
-  const showFullOption = Boolean(currentProject) && !authorityLoading && fullCount >= 1 && fullCount <= PLANNING_ACTION_CHAPTER_LIMIT
-  const effectiveRangeMode = rangeMode === 'full' && !showFullOption ? 'front' : rangeMode
+  const fullOption = resolveFullOption({
+    total,
+    appendStart,
+    overwriteMode,
+    existingCount,
+    authorityReady,
+  })
+  const effectiveRangeMode = rangeMode === 'full' && fullOption === null ? 'front' : rangeMode
 
   const changeOverwriteMode = (next: 'append' | 'full') => {
+    overwriteModeRef.current = next
     setOverwriteMode(next)
-    const nextFullCount = next === 'full' ? total : remaining
-    if (rangeMode === 'full' && (nextFullCount < 1 || nextFullCount > PLANNING_ACTION_CHAPTER_LIMIT)) {
+    const nextFullOption = resolveFullOption({
+      total,
+      appendStart,
+      overwriteMode: next,
+      existingCount,
+      authorityReady,
+    })
+    if (rangeMode === 'full' && nextFullOption === null) {
       setRangeMode('front')
     }
   }
 
-  if (!currentProject) return null
-  const appendByDefault = isFullAppend
-  const selectedRangeStart = Math.min(total, Math.max(appendStart, Number(rangeStart) || appendStart))
-  const selectedRangeEnd = Math.min(total, Math.max(selectedRangeStart, Number(rangeEnd) || selectedRangeStart))
-  const previewParams: DirectoryWorkflowParams = effectiveRangeMode === 'full'
-    ? { mode: isFullAppend ? 'append' : 'full', count: 0 }
-    : effectiveRangeMode === 'front'
-      ? appendByDefault
-        ? {
-            mode: 'append',
-            startChapter: appendStart,
-            count: Math.min(
-              remaining,
-              Math.max(1, Number(frontN) || DEFAULT_BLUEPRINT_GENERATION_COUNT),
-            ),
-          }
-        : {
-            mode: 'full',
-            count: Math.min(total, Math.max(1, Number(frontN) || DEFAULT_BLUEPRINT_GENERATION_COUNT)),
-          }
-      : {
-          mode: 'append',
-          startChapter: selectedRangeStart,
-          count: Math.max(1, selectedRangeEnd - selectedRangeStart + 1),
-        }
-  const previewCost = planBlueprintGenerationCost(
-    requestedChapterCount(previewParams, total, appendStart),
+  const overLimitMessage = text(
+    `一次最多 ${PLANNING_ACTION_CHAPTER_LIMIT} 章。请改「接着生成」的章数，或填起止章。`,
+    `Generate up to ${PLANNING_ACTION_CHAPTER_LIMIT} ${pluralEn(PLANNING_ACTION_CHAPTER_LIMIT, 'chapter')} at a time. Set a number under Next, or enter a first and last chapter.`,
+    `一度に生成できるのは${PLANNING_ACTION_CHAPTER_LIMIT}章までです。「続きから生成」の章数か、開始章と終了章を指定してください。`,
   )
-  const rawRequestedCount = effectiveRangeMode === 'front'
-    ? (frontN === '' ? null : Number(frontN))
-    : effectiveRangeMode === 'range'
-      ? (rangeStart === '' || rangeEnd === '' ? null : Number(rangeEnd) - Number(rangeStart) + 1)
-      : fullCount
-  const exhausted = appendStart > total && (effectiveRangeMode === 'range' || overwriteMode === 'append')
-  const hintState: 'loading' | 'exhausted' | 'over-limit' | 'valid' | 'none' = authorityLoading
-    ? 'loading'
-    : exhausted
-      ? 'exhausted'
-      : rawRequestedCount !== null && Number.isInteger(rawRequestedCount) && rawRequestedCount > PLANNING_ACTION_CHAPTER_LIMIT
-        ? 'over-limit'
-        : rawRequestedCount !== null && Number.isInteger(rawRequestedCount) && rawRequestedCount >= 1 && rawRequestedCount <= PLANNING_ACTION_CHAPTER_LIMIT
-          ? (previewCost.chapterCount === 0 ? (appendStart > total && overwriteMode === 'append' ? 'exhausted' : 'none') : 'valid')
-          : 'none'
+  const exhaustedMessage = (context: 'hint' | 'submit', mode: 'front' | 'range' | 'full') => {
+    if (context === 'submit') {
+      return text(
+        '已排到最后一章。要加章，请先到「设定」调大总章数。',
+        'The last chapter is already planned. To add chapters, raise Total chapters in Setup first.',
+        '最終章まで計画済みです。章を増やすには、先に「作品設定」で総章数を増やしてください。',
+      )
+    }
+    if (mode === 'range') {
+      return overwriteMode === 'full'
+        ? text(
+            '已排到最后一章。要重生成请先选「接着生成」，当前已为「覆盖」；要加章请先到「设定」调大总章数。',
+            'The last chapter is already planned. To regenerate, select Next first (Overwrite is already selected); to add chapters, raise Total chapters in Setup first.',
+            '最終章まで計画済みです。再生成するには先に「続きから生成」を選んでください（現在は「上書き」です）。章を増やすには、先に「作品設定」で総章数を増やしてください。',
+          )
+        : text(
+            '已排到最后一章。要重生成请先选「接着生成」，再切换为「覆盖」；要加章请先到「设定」调大总章数。',
+            'The last chapter is already planned. To regenerate, select Next first and switch to Overwrite; to add chapters, raise Total chapters in Setup first.',
+            '最終章まで計画済みです。再生成するには先に「続きから生成」を選んでから「上書き」に切り替えてください。章を増やすには、先に「作品設定」で総章数を増やしてください。',
+          )
+    }
+    return text(
+      '已排到最后一章。要重生成请切换为「覆盖」，要加章请先到「设定」调大总章数。',
+      'The last chapter is already planned. Switch to Overwrite to regenerate, or raise Total chapters in Setup to add chapters.',
+      '最終章まで計画済みです。再生成するには「上書き」に切り替え、章を増やすには「作品設定」で総章数を増やしてください。',
+    )
+  }
+
+  const rangeHint = evaluateDirectoryRange({
+    mode: effectiveRangeMode,
+    overwriteMode,
+    existingCount,
+    total,
+    appendStart,
+    frontN,
+    rangeStart,
+    rangeEnd,
+    fullOption,
+    authorityReady,
+  })
+  const hintText = rangeHint.kind === 'valid'
+    ? text(
+        getBlueprintBatchAdvice('zh-CN', rangeHint.chapterCount),
+        getBlueprintBatchAdvice('en-US', rangeHint.chapterCount),
+        getBlueprintBatchAdvice('ja-JP', rangeHint.chapterCount),
+      )
+    : rangeHint.kind === 'over-limit'
+      ? overLimitMessage
+      : rangeHint.kind === 'exhausted'
+        ? exhaustedMessage('hint', effectiveRangeMode)
+        : ''
 
   const handleCharacterSyncRecovery = async () => {
     const projectSession = captureProjectSession(currentProject)
@@ -277,6 +412,10 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       ))
       return
     }
+    const submitRangeMode = effectiveRangeMode
+    if (rangeMode === 'full' && fullOption === null) {
+      setRangeMode('front')
+    }
     let frozenAuthoritativeNext: number
     let frozenHighestBlueprint: number
     try {
@@ -288,37 +427,50 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       frozenHighestBlueprint = authority[1]
     } catch (error) {
       if (!isProjectSessionCurrent(projectSession)) return
-      setAuthorityError(displayedErrorMessage(currentInterfaceLocale(), error))
+      setAuthorityState({
+        sessionKey: activeProjectKey,
+        nextChapter: null,
+        highestBlueprint: null,
+        error: displayedErrorMessage(currentInterfaceLocale(), error),
+      })
       return
     }
     if (!isProjectSessionCurrent(projectSession)) return
-    setAuthoritativeNextChapter(frozenAuthoritativeNext)
-    setHighestBlueprintChapter(frozenHighestBlueprint)
-    setAuthorityError(null)
+    setAuthorityState({
+      sessionKey: activeProjectKey,
+      nextChapter: frozenAuthoritativeNext,
+      highestBlueprint: frozenHighestBlueprint,
+      error: null,
+    })
     const frozenAppendStart = Math.max(frozenHighestBlueprint + 1, frozenAuthoritativeNext)
     const frozenAppendByDefault = overwriteMode === 'append'
       && (existingCount > 0 || frozenAppendStart > 1)
-    const frozenFullCount = overwriteMode === 'full' ? total : Math.max(0, total - frozenAppendStart + 1)
-    const frozenFullAvailable = frozenFullCount >= 1 && frozenFullCount <= PLANNING_ACTION_CHAPTER_LIMIT
+    const frozenFullOption = resolveFullOption({
+      total,
+      appendStart: frozenAppendStart,
+      overwriteMode,
+      existingCount,
+      authorityReady: true,
+    })
 
-    const start = rangeMode === 'range' ? Number(rangeStart)
-      : rangeMode === 'full' ? (overwriteMode === 'full' ? 1 : frozenAppendStart)
+    const start = submitRangeMode === 'range' ? Number(rangeStart)
+      : submitRangeMode === 'full' ? (overwriteMode === 'full' ? 1 : frozenAppendStart)
         : frozenAppendByDefault ? frozenAppendStart : 1
-    const end = rangeMode === 'range' ? Number(rangeEnd)
-      : rangeMode === 'full' ? total : Math.min(total, start + Number(frontN) - 1)
+    const end = submitRangeMode === 'range' ? Number(rangeEnd)
+      : submitRangeMode === 'full' ? total : Math.min(total, start + Number(frontN) - 1)
     try {
-      if (rangeMode === 'front') assertPlanningActionRange({ from: 1, to: Number(frontN) })
+      if (submitRangeMode === 'front') assertPlanningActionRange({ from: 1, to: Number(frontN) })
       assertPlanningActionRange({ from: start, to: end })
-      if (end > total || (rangeMode === 'range' && start < frozenAppendStart)) throw new Error('range')
+      if (end > total || (submitRangeMode === 'range' && start < frozenAppendStart)) throw new Error('range')
     } catch {
-      if (rangeMode === 'full' && !frozenFullAvailable) setRangeMode('front')
-      setLaunchError(frozenAppendStart > total && (start >= frozenAppendStart || rangeMode === 'range')
-        ? text('已排到最后一章。要加章，请先到「设定」调大总章数。', 'The last chapter is already planned. To add chapters, raise Total chapters in Setup first.', '最終章まで計画済みです。章を増やすには、先に「作品設定」で総章数を増やしてください。')
-        : (rangeMode === 'front' ? Number(frontN) : end - start + 1) > PLANNING_ACTION_CHAPTER_LIMIT
-        ? text(`一次最多 ${PLANNING_ACTION_CHAPTER_LIMIT} 章。请改「接着生成」的章数，或填起止章。`, `Generate up to ${PLANNING_ACTION_CHAPTER_LIMIT} ${pluralEn(PLANNING_ACTION_CHAPTER_LIMIT, 'chapter')} at a time. Set a number under Next, or enter a first and last chapter.`, `一度に生成できるのは${PLANNING_ACTION_CHAPTER_LIMIT}章までです。「続きから生成」の章数か、開始章と終了章を指定してください。`)
-        : rangeMode === 'range' && start >= 1 && start < frozenAppendStart && end >= start
+      if (submitRangeMode === 'full' && frozenFullOption === null) setRangeMode('front')
+      setLaunchError(frozenAppendStart > total && (start >= frozenAppendStart || submitRangeMode === 'range')
+        ? exhaustedMessage('submit', submitRangeMode)
+        : (submitRangeMode === 'front' ? Number(frontN) : end - start + 1) > PLANNING_ACTION_CHAPTER_LIMIT
+        ? overLimitMessage
+        : submitRangeMode === 'range' && start >= 1 && start < frozenAppendStart && end >= start
         ? text(`前 ${frozenAppendStart - 1} 章已有蓝图或定稿，请选第 ${frozenAppendStart}–${total} 章里的。`, `Everything before chapter ${frozenAppendStart} already has a blueprint or final text. Choose within chapters ${frozenAppendStart}–${total}.`, `第${frozenAppendStart - 1}章まではブループリントか定稿があります。第${frozenAppendStart}–${total}章から選んでください。`)
-        : rangeMode === 'range' && end > total && end >= start
+        : submitRangeMode === 'range' && end > total && end >= start
         ? text(`全书只有 ${total} 章，请选第 ${frozenAppendStart}–${total} 章里的。`, `The book has only ${total} ${pluralEn(total, 'chapter')}. Choose within chapters ${frozenAppendStart}–${total}.`, `作品は全${total}章です。第${frozenAppendStart}–${total}章から選んでください。`)
         : text(`请选连续的 1–${PLANNING_ACTION_CHAPTER_LIMIT} 章。`, `Select 1–${PLANNING_ACTION_CHAPTER_LIMIT} consecutive chapters.`, `連続する1–${PLANNING_ACTION_CHAPTER_LIMIT}章を選んでください。`))
       return
@@ -329,7 +481,7 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       return
     }
     const params: DirectoryWorkflowParams = {
-      mode: rangeMode === 'range' || frozenAppendByDefault ? 'append' : 'full',
+      mode: submitRangeMode === 'range' || frozenAppendByDefault ? 'append' : 'full',
       startChapter: start,
       count: end - start + 1,
       targetUnits: target,
@@ -371,9 +523,10 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
   const progressShown = progressSessionKey === currentProject.id + ':' + currentProject.sessionLease
 
   return {
-    text, currentProject, total, appendStart, remaining, fullCount, fullRangeStart,
-    isFullAppend, showFullOption, effectiveRangeMode, hintState, hasPriorAuthority, previewCost,
-    rangeMode, setRangeMode, overwriteMode, setOverwriteMode: changeOverwriteMode, frontN, setFrontN, rangeStart, setRangeStart, rangeEnd, setRangeEnd,
+    text, currentProject, total, appendStart, hasPriorAuthority,
+    fullOption, effectiveRangeMode, hintText,
+    setRangeMode, overwriteMode, setOverwriteMode: changeOverwriteMode,
+    frontN, setFrontN, rangeStart, setRangeStart, rangeEnd, setRangeEnd,
     targetUnits, setTargetUnits, preferenceLoading, pacingGuidance, setPacingGuidance,
     isConfirming, launchError, authorityError, authorityLoading,
     pendingCharacterSyncs, isRecoveryLoading, isRecovering, recoveryError,
