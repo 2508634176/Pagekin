@@ -169,6 +169,7 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
   const rangeDefaultsFor = useRef<string | null>(null)
   const overwriteModeRef = useRef<'append' | 'full'>('append')
   const existingCountRef = useRef(existingCount)
+  const confirmingLaunchRef = useRef(false)
   const activeProjectKey = currentProject ? `${currentProject.id}:${currentProject.sessionLease}` : ''
 
   useEffect(() => {
@@ -180,10 +181,18 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
   }, [existingCount])
 
   useEffect(() => {
+    if (!activeProjectKey) return
+    return () => {
+      confirmingLaunchRef.current = false
+      setRangeMode('front')
+    }
+  }, [activeProjectKey])
+
+  useEffect(() => {
     if (!isOpen || !activeProjectKey) return
     return () => {
       setAuthorityState(null)
-      setRangeMode('front')
+      if (!confirmingLaunchRef.current) setRangeMode('front')
     }
   }, [activeProjectKey, isOpen])
   useEffect(() => {
@@ -427,6 +436,7 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       frozenHighestBlueprint = authority[1]
     } catch (error) {
       if (!isProjectSessionCurrent(projectSession)) return
+      setRangeMode(prev => prev === 'full' ? 'front' : prev)
       setAuthorityState({
         sessionKey: activeProjectKey,
         nextChapter: null,
@@ -496,14 +506,17 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
         return
       }
       if (!isProjectSessionCurrent(projectSession)) return
+      confirmingLaunchRef.current = true
       const started = await onConfirm({ ...params, pacingGuidance: pacingGuidance || undefined })
       setLaunchError(null)
       if (!started) return
+      setRangeMode('front')
       onClose()
       toast.info(text('已提交：正在生成章节蓝图...', 'Submitted: generating chapter blueprints...', '受け付けました。章のブループリントを生成しています。'))
     } catch (error) {
       setLaunchError(displayedErrorMessage(currentInterfaceLocale(), error))
     } finally {
+      confirmingLaunchRef.current = false
       setIsConfirming(false)
     }
   }
@@ -513,11 +526,18 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
     if (!session || !isProjectSessionCurrent(session)) return
     setIsConfirming(true)
     try {
+      confirmingLaunchRef.current = true
       const started = await onConfirm({ mode: 'append', continueDirectoryOperationId: operationId })
       setLaunchError(null)
-      if (started) onClose()
+      if (started) {
+        setRangeMode('front')
+        onClose()
+      }
     } catch (error) { setLaunchError(displayedErrorMessage(currentInterfaceLocale(), error)) }
-    finally { setIsConfirming(false) }
+    finally {
+      confirmingLaunchRef.current = false
+      setIsConfirming(false)
+    }
   }
 
   const progressShown = progressSessionKey === currentProject.id + ':' + currentProject.sessionLease

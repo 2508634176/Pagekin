@@ -905,3 +905,36 @@ it.each([
     await expect.element(page.getByRole('status')).toHaveTextContent('1つのまとまりは最大5章です。')
   }
 })
+
+it('取消覆盖二次确认后重新打开时保留「全部 10 章」选中态并按 full 提交', async () => {
+  authoritativeNextChapter = 1
+  blueprintChapterNumbers = [1, 2, 3, 4]
+  let calls = 0
+  const renderDialog = async (isOpen: boolean) => act(async () => root.render(
+    <GenerateBlueprintsDialog isOpen={isOpen} onClose={() => void renderDialog(false)} existingCount={4} onConfirm={onConfirm} />,
+  ))
+  const onConfirm = vi.fn(async () => {
+    calls += 1
+    await renderDialog(false)
+    if (calls === 1) {
+      await renderDialog(true)
+      return false
+    }
+    return true
+  })
+
+  await renderDialog(true)
+  await act(async () => page.getByRole('button', { name: '覆盖' }).click())
+  const allRadio = page.getByRole('radio', { name: '全部 10 章' })
+  await expect.element(allRadio).toBeVisible()
+  await act(async () => allRadio.click())
+  await expect.element(allRadio).toBeChecked()
+
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1))
+  await expect.element(allRadio).toBeChecked()
+
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2))
+  expect(onConfirm).toHaveBeenNthCalledWith(2, expect.objectContaining({ mode: 'full', startChapter: 1, count: 10 }))
+})
