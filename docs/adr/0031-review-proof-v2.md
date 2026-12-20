@@ -340,7 +340,7 @@
 - `reviewRevisionRequest`：重建只恢复作者原先的选择，不以新稿或新确认替换。（原文：Reconstruct only the original author selection, never a newer manuscript or confirmation.）
 - `captureReviewRevisionContext`：捕获以主进程库和项目号为准，调度、恢复、保存重新读材料，活租约仅在使用点附加。（原文：Captured DB is the authority. The returned material is also re-read on dispatch/resume/save. Only the project id enters the captured identity: the session lease (`epoch`) is deliberately NOT an input, so the result is a pure function of `(db, request)` and therefore identical across a reopen. The live lease is attached to the `SourceRef` at the point of use instead.）
 - `materialIdentity`：只增不减：身份走共享选择契约，不改变任何现有消费方读取的字段。 有终稿 outbox 凭据的是已证明的定稿；否则是旧版定稿（legacy），两者都不是 author。 身份**不含会话租约**：租约由使用方按当前会话补上，重开后同一份材料身份逐字段不变。
-- `dependencies`：前驱取草稿已经记录的作者选择，不得按时间找一个更新的替代行。（原文：The draft already records the author's selected predecessor. Never substitute a newer row.）
+- `dependencies`：前驱取草稿已经记录的作者选择，不得按时间找一个更新的替代行。（原文：The draft already records the author's selected predecessor. Never substitute a newer row.）当某章已有通过收据核对的定稿进入 `history` 后（#1394），该章在 `source_dependencies` 里记录的旧候选依赖视为已被定稿封存（覆盖就地改稿后定稿、换用另一份草稿定稿、以及旧候选已软删除进 `drafts_all` 三种情形），跳过旧候选哈希校验且不再同时注入旧候选 `predecessor`；尚未定稿的章仍严格校验候选哈希，从 `drafts_all` 物理删除而查不到章号的缺失行仍 fail-closed 抛 `GENERATION_REVIEW_HISTORY_CHANGED`；审修准备后、开跑前若前一章定稿，仍由准入重捕比较冻结上下文并抛 `GENERATION_REVIEW_CONTEXT_CHANGED`。
 
 ### `electron/services/review-revision-generation.ts`
 

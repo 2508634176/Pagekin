@@ -205,6 +205,7 @@ export const zhCN = {
   'error.blueprintCheckTimelineNotInForce': '待检查的章还没有适用的人物时间线，暂时没法对照。',
   'error.stateCheckNothingNew': '后面几章蓝图提到的人物状态都对过了，这次不用再查。',
   'error.generationSourceChanged': '没有保存，期间设定、蓝图或前文改过。请重新生成。',
+  'error.generationReviewHistoryChanged': '没能开始，草稿没改。前文已变化，请先定稿前一章或重写本章。',
   'error.generationAgentSourceChanged': '没有保存，蓝图或设定改过了。要用的内容请先复制。',
   'error.generationRecoveryUnauthorized': '不能继续，没有写进作品。蓝图或设定等改过，内容请先复制。',
   'error.projectCoreUpdateFailed': '没有采用，设定没变。请再试，不行就重新打开作品。',

@@ -170,6 +170,19 @@ it.each([
   expect(knownAppErrorMessage(shown('en-US'), wrapped)).toBe(knownAppErrorMessage(shown('en-US'), 'GENERATION_SOURCE_CHANGED'))
 })
 
+it('审修准备阶段发现前文变化（GENERATION_REVIEW_HISTORY_CHANGED）：说明还没开始、草稿没改，不误报生成期间未保存（#1394）', () => {
+  const wrapped = "Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_HISTORY_CHANGED"
+  for (const [locale, expected, forbidden] of [
+    ['zh-CN', '没能开始，草稿没改。前文已变化，请先定稿前一章或重写本章。', /生成期间|没有保存|GENERATION_/u],
+    ['en-US', 'Could not start, and your draft is unchanged. An earlier chapter this draft depends on has changed. Finalize the previous chapter or regenerate this chapter.', /Not saved|while generating|GENERATION_/iu],
+    ['ja-JP', '開始できませんでした。草稿は変更されていません。参照していた前の章が変わっています。前の章を確定するか、この章を再生成してください。', /保存されていません|GENERATION_/u],
+  ] as const) {
+    const message = knownAppErrorMessage(shown(locale), wrapped)!
+    expect(message).toBe(expected)
+    expect(message).not.toMatch(forbidden)
+  }
+})
+
 it.each(['CHARACTER_ID_REVISION_CONFLICT', 'CHARACTER_ID_UNKNOWN'])('explains %s without assuming a proposal is open', code => {
   expect(knownAppErrorMessage(shown('en-US'), code)).not.toMatch(/proposal/iu)
   expect(knownAppErrorMessage(shown('zh-CN'), code)).not.toContain('提议')

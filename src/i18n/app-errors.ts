@@ -207,7 +207,7 @@ const ERROR_KEYS = {
   GENERATION_DRAFT_RECOVERY_SOURCE_SELECTION_CHANGED: 'error.generationSourceChanged',
   GENERATION_DRAFT_RECOVERY_AUTHOR_INPUT_CHANGED: 'error.generationSourceChanged',
   GENERATION_REVIEW_CONTEXT_CHANGED: 'error.generationSourceChanged',
-  GENERATION_REVIEW_HISTORY_CHANGED: 'error.generationSourceChanged',
+  GENERATION_REVIEW_HISTORY_CHANGED: 'error.generationReviewHistoryChanged',
   GENERATION_REVIEW_CONFIRMATION_CHANGED: 'error.generationSourceChanged',
   GENERATION_REVIEW_RECHECK_NOT_REQUIRED: 'error.generationSourceChanged',
   GENERATION_CHARACTER_CONTEXT_CHANGED: 'error.generationSourceChanged',

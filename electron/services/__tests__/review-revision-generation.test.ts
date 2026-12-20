@@ -14,6 +14,7 @@ import { ReviewRepository } from '../../repositories/review-repository'
 import { RevisionRepository } from '../../repositories/revision-repository'
 import { readRevisionSkippedNotes } from '../revision-skipped-notes'
 import { ReviewCycleRepository } from '../../repositories/review-cycle-repository'
+import { FinalizationRepository } from '../../repositories/finalization-repository'
 import { createHumanConfirmedReviewSnapshot, renderHumanConfirmedReviewBrief, serializeHumanConfirmedReviewSnapshot } from '../../../src/shared/human-confirmed-review'
 import { getProjectDb } from '../../database'
 import { admitGenerationLedger } from '../../repositories/generation-ledger-admission'
@@ -452,6 +453,58 @@ describe('review and revision generation through the actual owner and SQLite', (
     expect(JSON.stringify(materials)).not.toContain('未选版本：钥匙仍在手中。')
     f.db.exec("UPDATE contents SET body='前驱已被改动' WHERE id=2")
     expect(() => f.owner.prepareReviewRevision(request)).toThrow('GENERATION_REVIEW_HISTORY_CHANGED')
+  })
+  it('前一章候选就地改稿并定稿后，三种审修准备均采用最新定稿（#1394）', async () => {
+    const f = fixture()
+    f.db.exec('UPDATE drafts_all SET chapter_number=2 WHERE id=1')
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('第一章旧候选。')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id,word_count) VALUES(2,1,1,'draft',2,8)")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('第一章旧候选。') }]))
+    f.db.prepare('UPDATE contents SET body=? WHERE id=2').run('第一章定稿新正文。')
+    FinalizationRepository.commit({ finalizationId: 'ch1-final-e2e', draftId: 2, chapterNumber: 1,
+      chapterTitle: '北塔', content: '第一章定稿新正文。', contentHash: textHash('第一章定稿新正文。'),
+      contentRevision: 1, targetFileName: '1.txt' })
+    const expectedDraft = { chapterNumber: 2, version: 1, status: 'draft' as const, contentHash: textHash(prose) }
+    const reviewPrepared = f.owner.prepareReviewRevision({ operation: 'review-chapter', draftId: 1, expectedDraft, authorInputs: [], uiLocale: 'zh-CN' })
+    expect(reviewPrepared.materials.history).toEqual([expect.objectContaining({ draftId: 2, chapterNumber: 1, content: '第一章定稿新正文。' })])
+    expect(reviewPrepared.materials.predecessor).toBeUndefined()
+    const refinePrepared = f.owner.prepareReviewRevision({ operation: 'refine-draft', draftId: 1, expectedDraft,
+      authorInputs: [{ id: 'user-prompt', text: '润色节奏' }], uiLocale: 'zh-CN' })
+    expect(refinePrepared.materials.history).toEqual([expect.objectContaining({ draftId: 2, chapterNumber: 1, content: '第一章定稿新正文。' })])
+    expect(refinePrepared.materials.predecessor).toBeUndefined()
+    const reviewView = f.owner.begin({ ...f.selection(reviewPrepared), chapterNumber: 2 })
+    f.owner.bindMaterialDecision(reviewView.handle, materialDecision('检查冻结正文'))
+    const executed = await f.owner.execute({ handle: reviewView.handle, invocationNonce: 'review-after-final',
+      task: { purpose: 'review-chapter', output: 'structured-data', messages: [{ role: 'user', content: '检查冻结正文' }] } })
+    const artifact = executed.run.artifacts.at(-1)!
+    const saved = f.owner.commitReview({ contextId: reviewPrepared.contextId, handle: reviewView.handle,
+      artifact: { artifactId: artifact.artifactId, revision: artifact.revision, textHash: artifact.textHash } })
+    const confirmedContent = serializeHumanConfirmedReviewSnapshot(createHumanConfirmedReviewSnapshot({
+      sourceReviewId: saved.id, sourceDraft: saved.source, summary: '确认修改', authorGuidance: '',
+      items: [{ category: '表达', severity: 'warning', description: '补充动作细节', decision: 'apply', origin: 'ai' }],
+    })!)
+    const confirmation = ReviewRepository.create({ baseDraftId: 1, content: confirmedContent, expectedSource: saved.source }, f.db)
+    const fromReviewPrepared = f.owner.prepareReviewRevision({ operation: 'refine-from-review', draftId: 1, expectedDraft,
+      authorInputs: [], uiLocale: 'zh-CN', reviewSourceId: confirmation.id, confirmedReviewContent: confirmedContent })
+    expect(fromReviewPrepared.materials.history).toEqual([expect.objectContaining({ draftId: 2, chapterNumber: 1, content: '第一章定稿新正文。' })])
+    expect(fromReviewPrepared.materials.predecessor).toBeUndefined()
+  })
+  it('审修准备后、开跑前前一章改稿并定稿，仍在准入重捕时被拒绝（#1394）', () => {
+    const f = fixture()
+    f.db.exec('UPDATE drafts_all SET chapter_number=2 WHERE id=1')
+    f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run('第一章旧候选。')
+    f.db.exec("INSERT INTO drafts_all(id,chapter_number,version,status,content_id,word_count) VALUES(2,1,1,'draft',2,8)")
+    f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+      .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash('第一章旧候选。') }]))
+    const prepared = f.owner.prepareReviewRevision({ operation: 'review-chapter', draftId: 1,
+      expectedDraft: { chapterNumber: 2, version: 1, status: 'draft', contentHash: textHash(prose) }, authorInputs: [], uiLocale: 'zh-CN' })
+    expect(prepared.materials.predecessor?.content).toBe('第一章旧候选。')
+    f.db.prepare('UPDATE contents SET body=? WHERE id=2').run('第一章定稿新正文。')
+    FinalizationRepository.commit({ finalizationId: 'ch1-final-midrun', draftId: 2, chapterNumber: 1,
+      chapterTitle: '北塔', content: '第一章定稿新正文。', contentHash: textHash('第一章定稿新正文。'),
+      contentRevision: 1, targetFileName: '1.txt' })
+    expect(() => f.owner.begin({ ...f.selection(prepared), chapterNumber: 2 })).toThrow('GENERATION_REVIEW_CONTEXT_CHANGED')
   })
   it('admits the renderer author-material receipt through main and retains the frozen recovery context', async () => {
     const f = fixture(), prepared = f.prepare(), selection = f.selection(prepared)
