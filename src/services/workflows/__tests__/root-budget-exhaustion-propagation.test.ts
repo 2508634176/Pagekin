@@ -523,11 +523,57 @@ describe('batch-chapter-workflow 写稿与自动定稿双阶段 ROOT_BUDGET_EXHA
     useWorkflowStore.setState({ activeRuns: [], history: [], globalLogs: [], waitingRuns: {} })
   })
 
-  function stubBatchIpc(draftContent = `${'正'.repeat(1000)}。`) {
+  function stubBatchIpc(draftContent = `${'正'.repeat(1000)}。`, options?: {
+    onExecute?: (request: { handle: MainGenerationRunHandle; task: GenerationTask }) => {
+      run: MainGenerationRunView
+      outcome: GenerationOutcome
+    }
+  }) {
     const invoke = vi.fn(async (channel: string, ...args: unknown[]): Promise<unknown> => {
       if (channel === 'fs:check-exists') return false
+      if (channel === 'fs:list-dir') return []
       if (channel === 'skills:list-user') return []
       if (channel === 'window:notify-stage') return { shown: false }
+      if (channel === 'prompt:load-global') return { templates: [], diagnostics: [] }
+      if (channel === 'db:project-core-get') return { premise: '前提', charactersArch: '', worldbuilding: '', synopsis: '' }
+      if (channel === 'db:blueprint-list' || channel === 'db:blueprint-get-all') {
+        return [
+          { chapterNumber: 1, title: '第1章', keyEvents: '推进' },
+          { chapterNumber: 2, title: '第2章', keyEvents: '推进' },
+        ]
+      }
+      if (channel === 'db:draft-list' || channel === 'db:draft-list-all') return []
+      if (channel === 'db:draft-get-finalized') return null
+      if (channel === 'db:continuity-list-before' || channel === 'db:continuity-list-finalized') return []
+      if (channel === 'db:character-get-all') return []
+      if (channel === 'db:character-roster-read') return { status: 'ready', entries: [], aliases: [] }
+      if (channel === 'db:character-continuity-nodes') return []
+      if (channel === 'db:narrative-thread-list-relevant' || channel === 'db:narrative-thread-list') return []
+      if (channel === 'generation:prepare-draft-context') {
+        return {
+          preparationId: 'prep-batch-1',
+          knowledgeSnapshot: { version: 1, state: 'empty', storageState: 'absent', query: '', topK: 5, canonicalRevision: null, documentsRevision: null, items: [] },
+          selectedDrafts: [],
+          materialBudget: materialBudgetFrom({
+            contextWindowTokens: 32_768,
+            contextWindowSource: 'default',
+            reservedOutputTokens: 4096,
+            safetyMarginTokens: 512,
+          }),
+        }
+      }
+      if (channel === 'generation:begin') {
+        const rootActionId = batchDoubles.batch?.rootHandle.rootActionId ?? 'batch-root-1'
+        return {
+          handle: { projectId: SESSION.projectId, epoch: SESSION.leaseId, rootActionId, runId: 'draft-run-1' },
+          status: 'running',
+          nonReplayable: false,
+          artifacts: [],
+        }
+      }
+      if (channel === 'generation:execute' && options?.onExecute) {
+        return options.onExecute(args[0] as { handle: MainGenerationRunHandle; task: GenerationTask })
+      }
       if (channel === 'generation:begin-batch') {
         const input = args[0] as BeginGenerationBatchRequest
         batchDoubles.batch = {
@@ -651,44 +697,123 @@ describe('batch-chapter-workflow 写稿与自动定稿双阶段 ROOT_BUDGET_EXHA
   })
 
   it.each([
-    { blockedCode: 'ROOT_BUDGET_EXHAUSTED', expectDismiss: false },
-    { blockedCode: null, expectDismiss: true },
-    { blockedCode: 'throw' as const, expectDismiss: false },
-  ])('auto_finalize 后处理遇 ROOT_BUDGET_EXHAUSTED（blockedCode=$blockedCode）时也返回批量专属提示', async ({ blockedCode, expectDismiss }) => {
+    {
+      locale: 'zh-CN' as const,
+      expected: '这一批额度用完了，暂未能确认批次状态。请刷新后查看。',
+      forbiddenDismiss: '不再恢复',
+      forbiddenRebatch: '重新开批',
+    },
+    {
+      locale: 'en-US' as const,
+      expected: 'This batch reached its limit, and its status could not be confirmed. Refresh to check the batch state.',
+      forbiddenDismiss: 'Dismiss',
+      forbiddenRebatch: 'Start a new batch',
+    },
+    {
+      locale: 'ja-JP' as const,
+      expected: 'この一括執筆は上限に達しましたが、状態を確認できませんでした。更新して状況を確認してください。',
+      forbiddenDismiss: '復元を見送る',
+      forbiddenRebatch: '新しく開始',
+    },
+  ])('writeBatchDraft 遇根账本读取失败（$locale）时使用中性提示，既不承诺不再恢复也不断言已封禁重开批', async ({
+    locale,
+    expected,
+    forbiddenDismiss,
+    forbiddenRebatch,
+  }) => {
     stubBatchIpc()
     stubDraftCommand()
-    batchDoubles.rootBlockedCode = blockedCode
-    batchDoubles.finalizeFailure = authorError(
-      shown('zh-CN'),
-      { note: note('后处理步骤失败：章节剧情要点 — 这次的请求额度用完了，重试没用。请重新定稿。', 'Post-processing step failed.', '後処理に失敗しました。') },
-      { cause: 'ROOT_BUDGET_EXHAUSTED' },
-    )
-    useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
+    batchDoubles.rootBlockedCode = 'throw'
+    batchDoubles.draftFailure = new Error('ROOT_BUDGET_EXHAUSTED')
+    useLocaleStore.setState({ interfaceLocale: locale, locale: locale === 'en-US' ? 'en-US' : 'zh-CN' })
 
     await useWorkflowStore.getState().startWorkflow(createBatchChapterWorkflow({
       projectPath: PROJECT_PATH,
       projectSession: SESSION,
       startChapterNumber: 1,
       chapterCount: 2,
-      locale: 'zh-CN',
+      locale: locale === 'en-US' ? 'en-US' : 'zh-CN',
+      generationModelId: 'model-a',
+      completionMode: 'draft_review',
+    }))
+
+    const run = useWorkflowStore.getState().history[0]!
+    const message = failureText(shown(locale), run.failure)
+    expect(run.status).toBe('failed')
+    expect(run.failure?.code).toBe('ROOT_BUDGET_EXHAUSTED')
+    expect(message).toBe(expected)
+    expect(message).not.toContain(forbiddenDismiss)
+    expect(message).not.toContain(forbiddenRebatch)
+  })
+
+  it.each([
+    {
+      blockedCode: 'ROOT_BUDGET_EXHAUSTED' as const,
+      locale: 'zh-CN' as const,
+      expected: '本章已保存，额度用完。请先到「正文」处理，再为剩余章节开批。',
+      forbiddenDismiss: '不再恢复',
+    },
+    {
+      blockedCode: 'ROOT_BUDGET_EXHAUSTED' as const,
+      locale: 'en-US' as const,
+      expected: 'This chapter is saved; this batch reached its limit. Finish it in Manuscript first, then start a new batch for the remaining chapters.',
+      forbiddenDismiss: 'Dismiss',
+    },
+    {
+      blockedCode: 'ROOT_BUDGET_EXHAUSTED' as const,
+      locale: 'ja-JP' as const,
+      expected: 'この章は保存済みです。この一括執筆は上限に達しました。先に「本文」でこの章を処理し、残りの章で新しく開始してください。',
+      forbiddenDismiss: '復元を見送る',
+    },
+    {
+      blockedCode: null,
+      locale: 'zh-CN' as const,
+      expected: '这一批额度用完。请点「不再恢复」，到「正文」处理本章再开批。',
+      forbiddenDismiss: null,
+    },
+    {
+      blockedCode: 'throw' as const,
+      locale: 'zh-CN' as const,
+      expected: '本章已保存，额度用完，批次状态未确认。请先到「正文」查看。',
+      forbiddenDismiss: '不再恢复',
+    },
+  ])('auto_finalize 后处理遇 ROOT_BUDGET_EXHAUSTED（blockedCode=$blockedCode, $locale）时引导先到正文处理当前章', async ({
+    blockedCode,
+    locale,
+    expected,
+    forbiddenDismiss,
+  }) => {
+    stubBatchIpc()
+    stubDraftCommand()
+    batchDoubles.rootBlockedCode = blockedCode
+    batchDoubles.finalizeFailure = authorError(
+      shown(locale),
+      { note: note('后处理步骤失败：章节剧情要点 — 这次的请求额度用完了，重试没用。请重新定稿。', 'Post-processing step failed.', '後処理に失敗しました。') },
+      { cause: 'ROOT_BUDGET_EXHAUSTED' },
+    )
+    useLocaleStore.setState({ interfaceLocale: locale, locale: locale === 'en-US' ? 'en-US' : 'zh-CN' })
+
+    await useWorkflowStore.getState().startWorkflow(createBatchChapterWorkflow({
+      projectPath: PROJECT_PATH,
+      projectSession: SESSION,
+      startChapterNumber: 1,
+      chapterCount: 2,
+      locale: locale === 'en-US' ? 'en-US' : 'zh-CN',
       generationModelId: 'model-a',
       completionMode: 'auto_finalize',
     }))
 
     const run = useWorkflowStore.getState().history[0]!
-    const message = shownFailure(run, 'zh-CN')
+    const message = failureText(shown(locale), run.failure)
     expect(run.status).toBe('failed')
     expect(run.failure?.code).toBe('ROOT_BUDGET_EXHAUSTED')
     expect(message).not.toContain('后处理步骤失败')
-    if (expectDismiss) {
-      expect(message).toBe('这一批的额度用完了。请点「不再恢复」，重新开批。')
-    } else {
-      expect(message).toBe('已完成章节已保存，这一批额度用完了。请为剩余章节重新开批。')
-      expect(message).not.toContain('不再恢复')
-    }
+    expect(message).toBe(expected)
+    if (forbiddenDismiss) expect(message).not.toContain(forbiddenDismiss)
+    if (blockedCode === 'throw') expect(message).not.toContain('开批')
   })
 
-  it('恢复批量自动定稿补跑 characterStatePending 遇已封禁根 ROOT_BUDGET_EXHAUSTED 时同样返回无不再恢复按钮的专属提示', async () => {
+  it('恢复批量自动定稿补跑 characterStatePending 遇已封禁根 ROOT_BUDGET_EXHAUSTED 时引导先到正文处理本章', async () => {
     stubBatchIpc()
     batchDoubles.rootBlockedCode = 'ROOT_BUDGET_EXHAUSTED'
     batchDoubles.batch = {
@@ -726,7 +851,49 @@ describe('batch-chapter-workflow 写稿与自动定稿双阶段 ROOT_BUDGET_EXHA
     const message = shownFailure(run, 'zh-CN')
     expect(run.status).toBe('failed')
     expect(run.failure?.code).toBe('ROOT_BUDGET_EXHAUSTED')
+    expect(message).toBe('本章已保存，额度用完。请先到「正文」处理，再为剩余章节开批。')
+    expect(message).not.toContain('不再恢复')
+  })
+
+  it('auto_finalize 批次经真实 GenerateDraftCommand 收到正文 ROOT_BUDGET_EXHAUSTED 回执后透传至运行历史专属提示', async () => {
+    batchDoubles.rootBlockedCode = null
+    const executedPurposes: string[] = []
+    const invoke = stubBatchIpc(undefined, {
+      onExecute: ({ handle, task }) => {
+        executedPurposes.push(task.purpose)
+        if (task.purpose === 'chapter-draft-short-outline') {
+          return {
+            run: { handle, status: 'running', nonReplayable: false, artifacts: [] },
+            outcome: makeOutcome('短细纲内容。', 'stop'),
+          }
+        }
+        batchDoubles.rootBlockedCode = 'ROOT_BUDGET_EXHAUSTED'
+        return {
+          run: { handle, status: 'failed', nonReplayable: true, artifacts: [] },
+          outcome: makeOutcome('', 'error', 'ROOT_BUDGET_EXHAUSTED'),
+        }
+      },
+    })
+    useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
+
+    await useWorkflowStore.getState().startWorkflow(createBatchChapterWorkflow({
+      projectPath: PROJECT_PATH,
+      projectSession: SESSION,
+      startChapterNumber: 1,
+      chapterCount: 2,
+      locale: 'zh-CN',
+      generationModelId: 'model-a',
+      completionMode: 'auto_finalize',
+    }))
+
+    const run = useWorkflowStore.getState().history[0]!
+    const message = shownFailure(run, 'zh-CN')
+    expect(executedPurposes).toEqual(['chapter-draft-short-outline', 'chapter-draft'])
+    expect(invoke.mock.calls.some(([channel]) => channel === 'db:draft-create' || channel === 'generation:commit-draft')).toBe(false)
+    expect(run.status).toBe('failed')
+    expect(run.failure?.code).toBe('ROOT_BUDGET_EXHAUSTED')
     expect(message).toBe('已完成章节已保存，这一批额度用完了。请为剩余章节重新开批。')
     expect(message).not.toContain('不再恢复')
+    expect(message).not.toContain('AI 未正常完成生成')
   })
 })
