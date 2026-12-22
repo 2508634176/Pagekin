@@ -105,6 +105,7 @@ export class UsageStatsService {
   }
 
   choose(enabled: boolean): Failure | null {
+    if (this.disposed) return null
     const previous = this.choice()
     if (previous === 'stopped') return null
     if (previous === 'unavailable') return { code: 'CONFIG_FILE_DAMAGED' }

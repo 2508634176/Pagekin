@@ -28,7 +28,15 @@ vi.mock('electron', () => ({
       electron.listeners.get(name)?.delete(listener)
     },
   },
-  ipcMain: { handle: (channel: string, handler: IpcHandler) => { electron.handlers.set(channel, handler) } },
+  ipcMain: {
+    handle: (channel: string, handler: IpcHandler) => {
+      if (electron.handlers.has(channel)) throw new Error(`Attempted to register a second handler for '${channel}'`)
+      electron.handlers.set(channel, handler)
+    },
+    removeHandler: (channel: string) => {
+      electron.handlers.delete(channel)
+    },
+  },
 }))
 
 vi.mock('../../services/usage-stats/samples', async importOriginal => {
@@ -61,6 +69,7 @@ const statePath = path.join(globalRoot, 'usage-stats.json')
 const inFlightRequests = new Set<Promise<void>>()
 let server: Server
 let bodies: string[]
+let acceptBodies = false
 let workspace: string
 let session: { projectId: string; leaseId: string; projectPath: string }
 let disposeUsageStats: (() => void) | null = null
@@ -74,10 +83,11 @@ const emitAppEvent = (name: string) => {
 
 beforeAll(async () => {
   server = createServer((request, response) => {
+    const targetBodies = acceptBodies ? bodies : null
     const handling = (async () => {
       try {
         const body = await text(request)
-        if (body) bodies.push(body)
+        if (acceptBodies && targetBodies === bodies && body) targetBodies.push(body)
       } catch {
         return
       } finally {
@@ -99,7 +109,9 @@ afterAll(async () => {
 
 const { handle } = ipcMain
 function launch() {
-  electron.handlers.clear()
+  for (const channel of [...electron.handlers.keys()]) {
+    if (!channel.startsWith('usage-stats:')) electron.handlers.delete(channel)
+  }
   disposeUsageStats = registerUsageStatsController()
   registerConfigController()
   registerLLMController()
@@ -110,6 +122,7 @@ function launch() {
 
 beforeEach(() => {
   bodies = []
+  acceptBodies = true
   electron.locale = 'zh-CN'
   for (const { name } of listTemporaryDirectory(globalRoot)) fs.rmSync(path.join(globalRoot, name), { recursive: true, force: true })
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 16, 10) })
@@ -119,9 +132,11 @@ beforeEach(() => {
   openCanonicalProjectFixture(lease.rootPath)
 })
 afterEach(async () => {
+  acceptBodies = false
   disposeUsageStats?.()
   disposeUsageStats = null
   ipcMain.handle = handle
+  electron.handlers.clear()
   await Promise.allSettled(samples.splice(0))
   await Promise.allSettled(inFlightRequests)
   closeProjectDatabase()
@@ -239,13 +254,17 @@ it('换成英文界面后不问，已经开着的也停记停发', async () => {
 it('重新注册控制器后，跨周关闭数据库不会触发旧监听重复发周报', async () => {
   launch()
   expect(await call('usage-stats:choose', true)).toEqual({ success: true })
-  await vi.waitFor(() => expect(bodies).toHaveLength(1), 10_000)
+  await vi.waitFor(() => {
+    expect(bodies).toHaveLength(1)
+    expect(JSON.parse(fs.readFileSync(statePath, 'utf8'))).toMatchObject({ outbox: [] })
+  }, 10_000)
   bodies = []
   await settled()
   launch()
   await settled()
   vi.setSystemTime(new Date(2026, 11, 22, 10))
   closeProjectDatabase()
+  await vi.waitFor(() => expect(bodies).toHaveLength(1), 10_000)
   await settled()
   expect(bodies.map(body => JSON.parse(body).kind)).toEqual(['weekly'])
 })
@@ -256,6 +275,9 @@ it('释放控制器后，跨周关闭数据库或焦点事件都不再触发上�
   await vi.waitFor(() => expect(bodies).toHaveLength(1), 10_000)
   bodies = []
   dispose()
+  expect(electron.handlers.has('usage-stats:read')).toBe(false)
+  expect(electron.handlers.has('usage-stats:choose')).toBe(false)
+  expect(electron.handlers.has('usage-stats:mark-used')).toBe(false)
   vi.setSystemTime(new Date(2026, 11, 22, 10))
   closeProjectDatabase()
   emitAppEvent('before-quit')
@@ -263,4 +285,22 @@ it('释放控制器后，跨周关闭数据库或焦点事件都不再触发上�
   await settled()
   expect(bodies).toEqual([])
   expect(fs.existsSync(statePath)).toBe(true)
+})
+
+it('不可用分支重复注册和释放也会先移除旧通道，不抛重复注册错误', async () => {
+  const endpoint = process.env.AI_NOVEL_USAGE_STATS_TEST_ENDPOINT!
+  vi.stubEnv('AI_NOVEL_USAGE_STATS_TEST_ENDPOINT', '')
+  try {
+    disposeUsageStats = registerUsageStatsController()
+    expect(await call('usage-stats:read')).toEqual({ state: 'unavailable' })
+    disposeUsageStats = registerUsageStatsController()
+    expect(await call('usage-stats:read')).toEqual({ state: 'unavailable' })
+    disposeUsageStats()
+    disposeUsageStats = null
+    expect(electron.handlers.has('usage-stats:read')).toBe(false)
+    expect(electron.handlers.has('usage-stats:choose')).toBe(false)
+    expect(electron.handlers.has('usage-stats:mark-used')).toBe(false)
+  } finally {
+    vi.stubEnv('AI_NOVEL_USAGE_STATS_TEST_ENDPOINT', endpoint)
+  }
 })

@@ -16,8 +16,13 @@ import { updateGlobalConfig } from '../utils/config-utils'
 const COLLECTING_DAYS = 365
 
 const SCREEN_MARKED: readonly ScreenMarkedFeature[] = ['usedKnowledgeSearch', 'usedExport']
+const USAGE_STATS_CHANNELS = ['usage-stats:read', 'usage-stats:choose', 'usage-stats:mark-used'] as const
 
 let disposeActiveController: (() => void) | null = null
+
+const removeUsageStatsHandlers = () => {
+  for (const channel of USAGE_STATS_CHANNELS) ipcMain.removeHandler?.(channel)
+}
 
 export function registerUsageStatsController(): () => void {
   disposeActiveController?.()
@@ -30,7 +35,15 @@ export function registerUsageStatsController(): () => void {
     handle('usage-stats:read', async () => ({ state: 'unavailable' }))
     handle('usage-stats:choose', async () => ({ success: false, failure: { code: 'CONFIG_WRITE_FAILED' } }))
     handle('usage-stats:mark-used', async () => undefined)
-    return () => undefined
+    let disposed = false
+    const dispose = () => {
+      if (disposed) return
+      disposed = true
+      if (disposeActiveController === dispose) disposeActiveController = null
+      removeUsageStatsHandlers()
+    }
+    disposeActiveController = dispose
+    return dispose
   }
 
   const service = new UsageStatsService({
@@ -97,6 +110,7 @@ export function registerUsageStatsController(): () => void {
     if (disposed) return
     disposed = true
     if (disposeActiveController === dispose) disposeActiveController = null
+    removeUsageStatsHandlers()
     if (ipcMain.handle === observedIpcHandle) ipcMain.handle = originalIpcHandle
     unwatchDatabaseClose()
     app.off('before-quit', onBeforeQuit)

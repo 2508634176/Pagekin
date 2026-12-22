@@ -534,3 +534,25 @@ it('释放后取消启动延迟定时器并掐断在途请求，不删本机记�
   await vi.waitFor(() => expect(received[0]!.request.socket.destroyed).toBe(true), 10_000)
   expect(fs.existsSync(statePath)).toBe(true)
 })
+
+it('释放后 choose 不会修改配置、删记录或发请求', async () => {
+  newcomer = false
+  const service = await enabled()
+  const before = fs.readFileSync(statePath, 'utf8')
+  const saved: string[] = []
+  saveChoice = next => { saved.push(next); choice = next; return true }
+  service.dispose()
+
+  expect(service.choose(false)).toBeNull()
+  expect(saved).toEqual([])
+  expect(choice).toBe('on')
+  expect(fs.readFileSync(statePath, 'utf8')).toBe(before)
+
+  choice = 'off'
+  expect(service.choose(true)).toBeNull()
+  await settled()
+  expect(saved).toEqual([])
+  expect(choice).toBe('off')
+  expect(fs.readFileSync(statePath, 'utf8')).toBe(before)
+  expect(received).toEqual([])
+})
