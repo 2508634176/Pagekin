@@ -102,18 +102,23 @@ export function useVersionHistory(projectKey: string) {
     return () => { mounted = false }
   }, [loadChapters])
 
-  const loadVersions = useCallback(async (chapterNumber: number): Promise<LoadedVersionResult | null> => {
+  const loadVersions = useCallback(async (
+    chapterNumber: number,
+    canCommit: () => boolean = () => true,
+  ): Promise<LoadedVersionResult | null> => {
     const project = useProjectStore.getState().currentProject
     const projectSession = captureProjectSession(project)
     if (selectedChapterRef.current !== chapterNumber) return null
     const request = versionReads.current.begin()
     if (!projectSession || !isProjectSessionPath(projectSession, projectKey)) {
+      if (!canCommit()) return null
       setLoaded({ chapter: chapterNumber, session: projectSessionContextFromProject(project), ok: true, versions: [], openReopenDraft: null })
       return { versions: [], openReopenDraft: null }
     }
     const latest = () => versionReads.current.isLatest(request)
       && selectedChapterRef.current === chapterNumber
       && isProjectSessionCurrent(projectSession)
+      && canCommit()
     try {
       const drafts = await ipc.invokeWithProjectSession(projectSession, 'db:draft-list', chapterNumber, projectSession.projectPath)
       if (!latest()) return null
@@ -189,14 +194,20 @@ export function useVersionHistory(projectKey: string) {
     }
   }, [projectKey, selectedChapter])
 
-  const createRollbackDraft = useCallback(async (versionId: number, finalized: boolean): Promise<{ version: number | null; created: boolean } | null> => {
+  const createRollbackDraft = useCallback(async (
+    versionId: number,
+    finalized: boolean,
+    canRefreshVersions: () => boolean = () => true,
+  ): Promise<{ version: number | null; created: boolean } | null> => {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession || !isProjectSessionPath(projectSession, projectKey) || selectedChapter === null) return null
     if (finalized) {
       const reopened = await reopenFinalizedChapter(projectSession, { chapterNumber: selectedChapter, initialDraftId: versionId })
       if (!reopened.success) throw authorErrorOr(currentInterfaceLocale(), resultFailure(reopened), catalogNote('error.unregisteredCode'))
       if (!isProjectSessionCurrent(projectSession)) return null
-      if (selectedChapterRef.current === selectedChapter) await loadVersions(selectedChapter)
+      if (selectedChapterRef.current === selectedChapter && canRefreshVersions()) {
+        await loadVersions(selectedChapter, canRefreshVersions)
+      }
       return { version: reopened.version, created: reopened.created }
     }
     const content = (await ipc.invokeWithProjectSession(projectSession, 'db:draft-get-full', versionId, projectSession.projectPath))?.content
@@ -212,7 +223,9 @@ export function useVersionHistory(projectKey: string) {
     }, projectSession.projectPath)
     if (!created.success) throw authorErrorOr(currentInterfaceLocale(), draftWriteFailure(created), note('没有新建回滚草稿', 'the rollback draft was not created', '巻き戻し用の草稿は作成されませんでした。'))
     if (!isProjectSessionCurrent(projectSession)) return null
-    const refreshed = selectedChapterRef.current === selectedChapter ? await loadVersions(selectedChapter) : null
+    const refreshed = selectedChapterRef.current === selectedChapter && canRefreshVersions()
+      ? await loadVersions(selectedChapter, canRefreshVersions)
+      : null
     return { version: refreshed?.versions.find(version => version.id === created.id)?.version ?? null, created: true }
   }, [loadVersions, projectKey, selectedChapter])
 

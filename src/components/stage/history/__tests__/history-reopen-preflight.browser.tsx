@@ -318,4 +318,149 @@ describe('版本历史回退重开稿预检与冲突关框（#1411）', () => {
     expect(host!.querySelector('.stage-hist-versions')?.textContent).not.toContain('正在读取…')
     expect(host!.querySelector('.stage-hist-diff')?.textContent).not.toContain('正在读取…')
   })
+
+  it('同章同版本取消回退并重新打开弹窗后，旧回退成功返回时不清空选中、不刷新版本列表且不卸载新弹窗', async () => {
+    drafts = [
+      { id: 11, chapterNumber: 3, version: 1, status: 'superseded', content: '旧定稿正文。' },
+      { id: 12, chapterNumber: 3, version: 2, status: 'finalized', content: '现定稿正文。' },
+    ]
+    let releaseReopen!: () => void
+    const reopenGate = new Promise<void>(resolve => { releaseReopen = resolve })
+    const base = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'chapter:reopen') {
+        await reopenGate
+        drafts.push({
+          id: 13,
+          chapterNumber: 3,
+          version: 3,
+          status: 'draft',
+          content: '旧定稿正文。',
+          sourceDependencies: reopenDep(12, 3),
+        })
+        return { success: true, created: true, draftId: 13, version: 3 }
+      }
+      return base(channel, ...args)
+    })
+    vi.spyOn(toast, 'success').mockImplementation(() => undefined)
+
+    await openChapterThree()
+    await click(/已被替换的定稿 v1/)
+    await vi.waitFor(() => expect(button('回退到此版本…')).toBeTruthy())
+    const listCallsBefore = invoke.mock.calls.filter(([channel]) => channel === 'db:draft-list').length
+
+    await click('回退到此版本…')
+    await click('新建回滚草稿')
+    await click('取消')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+    await click('回退到此版本…')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('第 3 章')
+
+    await act(async () => {
+      releaseReopen()
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('第 3 章')
+    expect(button(/已被替换的定稿 v1/)?.getAttribute('aria-pressed')).toBe('true')
+    expect(host!.querySelector('article[aria-readonly="true"]')).toBeTruthy()
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'db:draft-list')).toHaveLength(listCallsBefore)
+  })
+
+  it('同章同版本取消回退并重新打开弹窗后，旧回退返回 CHAPTER_REOPEN_ALREADY_OPEN 时不触发 reloadVersions/pickVersion 且保持新弹窗打开', async () => {
+    drafts = [
+      { id: 11, chapterNumber: 3, version: 1, status: 'superseded', content: '旧定稿正文。' },
+      { id: 12, chapterNumber: 3, version: 2, status: 'finalized', content: '现定稿正文。' },
+    ]
+    let releaseReopen!: () => void
+    const reopenGate = new Promise<void>(resolve => { releaseReopen = resolve })
+    const base = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'chapter:reopen') {
+        await reopenGate
+        return { success: false, failure: { code: 'CHAPTER_REOPEN_ALREADY_OPEN' } }
+      }
+      return base(channel, ...args)
+    })
+    vi.spyOn(toast, 'error').mockImplementation(() => undefined)
+
+    await openChapterThree()
+    await click(/已被替换的定稿 v1/)
+    await vi.waitFor(() => expect(button('回退到此版本…')).toBeTruthy())
+    const listCallsBefore = invoke.mock.calls.filter(([channel]) => channel === 'db:draft-list').length
+    const fullCallsBefore = invoke.mock.calls.filter(([channel]) => channel === 'db:draft-get-full').length
+
+    await click('回退到此版本…')
+    await click('新建回滚草稿')
+    await click('取消')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+    await click('回退到此版本…')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('第 3 章')
+
+    drafts.push({
+      id: 13,
+      chapterNumber: 3,
+      version: 3,
+      status: 'draft',
+      content: '并发重开稿。',
+      sourceDependencies: reopenDep(12, 3),
+    })
+
+    await act(async () => {
+      releaseReopen()
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('第 3 章')
+    expect(button(/已被替换的定稿 v1/)?.getAttribute('aria-pressed')).toBe('true')
+    expect(host!.querySelector('article[aria-readonly="true"]')).toBeTruthy()
+    expect(host!.querySelector('.stage-hist-versions')?.textContent).not.toContain('正在读取…')
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'db:draft-list')).toHaveLength(listCallsBefore)
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'db:draft-get-full')).toHaveLength(fullCallsBefore)
+  })
+
+  it('未定稿章节同章同版本取消回退并重新打开弹窗后，旧回退成功返回时不刷新版本列表也不清空选中或卸载新弹窗', async () => {
+    drafts = [
+      { id: 11, chapterNumber: 3, version: 1, status: 'draft', content: '初稿正文。' },
+      { id: 12, chapterNumber: 3, version: 2, status: 'draft', content: '现稿正文。' },
+    ]
+    let releaseCreate!: () => void
+    const createGate = new Promise<void>(resolve => { releaseCreate = resolve })
+    const base = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'db:draft-next-version') return 3
+      if (channel === 'db:draft-create') {
+        await createGate
+        drafts.push({ id: 13, chapterNumber: 3, version: 3, status: 'draft', content: '初稿正文。' })
+        return { success: true, id: 13 }
+      }
+      return base(channel, ...args)
+    })
+    vi.spyOn(toast, 'success').mockImplementation(() => undefined)
+
+    await openChapterThree()
+    await click(/草稿 v1/)
+    await vi.waitFor(() => expect(button('回退到此版本…')).toBeTruthy())
+    const listCallsBefore = invoke.mock.calls.filter(([channel]) => channel === 'db:draft-list').length
+
+    await click('回退到此版本…')
+    await click('新建回滚草稿')
+    await click('取消')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+    await click('回退到此版本…')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('第 3 章')
+
+    await act(async () => {
+      releaseCreate()
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('第 3 章')
+    expect(button(/草稿 v1/)?.getAttribute('aria-pressed')).toBe('true')
+    expect(host!.querySelector('article[aria-readonly="true"]')).toBeTruthy()
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'db:draft-list')).toHaveLength(listCallsBefore)
+  })
 })

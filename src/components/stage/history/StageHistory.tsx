@@ -187,10 +187,8 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
   }
 
   const handleRevertOpenChange = (open: boolean) => {
-    if (!open) {
-      revertGate.current.begin()
-      setReverting(false)
-    }
+    revertGate.current.begin()
+    if (!open) setReverting(false)
     setRevertOpen(open)
   }
 
@@ -205,7 +203,7 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
     const isActiveRevert = () => revertGate.current.isLatest(revertRequest) && isSameSelection()
     setReverting(true)
     try {
-      const created = await createRollbackDraft(targetVersionId, finalized)
+      const created = await createRollbackDraft(targetVersionId, finalized, isActiveRevert)
       if (created === null) return
       if (isActiveRevert()) setRevertOpen(false)
       if (!isProjectSessionCurrent(session)) return
@@ -214,7 +212,7 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
         ? text('已新建回滚草稿，原有各稿都保留', 'Rollback draft created. Every earlier version is kept.', '巻き戻し用の草稿を作成しました。以前の原稿はすべて保持されています。')
         : text(`已新建草稿 v${created.version}，原有各稿都保留`, `Draft v${created.version} created. Every earlier version is kept.`, `草稿 v${created.version}を作成しました。以前の原稿はすべて保持されています。`))
       reloadDraftCounts()
-      if (isSameSelection()) {
+      if (isActiveRevert()) {
         comparisonReads.current.begin()
         setSelectedVersionId(null)
         setComparison(null)
@@ -226,14 +224,14 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
       toast.error(text(`回退失败：${reason}`, `Could not revert: ${reason}`, `元に戻せませんでした：${reason}`))
       if (reasonOf(error)?.code === 'CHAPTER_REOPEN_ALREADY_OPEN') {
         reloadDraftCounts()
-        if (!isSameSelection()) return
+        if (!isActiveRevert()) return
         const refreshed = await reloadVersions()
-        if (refreshed && isSameSelection() && refreshed.openReopenDraft && refreshed.versions.some(version => version.id === targetVersionId)) {
+        if (refreshed && isActiveRevert() && refreshed.openReopenDraft && refreshed.versions.some(version => version.id === targetVersionId)) {
           await pickVersion(targetVersionId, refreshed.openReopenDraft.id)
         }
       }
     } finally {
-      if (revertGate.current.isLatest(revertRequest)) setReverting(false)
+      if (isActiveRevert()) setReverting(false)
     }
   }
 
@@ -351,7 +349,7 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
                 <span className="stage-hist-tag">{text('当前', 'Current', '現在')} · {versionName(latest, text)}</span>
               </div>
               {selected !== latest && (
-                <Button variant="secondary" disabled={revertBlocked} onClick={() => setRevertOpen(true)}>
+                <Button variant="secondary" disabled={revertBlocked} onClick={() => handleRevertOpenChange(true)}>
                   <RotateCcw size={14} aria-hidden="true" />{text('回退到此版本…', 'Revert to this version…', 'このバージョンに戻す…')}
                 </Button>
               )}
