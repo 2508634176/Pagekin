@@ -5,7 +5,7 @@ import { directoryProposalSelectionKey, type CharacterProposalItem, type Charact
 import type { GenerationAuthorInput } from '../../src/shared/generation-owner-contract'
 import { characterProposalMaterialChunks, parseArchitectureCharacterProposal, parsePlanningMaterialCharacterProposal, type ArchitectureDerivationVersion } from '../../src/shared/character-proposal-parser'
 import { parseJsonOrUndefined } from '../../src/shared/ignore-failure'
-import { resolveWritingLanguage, type WritingLanguage } from '../../src/shared/writing-language'
+import { DEFAULT_WRITING_LANGUAGE, resolveWritingLanguage, type WritingLanguage } from '../../src/shared/writing-language'
 import { GenerationRunRepository, textHash } from '../repositories/generation-run-repository'
 import type { BlueprintData } from '../repositories/blueprint-repository'
 import type { CharacterProposalProof } from './character-proposal-service'
@@ -91,28 +91,20 @@ export function assertDirectoryBlueprintsUnchanged(db: Database.Database, operat
   }
 }
 
-function isWritingLanguage(value: unknown): value is WritingLanguage {
-  return value === 'zh-CN' || value === 'en-US'
-}
-
 function architectureProposalWritingLanguage(
-  db: Database.Database,
   sourceManifest: Readonly<Record<string, unknown>>,
 ): WritingLanguage {
-  if (isWritingLanguage(sourceManifest.writingLanguage)) return sourceManifest.writingLanguage
   const authorInputs = Array.isArray(sourceManifest.authorInputs)
     ? sourceManifest.authorInputs as GenerationAuthorInput[]
     : []
   const authorConfigText = authorInputs.find(input => input?.id === 'architecture:author-config')?.text
   if (typeof authorConfigText === 'string') {
     const parsed = parseJsonOrUndefined(authorConfigText, 'architecture author config in proposal proof')
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      && isWritingLanguage((parsed as { writingLanguage?: unknown }).writingLanguage)) {
-      return (parsed as { writingLanguage: WritingLanguage }).writingLanguage
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return resolveWritingLanguage((parsed as { writingLanguage?: unknown }).writingLanguage)
     }
   }
-  const row = db.prepare("SELECT writing_language FROM project_core WHERE id='main'").pluck().get()
-  return resolveWritingLanguage(row)
+  return DEFAULT_WRITING_LANGUAGE
 }
 
 export function proveCharacterProposal(db: Database.Database, runs: GenerationRunRepository, projectId: string,
@@ -237,7 +229,7 @@ export function proveCharacterProposal(db: Database.Database, runs: GenerationRu
     items = parseArchitectureCharacterProposal(
       { manifest, details: artifacts.filter(item => item !== manifest) },
       architectureDerivationVersion,
-      architectureProposalWritingLanguage(db, run.binding.sourceManifest),
+      architectureProposalWritingLanguage(run.binding.sourceManifest),
     )
   } else {
     if (source.manifestArtifactId || run.binding.sourceManifest.operation !== 'planning-material-character-extraction') throw new Error('CHARACTER_PROPOSAL_SOURCE_INVALID')

@@ -359,6 +359,14 @@ const EMPTY_DETAIL_FALLBACK: Readonly<Record<WritingLanguage, string>> = {
   'en-US': 'none',
 }
 
+const EMPTY_DETAIL_FALLBACK_VALUES = new Set(
+  Object.values(EMPTY_DETAIL_FALLBACK).map(value => value.toLowerCase()),
+)
+
+export function isEmptyDetailFallback(value: unknown): boolean {
+  return typeof value === 'string' && EMPTY_DETAIL_FALLBACK_VALUES.has(value.trim().toLowerCase())
+}
+
 function isEmptyDetailItem(value: unknown): boolean {
   return value === undefined || value === null || (typeof value === 'string' && value.trim().length === 0)
 }
