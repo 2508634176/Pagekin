@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 
-import * as generationContract from '../../../shared/generation-contract'
 import {
   GENERATION_FAILURE_CODES,
   TERMINAL_PROVIDER_FAILURE_CODES,
+  isNonRetryableGenerationFailure,
+  isRootBudgetExhaustedFailure,
   isTerminalProviderFailure,
 } from '../../../shared/generation-contract'
 import { planFinalizationRetry } from '../../../shared/finalization-step-error'
@@ -35,7 +36,8 @@ import {
   type BeginGenerationBatchRequest,
   type GenerationBatchProgress,
 } from '../../../shared/generation-owner-contract'
-import { authorError, displayedErrorMessage, errorCodeOf } from '../../../i18n/app-errors'
+import type { CommandExecuteParams } from '../commands/base-command'
+import { authorError, displayedErrorMessage, errorCodeOf, failureText } from '../../../i18n/app-errors'
 import { note } from '../../../shared/failure'
 import { shown } from '../../../i18n/__tests__/shown-locale'
 import { translate } from '../../../i18n/core'
@@ -70,13 +72,13 @@ vi.mock('../commands/finalize-chapter.command', async importOriginal => {
   return {
     ...actual,
     FinalizeChapterCommand: class extends actual.FinalizeChapterCommand {
-      override execute = async (params: Parameters<actual.FinalizeChapterCommand['execute']>[0]) => {
+      override execute = async (params: CommandExecuteParams) => {
         if (batchDoubles.active && batchDoubles.finalizeFailure) throw batchDoubles.finalizeFailure
         return actual.FinalizeChapterCommand.prototype.execute.call(this, params)
       }
     },
     RunFinalizePostProcessCommand: class extends actual.RunFinalizePostProcessCommand {
-      override execute = async (params: Parameters<actual.RunFinalizePostProcessCommand['execute']>[0]) => {
+      override execute = async (params: CommandExecuteParams) => {
         if (batchDoubles.active && batchDoubles.repairFailure) throw batchDoubles.repairFailure
         return actual.RunFinalizePostProcessCommand.prototype.execute.call(this, params)
       }
@@ -273,27 +275,17 @@ describe('ROOT_BUDGET_EXHAUSTED 独立谓词与重试规则', () => {
     ])
     expect(isTerminalProviderFailure('ROOT_BUDGET_EXHAUSTED')).toBe(false)
 
-    const isRootBudgetExhaustedFailure = (generationContract as Record<string, unknown>).isRootBudgetExhaustedFailure as
-      | ((code: unknown) => boolean)
-      | undefined
-    const isNonRetryableGenerationFailure = (generationContract as Record<string, unknown>).isNonRetryableGenerationFailure as
-      | ((code: unknown) => boolean)
-      | undefined
+    expect(isRootBudgetExhaustedFailure('ROOT_BUDGET_EXHAUSTED')).toBe(true)
+    expect(isRootBudgetExhaustedFailure('GENERATION_PROVIDER_AUTH_FAILED')).toBe(false)
+    expect(isRootBudgetExhaustedFailure('GENERATION_CONTEXT_LENGTH_EXCEEDED')).toBe(false)
+    expect(isRootBudgetExhaustedFailure(undefined)).toBe(false)
 
-    expect(typeof isRootBudgetExhaustedFailure).toBe('function')
-    expect(typeof isNonRetryableGenerationFailure).toBe('function')
-
-    expect(isRootBudgetExhaustedFailure!('ROOT_BUDGET_EXHAUSTED')).toBe(true)
-    expect(isRootBudgetExhaustedFailure!('GENERATION_PROVIDER_AUTH_FAILED')).toBe(false)
-    expect(isRootBudgetExhaustedFailure!('GENERATION_CONTEXT_LENGTH_EXCEEDED')).toBe(false)
-    expect(isRootBudgetExhaustedFailure!(undefined)).toBe(false)
-
-    expect(isNonRetryableGenerationFailure!('ROOT_BUDGET_EXHAUSTED')).toBe(true)
-    expect(isNonRetryableGenerationFailure!('GENERATION_CONTEXT_LENGTH_EXCEEDED')).toBe(true)
-    expect(isNonRetryableGenerationFailure!('GENERATION_PROVIDER_AUTH_FAILED')).toBe(true)
-    expect(isNonRetryableGenerationFailure!('GENERATION_PROVIDER_FAILED')).toBe(false)
-    expect(isNonRetryableGenerationFailure!('NETWORK_ERROR')).toBe(false)
-    expect(isNonRetryableGenerationFailure!('GENERATION_STORAGE_FAILED')).toBe(false)
+    expect(isNonRetryableGenerationFailure('ROOT_BUDGET_EXHAUSTED')).toBe(true)
+    expect(isNonRetryableGenerationFailure('GENERATION_CONTEXT_LENGTH_EXCEEDED')).toBe(true)
+    expect(isNonRetryableGenerationFailure('GENERATION_PROVIDER_AUTH_FAILED')).toBe(true)
+    expect(isNonRetryableGenerationFailure('GENERATION_PROVIDER_FAILED')).toBe(false)
+    expect(isNonRetryableGenerationFailure('NETWORK_ERROR')).toBe(false)
+    expect(isNonRetryableGenerationFailure('GENERATION_STORAGE_FAILED')).toBe(false)
   })
 
   it('定稿后处理 withRetry 遇 ROOT_BUDGET_EXHAUSTED 不自动重试，且 planFinalizationRetry 标记不可重试', async () => {
@@ -601,9 +593,9 @@ describe('batch-chapter-workflow 写稿与自动定稿双阶段 ROOT_BUDGET_EXHA
   }
 
   it.each([
-    { locale: 'zh-CN' as const, blockedExpected: '单次运行预算上限', forbiddenDismiss: '不再恢复', forbiddenHour: '1 小时' },
-    { locale: 'en-US' as const, blockedExpected: 'single-run budget limit', forbiddenDismiss: 'Dismiss', forbiddenHour: '1 hour' },
-    { locale: 'ja-JP' as const, blockedExpected: '1回の実行上限', forbiddenDismiss: '復元を見送る', forbiddenHour: '1時間' },
+    { locale: 'zh-CN' as const, blockedExpected: '已完成章节已保存，这一批额度用完了', forbiddenDismiss: '不再恢复', forbiddenHour: '1 小时' },
+    { locale: 'en-US' as const, blockedExpected: 'Completed chapters are saved; this batch reached its limit', forbiddenDismiss: 'Dismiss', forbiddenHour: '1 hour' },
+    { locale: 'ja-JP' as const, blockedExpected: '完了した章は保存済みです', forbiddenDismiss: '復元を見送る', forbiddenHour: '1時間' },
   ])('writeBatchDraft 遇已封禁根 ROOT_BUDGET_EXHAUSTED（$locale）时显示专属提示且不引导不存在的不再恢复按钮', async ({ locale, blockedExpected, forbiddenDismiss, forbiddenHour }) => {
     stubBatchIpc()
     stubDraftCommand()
@@ -627,7 +619,7 @@ describe('batch-chapter-workflow 写稿与自动定稿双阶段 ROOT_BUDGET_EXHA
     }))
 
     const run = useWorkflowStore.getState().history[0]!
-    const message = shownFailure(run, locale)
+    const message = failureText(shown(locale), run.failure)
     expect(run.status).toBe('failed')
     expect(run.failure?.code).toBe('ROOT_BUDGET_EXHAUSTED')
     expect(message).toContain(blockedExpected)
@@ -691,7 +683,7 @@ describe('batch-chapter-workflow 写稿与自动定稿双阶段 ROOT_BUDGET_EXHA
     if (expectDismiss) {
       expect(message).toBe('这一批的额度用完了。请点「不再恢复」，重新开批。')
     } else {
-      expect(message).toContain('单次运行预算上限')
+      expect(message).toBe('已完成章节已保存，这一批额度用完了。请为剩余章节重新开批。')
       expect(message).not.toContain('不再恢复')
     }
   })
@@ -734,7 +726,7 @@ describe('batch-chapter-workflow 写稿与自动定稿双阶段 ROOT_BUDGET_EXHA
     const message = shownFailure(run, 'zh-CN')
     expect(run.status).toBe('failed')
     expect(run.failure?.code).toBe('ROOT_BUDGET_EXHAUSTED')
-    expect(message).toContain('单次运行预算上限')
+    expect(message).toBe('已完成章节已保存，这一批额度用完了。请为剩余章节重新开批。')
     expect(message).not.toContain('不再恢复')
   })
 })

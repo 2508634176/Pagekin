@@ -5,7 +5,8 @@ import type { FinalizationGenerationSlot, FinalizationGenerationRecovery } from 
 import { FINALIZATION_CONTENT_FILTERED } from '../shared/finalization-step-error'
 import type { FinalizedCharacterArtifact } from '../shared/finalized-character-generation'
 import type { MainGenerationRunHandle } from './generation/generation-runtime'
-import { isTerminalProviderFailure, throwIfTerminalProviderFailure } from './generation/generation-harness'
+import { isNonRetryableGenerationFailure, isRootBudgetExhaustedFailure } from '../shared/generation-contract'
+import { throwIfTerminalProviderFailure } from './generation/generation-harness'
 
 export async function runFinalizationGeneration(options: {
   session: ProjectSessionContext
@@ -52,7 +53,7 @@ export async function runFinalizationGeneration(options: {
     if (recovery.effect) return recovery.effect
     if (recovery.sourceStatus !== 'current' || recovery.view.status === 'cancelled') throw new Error('FINALIZATION_GENERATION_SOURCE_CHANGED')
     const latestFailure = recovery.latestAttempt?.failureCode
-    if (isTerminalProviderFailure(latestFailure)) throw new Error(latestFailure)
+    if (isNonRetryableGenerationFailure(latestFailure)) throw new Error(latestFailure)
     if (recovery.latestAttempt?.finishReason === 'content_filter') throw new Error(FINALIZATION_CONTENT_FILTERED)
     let candidates = recovery.view.candidates ?? recovery.view.artifacts
     let candidate = candidates.at(-1)
@@ -68,6 +69,7 @@ export async function runFinalizationGeneration(options: {
       recovery.view = receipt.run
       if (options.cancelled()) { await cancel(); throw new Error('GENERATION_WORKFLOW_CANCELLED') }
       throwIfTerminalProviderFailure(receipt.outcome.receipt)
+      if (isRootBudgetExhaustedFailure(receipt.outcome.receipt.failureCode)) throw new Error(receipt.outcome.receipt.failureCode)
       if (receipt.outcome.finishReason === 'content_filter') throw new Error(FINALIZATION_CONTENT_FILTERED)
       if (receipt.outcome.status !== 'completed' || receipt.outcome.finishReason !== 'stop') throw new Error('FINALIZATION_GENERATION_INCOMPLETE')
       candidates = receipt.run.candidates ?? receipt.run.artifacts
