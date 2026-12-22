@@ -289,6 +289,7 @@ export const jaJP = {
   'error.writingSkillUrlBranchUnsupported': 'GitHub アドレスのブランチに使えない文字があります。アドレスを確認してください。',
   'error.writingSkillUrlPathUnsupported': 'GitHub アドレスのパスに使えない文字があります。アドレスを確認してください。',
   'error.generationFinalizationRecoveryUnavailable': 'このステップの生成記録が変更されたため、もう一度は生成されませんでした。',
+  'error.characterIdentityManifestInvalid': '人物は保存していません。生成した登場人物一覧に無効な項目があります。もう一度生成してください。',
   'error.characterProposalAlreadyDecided': 'この提案は処理済みです。更新して最新の状態を確認してください。',
   'error.characterRosterChanged': '保存されていません。登場人物一覧が変更されました。更新してお試しください。',
   'error.characterRosterNotReady': 'まだ反映できません。先に「登場人物一覧」の案内に対応してください。',

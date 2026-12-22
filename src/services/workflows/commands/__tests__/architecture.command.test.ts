@@ -2349,8 +2349,8 @@ describe('GenerateCharactersCommand structured roster seam', () => {
     expect(domainIpcChannels(invoke)).not.toContain('db:character-roster-commit')
   })
 
-  it('rejects non-finite, boolean, and null age values without echoing their content', async () => {
-    for (const invalidAge of [Number.NaN, Number.POSITIVE_INFINITY, true, null]) {
+  it('rejects boolean, object, and array age values without echoing their content', async () => {
+    for (const invalidAge of [true, { value: 18 }, [18]]) {
       const invalid = JSON.parse(detailResponses(rosterEntries)[0]) as { entries: Array<Record<string, unknown>> }
       invalid.entries[0].age = invalidAge
       const generateStream = createResponseStream([JSON.stringify(manifestFor(rosterEntries)), JSON.stringify(invalid)])
@@ -2379,9 +2379,9 @@ describe('GenerateCharactersCommand structured roster seam', () => {
     }
   })
 
-  it('rejects mixed, empty, and null state list scalars without echoing their content', async () => {
+  it('rejects mixed and non-string state list scalars without echoing their content', async () => {
     for (const field of ['keyItems', 'recentEvents'] as const) {
-      for (const invalidValue of [['有效项', 7], [], null]) {
+      for (const invalidValue of [['有效项', 7], 7, true]) {
         const invalid = JSON.parse(detailResponses(rosterEntries)[0]) as { entries: Array<Record<string, unknown>> }
         const state = invalid.entries[0].currentState as Record<string, unknown>
         state[field] = invalidValue

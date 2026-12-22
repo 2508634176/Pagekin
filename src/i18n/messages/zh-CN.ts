@@ -289,6 +289,7 @@ export const zhCN = {
   'error.writingSkillUrlBranchUnsupported': 'GitHub 地址里的分支有不支持的字符，请检查地址。',
   'error.writingSkillUrlPathUnsupported': 'GitHub 地址里的路径有不支持的字符，请检查地址。',
   'error.generationFinalizationRecoveryUnavailable': '这一步的生成记录已变化，本次没有重新生成。',
+  'error.characterIdentityManifestInvalid': '没有保存角色。生成的角色名单含无效字段，请重新生成。',
   'error.characterProposalAlreadyDecided': '这批提议已经处理过，请刷新看最新状态。',
   'error.characterRosterChanged': '没有保存，角色名单刚被改过。请刷新再试。',
   'error.characterRosterNotReady': '还不能采用，请先处理角色名单上的提示。',

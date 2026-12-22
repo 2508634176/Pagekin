@@ -72,7 +72,7 @@ keyItems 可为非空字符串或非空字符串数组；recentEvents 可为非�
 ${context}
 
 【身份清单合同】
-只输出 {"slots":[...]}，角色数量不少于 ${minimum}，不设上限；作者设定里点名的人物必须全部列入。每项必须含 slotId、name、role、narrativeDuty、relations；relations 每项含 targetSlotId、relation。slotId 与 targetSlotId 必须是 JSON 字符串；slotId/name 必须唯一，role 仅 protagonist/antagonist/supporting/minor，且至少一个 protagonist；关系只能引用本清单其他 slotId。`,
+只输出 {"slots":[...]}，角色数量不少于 ${minimum}，不设上限；作者设定里点名的人物必须全部列入。每项必须含 slotId、name、role、narrativeDuty、relations；relations 每项含 targetSlotId、relation。slotId 与 targetSlotId 必须是 JSON 字符串；slotId/name 必须唯一，role 仅 protagonist/antagonist/supporting/minor，且至少一个 protagonist；关系只能引用本清单其他 slotId。每项仅允许以上 5 个字段，禁止在 slots 对象内添加示例之外的额外占位键。`,
     detailTask: input => `【角色详情上下文】
 ${input.context}
 
@@ -105,7 +105,7 @@ Do not output relationships, schemaVersion, a rendered character map, explanatio
 ${context}
 
 [Identity manifest contract]
-Output {"slots":[...]} only, with at least ${minimum} characters and no upper limit; include every character the author names in the settings. Every item must contain slotId, name, role, narrativeDuty, and relations; every relation must contain targetSlotId and relation. slotId and targetSlotId must be JSON strings; slotId and name must be unique. role must be protagonist, antagonist, supporting, or minor, with at least one protagonist. Relationships may reference only another slotId in this manifest.`,
+Output {"slots":[...]} only, with at least ${minimum} characters and no upper limit; include every character the author names in the settings. Every item must contain slotId, name, role, narrativeDuty, and relations; every relation must contain targetSlotId and relation. slotId and targetSlotId must be JSON strings; slotId and name must be unique. role must be protagonist, antagonist, supporting, or minor, with at least one protagonist. Relationships may reference only another slotId in this manifest. Each item may contain only those five keys; do not add extra placeholder keys or unlisted fields inside any slot object.`,
     detailTask: input => `[Character-detail context]
 ${input.context}
 

@@ -49,7 +49,7 @@ import {
   isGeneratedGlobalGuidanceValid,
   mergeExpandedNovelConfig,
 } from '../novel-config-expansion'
-import { authorError, catalogNote, errorCodeOf, failureText, reasonOf, writtenNote, titledFallback } from '../../../i18n/app-errors'
+import { authorError, catalogNote, errorCodeOf, failureOr, failureText, reasonOf, writtenNote, titledFallback } from '../../../i18n/app-errors'
 import { AuthorError, authorOwned, failureCode, note, type AuthorNote, type Failure, type FailureCode } from '../../../shared/failure'
 import type { ErrorDisplayLocale } from '../../../i18n/types'
 import { pluralEn } from '../../../shared/plural-en'
@@ -1054,7 +1054,10 @@ export class GenerateCharactersCommand extends BaseWorkflowCommand<string> {
       manifest = decodeCharacterIdentityManifest(manifestRaw)
     } catch (error) {
       const because = reasonOf(error)
-      throw authorError(context.interfaceLocale, { note: note('生成的角色名单无效，没有保存角色。请重新生成。', 'The generated cast list was invalid, so no characters were saved. Generate again.', '生成した登場人物一覧が無効なため、保存していません。もう一度生成してください。'), ...(because ? { because } : {}) }, { cause: error })
+      throw authorError(context.interfaceLocale, failureOr(
+        note('生成的角色名单无效，没有保存角色。请重新生成。', 'The generated cast list was invalid, so no characters were saved. Generate again.', '生成した登場人物一覧が無効なため、保存していません。もう一度生成してください。'),
+        because,
+      ), { cause: error })
     }
     this.assertNotCancelled(context)
     assertArchitectureProjectSessionCurrent(projectSession, context)
@@ -1131,7 +1134,7 @@ export class GenerateCharactersCommand extends BaseWorkflowCommand<string> {
       },
       inputKey: slot => slot.slotId,
       outputKey: entry => entry.slotId,
-      decode: decodeCharacterDetails,
+      decode: content => decodeCharacterDetails(content, 2, writingLanguage),
       validateItem: (entry) => {
         const basicError = validateCharacterDetail(entry)
         if (basicError) return basicError

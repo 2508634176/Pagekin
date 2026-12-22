@@ -4,6 +4,7 @@ import { StructuredContractDiagnostic } from './structured-contract-diagnostic'
 import { CHARACTER_ROLES } from './character-role'
 import type { CharacterProposalItem } from './character-proposal'
 import { parseJsonOrUndefined } from './ignore-failure'
+import { DEFAULT_WRITING_LANGUAGE, type WritingLanguage } from './writing-language'
 
 export interface CharacterProposalArtifact { artifactId: string; text: string }
 export type ArchitectureDerivationVersion = 1 | 2
@@ -13,16 +14,18 @@ function uniqueKeys(keys: readonly string[]): void {
   if (keys.some(key => !key.trim()) || new Set(keys).size !== keys.length) throw new Error('CHARACTER_PROPOSAL_KEYS_INVALID')
 }
 
-export function parseArchitectureCharacterProposal(input: {
-  manifest: CharacterProposalArtifact; details: readonly CharacterProposalArtifact[]
-}, version: ArchitectureDerivationVersion = 2): ParsedProposal[] {
+export function parseArchitectureCharacterProposal(
+  input: { manifest: CharacterProposalArtifact; details: readonly CharacterProposalArtifact[] },
+  version: ArchitectureDerivationVersion = 2,
+  writingLanguage: WritingLanguage = DEFAULT_WRITING_LANGUAGE,
+): ParsedProposal[] {
   uniqueKeys([input.manifest.artifactId, ...input.details.map(item => item.artifactId)])
   const slots = decodeCharacterIdentityManifest(input.manifest.text)
   const byId = new Map(slots.map(slot => [slot.slotId, slot]))
   const records = input.details.flatMap(artifact => {
     const root = JSON.parse(extractSingleCompleteJsonObject(artifact.text)) as Record<string, unknown>
     if (Object.keys(root).some(key => key !== 'entries')) throw new Error('CHARACTER_PROPOSAL_ENVELOPE_INVALID')
-    const decoded = decodeCharacterDetails(artifact.text, version)
+    const decoded = decodeCharacterDetails(artifact.text, version, writingLanguage)
     if (!decoded.length) throw new Error('CHARACTER_PROPOSAL_EMPTY_DETAILS')
     return decoded.map((entry, index) => {
       const invalid = validateCharacterDetail(entry, version)
@@ -146,16 +149,20 @@ export function extractSingleCompleteJsonObject(content: string, excludeArrayRoo
   throw new Error('AI 返回未包含一个完整 JSON 对象')
 }
 
+const CHARACTER_IDENTITY_SLOT_KEYS = new Set(['slotId', 'name', 'role', 'narrativeDuty', 'relations'])
+
 // i18n-exempt: architecture.command 经 reasonOf 忽略未标记的普通 Error
 export function decodeCharacterIdentityManifest(content: string): CharacterIdentitySlot[] {
   const parsed = JSON.parse(extractSingleCompleteJsonObject(content)) as { slots?: unknown }
   if (!Array.isArray(parsed.slots)) throw new Error('角色身份清单缺少 slots')
-  if (Object.keys(parsed).some(key => key !== 'slots')) throw new Error('角色身份清单包含未知字段')
+  if (Object.keys(parsed).some(key => key !== 'slots')) throw new Error('CHARACTER_IDENTITY_MANIFEST_INVALID')
   if (parsed.slots.length < MIN_CHARACTER_SLOTS) throw new Error(`角色身份清单至少要有 ${MIN_CHARACTER_SLOTS} 个角色`)
   const slots = parsed.slots.map((candidate, index) => {
     if (!isRecord(candidate)) throw new Error(`角色身份清单第 ${index + 1} 项无效`)
-    if (Object.keys(candidate).some(key => !['slotId', 'name', 'role', 'narrativeDuty', 'relations'].includes(key))) {
-      throw new Error(`角色身份清单第 ${index + 1} 项包含未知字段`)
+    for (const [key, value] of Object.entries(candidate)) {
+      if (CHARACTER_IDENTITY_SLOT_KEYS.has(key)) continue
+      if (value === '' || value === null || value === undefined) continue
+      throw new Error('CHARACTER_IDENTITY_MANIFEST_INVALID')
     }
     const relations = candidate.relations
     if (!Array.isArray(relations)) throw new Error(`角色身份清单第 ${index + 1} 项缺少关系列表`)
@@ -347,39 +354,88 @@ export function parseMaterialExtraction(content: string): MaterialExtraction[] {
 }
 
 
+const EMPTY_DETAIL_FALLBACK: Readonly<Record<WritingLanguage, string>> = {
+  'zh-CN': '无',
+  'en-US': 'none',
+}
+
+function isEmptyDetailItem(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === 'string' && value.trim().length === 0)
+}
+
+function isEmptyDetailValue(value: unknown): boolean {
+  if (isEmptyDetailItem(value)) return true
+  return Array.isArray(value) && (value.length === 0 || value.every(isEmptyDetailItem))
+}
+
+function normalizeDetailListField(
+  value: unknown,
+  separator: string,
+  version: ArchitectureDerivationVersion,
+  fallback: string,
+): unknown {
+  if (version === 1) return normalizeDetailStringList(value, separator)
+  if (typeof value === 'string') return value.trim() || fallback
+  if (value === null || value === undefined) return fallback
+  if (!Array.isArray(value)) return value
+  const normalized: string[] = []
+  for (const item of value) {
+    if (isEmptyDetailItem(item)) continue
+    if (typeof item !== 'string') return value
+    normalized.push(item.trim())
+  }
+  return normalized.length > 0 ? normalized.join(separator) : fallback
+}
+
 // i18n-exempt: 调用方 catch 后改走重建或给出按语言的说明，不显示这条原文
-export function decodeCharacterDetails(content: string, version: ArchitectureDerivationVersion = 2): CharacterDetailOutput[] {
+export function decodeCharacterDetails(
+  content: string,
+  version: ArchitectureDerivationVersion = 2,
+  writingLanguage: WritingLanguage = DEFAULT_WRITING_LANGUAGE,
+): CharacterDetailOutput[] {
   const parsed = JSON.parse(extractSingleCompleteJsonObject(content)) as { entries?: unknown }
   if (!Array.isArray(parsed.entries)) throw new Error('角色详情响应缺少 entries')
+  const fallback = EMPTY_DETAIL_FALLBACK[writingLanguage]
   return parsed.entries.map((candidate) => {
     if (!isRecord(candidate)) return candidate as unknown as CharacterDetailOutput
     const age = candidate.age
-    const normalizedCandidate = { ...candidate }
+    const normalizedCandidate: Record<string, unknown> = { ...candidate }
+    if (version === 2 && isEmptyDetailValue(candidate.gender)) {
+      normalizedCandidate.gender = fallback
+    }
+    if (typeof age === 'number' && Number.isFinite(age)) {
+      normalizedCandidate.age = String(age)
+    } else if (version === 2 && isEmptyDetailValue(age)) {
+      normalizedCandidate.age = fallback
+    }
     for (const field of CHARACTER_DETAIL_DESCRIPTION_FIELDS) {
-      normalizedCandidate[field] = normalizeBoundedDetailText(
-        candidate[field],
-        version === 1 ? CHARACTER_DETAIL_DESCRIPTION_MAX_CHARS : undefined,
-      )
+      normalizedCandidate[field] = version === 2 && isEmptyDetailValue(candidate[field])
+        ? fallback
+        : normalizeBoundedDetailText(
+            candidate[field],
+            version === 1 ? CHARACTER_DETAIL_DESCRIPTION_MAX_CHARS : undefined,
+          )
     }
     let currentState: unknown = candidate.currentState
     if (isRecord(candidate.currentState)) {
       const normalizedState: Record<string, unknown> = {
         ...candidate.currentState,
-        keyItems: normalizeDetailStringList(candidate.currentState.keyItems, '、'),
-        recentEvents: normalizeDetailStringList(candidate.currentState.recentEvents, '；'),
+        keyItems: normalizeDetailListField(candidate.currentState.keyItems, '、', version, fallback),
+        recentEvents: normalizeDetailListField(candidate.currentState.recentEvents, '；', version, fallback),
         updatedAtChapter: 0,
       }
       for (const field of CHARACTER_STATE_TEXT_FIELDS) {
-        normalizedState[field] = normalizeBoundedDetailText(
-          normalizedState[field],
-          version === 1 ? CHARACTER_STATE_TEXT_MAX_CHARS : undefined,
-        )
+        normalizedState[field] = version === 2 && isEmptyDetailValue(normalizedState[field])
+          ? fallback
+          : normalizeBoundedDetailText(
+              normalizedState[field],
+              version === 1 ? CHARACTER_STATE_TEXT_MAX_CHARS : undefined,
+            )
       }
       currentState = normalizedState
     }
     return {
       ...normalizedCandidate,
-      ...(typeof age === 'number' && Number.isFinite(age) ? { age: String(age) } : {}),
       currentState,
     } as unknown as CharacterDetailOutput
   })
