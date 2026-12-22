@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatResourceUri, parseResourceUri, resourceWriteAllowed } from '../../shared/project-paths'
 import type { RevisionSkippedNote } from '../../shared/paragraph-revision'
 import { useProjectStore } from '../../stores/project-store'
-import { registerEditorExitSaveHandler, useEditorStore } from '../../stores/editor-store'
+import { registerEditorExitSaveHandler, useEditorStore, type EditorTab } from '../../stores/editor-store'
 import { useWorkflowStore, workflowResourceKey, type WorkflowDefinition, type WorkflowRun } from '../../stores/workflow-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { navigate } from '../../stores/navigation/navigation-intents'
@@ -144,6 +144,48 @@ interface DraftTarget {
   projectKey: string
 }
 
+export interface DraftTabIdentity {
+  tabId: string
+  projectKey: string
+  projectSessionLease: string | undefined
+  filePath: string
+}
+
+export function isMatchingDraftTab(
+  tab: Pick<EditorTab, 'id' | 'projectKey' | 'projectSessionLease' | 'filePath' | 'draftId'> | undefined,
+  meta: Pick<DraftMeta, 'id'> | null,
+  identity: DraftTabIdentity,
+): boolean {
+  if (!tab || !meta || !identity.projectSessionLease) return false
+  const resource = parseResourceUri(identity.filePath)
+  return tab.id === identity.tabId
+    && sameProjectPathKey(tab.projectKey, identity.projectKey)
+    && tab.projectSessionLease === identity.projectSessionLease
+    && tab.filePath === identity.filePath
+    && resource?.kind === 'draft'
+    && resource.id === meta.id
+    && tab.draftId !== undefined
+    && tab.draftId === meta.id
+}
+
+function workingDraftStatus(status: DraftStatus | undefined): DraftStatus {
+  return status && !DRAFT_STATUS_INFO[status].readOnly ? status : 'draft'
+}
+
+export function resolveEffectiveDraftStatus(
+  tab: Pick<EditorTab, 'id' | 'projectKey' | 'projectSessionLease' | 'filePath' | 'draftId' | 'draftStatus' | 'dirty' | 'finalizationConflict'> | undefined,
+  meta: Pick<DraftMeta, 'id' | 'status'> | null,
+  identity: DraftTabIdentity,
+): DraftStatus {
+  const resource = parseResourceUri(identity.filePath)
+  const currentMeta = meta && resource?.kind === 'draft' && resource.id === meta.id ? meta : null
+  if (isMatchingDraftTab(tab, currentMeta, identity) && currentMeta && DRAFT_STATUS_INFO[currentMeta.status].readOnly) {
+    return !tab?.finalizationConflict && !tab?.dirty ? currentMeta.status : workingDraftStatus(tab?.draftStatus)
+  }
+  if (tab?.finalizationConflict) return workingDraftStatus(tab.draftStatus)
+  return tab?.draftStatus ?? currentMeta?.status ?? 'draft'
+}
+
 export function useDraftActions({ tabId, filePath, content, projectKey }: DraftTarget) {
   const [meta, setMeta] = useState<DraftMeta | null>(null)
   const editorTab = useEditorStore(
@@ -152,7 +194,6 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
   const currentProject = useProjectStore(s => s.currentProject)
   const text = useLocaleStore(s => s.text)
   const projectMatches = currentProject?.path === projectKey
-  const tabDraftStatus = editorTab?.draftStatus
   const [pendingRevisions, setPendingRevisions] = useState<RevisionMeta[]>([])
   const [reviews, setReviews] = useState<ReviewMeta[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -184,6 +225,27 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
       if (cancelled || !isProjectSessionCurrent(projectSession)) return
       const bp = Array.isArray(bps) ? bps.find((b: unknown) => (b as { chapterNumber?: number }).chapterNumber === m.chapterNumber) : null
       setMeta({ ...m, chapterTitle: bp ? (bp as { title?: string }).title : undefined, createdAt: m.updatedAt ?? m.createdAt })
+      const identity: DraftTabIdentity = {
+        tabId,
+        projectKey,
+        projectSessionLease: projectSession.leaseId,
+        filePath,
+      }
+      const liveTab = useEditorStore.getState().tabs.find(
+        tab => tab.id === tabId && sameProjectPathKey(tab.projectKey, projectKey),
+      )
+      if (isMatchingDraftTab(liveTab, m, identity)) {
+        const nextStatus = resolveEffectiveDraftStatus(liveTab, m, identity)
+        if (DRAFT_STATUS_INFO[nextStatus].readOnly && liveTab?.draftStatus !== nextStatus) {
+          useEditorStore.setState(state => ({
+            tabs: state.tabs.map(tab => isMatchingDraftTab(tab, m, identity)
+              && resolveEffectiveDraftStatus(tab, m, identity) === nextStatus
+              && tab.draftStatus !== nextStatus
+              ? { ...tab, draftStatus: nextStatus }
+              : tab),
+          }))
+        }
+      }
       const [pending, versionReviews] = await Promise.all([
         ipc.invoke('db:revision-get-pending', m.id, projectKey),
         ipc.invoke('db:review-list', m.id, projectKey),
@@ -198,13 +260,26 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     return () => {
       cancelled = true
     }
-  }, [currentProject, filePath, projectKey, reloadKey])
+  }, [currentProject, filePath, projectKey, reloadKey, tabId])
 
-  useEffect(() => globalEventBus.on('WORKFLOW_COMPLETE', ({ projectSession }) => {
-    if (sameProjectSessionContext(projectSession, captureProjectSession(useProjectStore.getState().currentProject))) reload()
-  }), [reload])
+  useEffect(() => {
+    const refreshIfCurrent = ({ projectSession }: { projectSession: NonNullable<ReturnType<typeof captureProjectSession>> }) => {
+      if (sameProjectSessionContext(projectSession, captureProjectSession(useProjectStore.getState().currentProject))) reload()
+    }
+    const offWorkflow = globalEventBus.on('WORKFLOW_COMPLETE', refreshIfCurrent)
+    const offFinalize = globalEventBus.on('FINALIZE_COMPLETE', refreshIfCurrent)
+    return () => {
+      offWorkflow()
+      offFinalize()
+    }
+  }, [reload])
 
-  const status: DraftStatus = tabDraftStatus ?? meta?.status ?? 'draft'
+  const status = resolveEffectiveDraftStatus(editorTab, meta, {
+    tabId,
+    projectKey,
+    projectSessionLease: currentProject?.sessionLease,
+    filePath,
+  })
   const isReadonly = DRAFT_STATUS_INFO[status].readOnly || !resourceWriteAllowed(filePath)
 
   const activeRuns = useWorkflowStore(s => s.activeRuns)

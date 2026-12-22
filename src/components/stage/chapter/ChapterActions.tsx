@@ -232,7 +232,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const reopening = editable && isOpenReopenDraft(meta)
   const preview = useReplacementImpactPreview(meta.id, tab.content ?? '', ask === 'finalize' && reopening)
   const openReopenDraft = useDraftStore(s => stage === 'final' ? s.draftsByChapter[chapterNumber]?.find(isOpenReopenDraft) : undefined)
-  const olderDraft = useDraftStore(s => editable && !reopening && (s.draftsByChapter[chapterNumber]?.some(candidate => candidate.status === 'finalized') ?? false))
+  const olderDraft = useDraftStore(s => editable && !reopening && (s.draftsByChapter[chapterNumber]?.some(candidate => candidate.id !== meta.id && candidate.status === 'finalized') ?? false))
   const finalizeLocked = !draft.canFinalize || olderDraft || switching
   const retitle = useChapterRetitle({ chapterNumber, projectKey, body: tab.content ?? '', draft })
   const recoveryPending = useHasRecoveryCandidate(chapterNumber, projectKey)

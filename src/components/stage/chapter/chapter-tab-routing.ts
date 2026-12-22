@@ -106,6 +106,31 @@ async function showDraft(filePath: string, chapterNumber: number, session: Proje
   }
 }
 
+function chapterNumberOfTab(tab: EditorTab): number | undefined {
+  if (tab.chapterNumber !== undefined) return tab.chapterNumber
+  if (!tab.filePath) return undefined
+  return Object.values(useDraftStore.getState().draftsByChapter).flat().find(draft => draftResourceUri(draft.id) === tab.filePath)?.chapterNumber
+}
+
+export function convergeChapterPlanTab(activeId: string, chapterNumber: number, projectPath: string): void {
+  const state = useEditorStore.getState()
+  const active = state.tabs.find(tab => tab.id === activeId)
+  if (!active) return
+  const planId = chapterPlanTabId(chapterNumber, projectPath)
+  const planIndex = state.tabs.findIndex(tab => tab.id === planId)
+  if (planIndex < 0) return
+  const oldTab = state.tabs[planIndex]
+  if (oldTab.id === activeId || oldTab.dirty || oldTab.finalizationConflict || oldTab.pinned) return
+  useEditorStore.getState().closeTab(planId)
+  useEditorStore.setState(current => {
+    const tab = current.tabs.find(candidate => candidate.id === activeId)
+    if (!tab) return current
+    const rest = current.tabs.filter(candidate => candidate !== tab)
+    rest.splice(Math.min(planIndex, rest.length), 0, tab)
+    return { tabs: rest, activeTabId: activeId }
+  })
+}
+
 export function installChapterTabRouting(): () => void {
   let handling = false
   return useEditorStore.subscribe((state, previous) => {
@@ -138,13 +163,11 @@ export function installChapterTabRouting(): () => void {
 
     const isNewDraft = active.type === 'chapter' && target?.kind === 'draft' && !previous.tabs.some(tab => tab.id === active.id)
     if (!isNewDraft) return
-    const chapterNumber = active.chapterNumber ?? Object.values(useDraftStore.getState().draftsByChapter).flat().find(draft => draftResourceUri(draft.id) === active.filePath)?.chapterNumber
+    const chapterNumber = chapterNumberOfTab(active)
     if (chapterNumber === undefined) return
-    const planId = chapterPlanTabId(chapterNumber, session.projectPath)
-    if (!state.tabs.some(tab => tab.id === planId)) return
     handling = true
     try {
-      void swapChapterTab(planId, () => true)
+      convergeChapterPlanTab(active.id, chapterNumber, session.projectPath)
     } finally {
       handling = false
     }

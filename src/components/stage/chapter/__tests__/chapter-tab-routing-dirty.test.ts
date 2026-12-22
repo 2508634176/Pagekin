@@ -54,7 +54,7 @@ afterEach(() => {
 })
 
 describe('同章页签收敛与脏稿保护', () => {
-  it('同章旧草稿标签干净时，打开该章另一版本后收敛旧标签并保留原槽位', () => {
+  it('同章待写占位标签干净时，打开该章草稿后同步收敛占位标签并保留原槽位', () => {
     openChapterTab({
       name: '第 2 章 · 前置',
       chapterNumber: 2,
@@ -65,12 +65,8 @@ describe('同章页签收敛与脏稿保护', () => {
       dirty: false,
     })
     openChapterTab({
-      name: '第 3 章 · 旧版',
+      name: '第 3 章 · 待写',
       chapterNumber: 3,
-      draftId: 31,
-      draftStatus: 'finalized',
-      content: '第三章定稿',
-      savedContent: '第三章定稿',
       dirty: false,
     })
     openChapterTab({
@@ -84,12 +80,12 @@ describe('同章页签收敛与脏稿保护', () => {
     })
 
     openChapterTab({
-      name: '第 3 章 · 重开稿',
+      name: '第 3 章 · 首稿',
       chapterNumber: 3,
       draftId: 32,
       draftStatus: 'draft',
-      content: '第三章重开稿',
-      savedContent: '第三章重开稿',
+      content: '第三章首稿',
+      savedContent: '第三章首稿',
       dirty: false,
     })
 
@@ -97,7 +93,13 @@ describe('同章页签收敛与脏稿保护', () => {
     expect(useEditorStore.getState().activeTabId).toBe(useEditorStore.getState().tabs[1].id)
   })
 
-  it('同章旧草稿标签存在未保存修改（dirty=true）时，打开同章另一版本绝不静默关闭脏标签', () => {
+  it('同章占位标签或草稿标签存在未保存修改（dirty=true）时，打开该章草稿绝不静默关闭脏标签', async () => {
+    openChapterTab({
+      name: '第 3 章 · 待写',
+      chapterNumber: 3,
+      content: '待写草记',
+      dirty: true,
+    })
     openChapterTab({
       name: '第 3 章 · 重开稿',
       chapterNumber: 3,
@@ -107,8 +109,8 @@ describe('同章页签收敛与脏稿保护', () => {
       savedContent: '已保存正文',
       dirty: false,
     })
-    const dirtyTabId = useEditorStore.getState().activeTabId!
-    useEditorStore.getState().updateTabContent(dirtyTabId, '作者尚未保存的 500 字新内容')
+    const dirtyDraftTabId = useEditorStore.getState().activeTabId!
+    useEditorStore.getState().updateTabContent(dirtyDraftTabId, '作者尚未保存的 500 字新内容')
 
     openChapterTab({
       name: '第 3 章 · 原定稿',
@@ -119,13 +121,15 @@ describe('同章页签收敛与脏稿保护', () => {
       savedContent: '原定稿正文',
       dirty: false,
     })
+    await Promise.resolve()
 
     const tabs = useEditorStore.getState().tabs
-    expect(tabs.map(tab => tab.draftId)).toEqual([32, 31])
+    expect(tabs.some(tab => tab.filePath === undefined && tab.chapterNumber === 3 && tab.dirty === true)).toBe(true)
     expect(tabs.find(tab => tab.draftId === 32)).toMatchObject({
       dirty: true,
       content: '作者尚未保存的 500 字新内容',
     })
+    expect(tabs.some(tab => tab.draftId === 31)).toBe(true)
   })
 
   it('同章旧草稿标签存在 finalizationConflict 时，同样保留不关闭', () => {
