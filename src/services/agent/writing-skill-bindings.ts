@@ -166,11 +166,12 @@ export async function freezeWritingSkill(
 export async function freezeWritingSkillsSnapshot(
   projectSession: ProjectSessionContext,
   writingLanguage: WritingLanguage,
+  stages: readonly WritingSkillStage[] = WRITING_SKILL_STAGES,
 ): Promise<FrozenWritingSkillSnapshot> {
   await skillRegistry.loadAll()
   const { bindings } = await loadWritingSkillBindings(projectSession)
   const snapshot: Partial<Record<WritingSkillStage, FrozenWritingSkill>> = {}
-  for (const stage of WRITING_SKILL_STAGES) {
+  for (const stage of stages) {
     const skillId = bindings[stage]
     if (!skillId) continue
     const skill = requireBoundSkill(skillId)

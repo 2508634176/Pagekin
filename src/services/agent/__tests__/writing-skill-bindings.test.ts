@@ -62,6 +62,27 @@ describe('writing skill project bindings', () => {
     await expect(freezeWritingSkillsSnapshot(session, 'en-US')).rejects.toThrow(/missing-skill/)
   })
 
+  it('freezes only requested stages so unrelated broken stage bindings do not block planning', async () => {
+    invokeWithProjectSession
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce({
+        success: true,
+        content: JSON.stringify({
+          version: 1,
+          bindings: {
+            planning: 'builtin:long-form-continuity',
+            review: 'user:missing-review-skill',
+          },
+        }),
+      })
+
+    const { freezeWritingSkillsSnapshot } = await import('../writing-skill-bindings')
+    const snapshot = await freezeWritingSkillsSnapshot(session, 'zh-CN', ['planning'])
+    expect(snapshot.planning?.skillId).toBe('builtin:long-form-continuity')
+    expect(snapshot.review).toBeUndefined()
+    expect(Object.isFrozen(snapshot)).toBe(true)
+  })
+
   it('rejects a frozen snapshot whose selected skill is incompatible', async () => {
     invoke.mockResolvedValue([{
       name: 'unsafe-skill',

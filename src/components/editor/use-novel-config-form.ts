@@ -130,7 +130,7 @@ export function useNovelConfigForm(projectKey: string) {
       const { GenerateFieldCommand } = await import('../../services/workflows/commands/generate-field.command')
       if (!isProjectSessionCurrent(projectSession)) return
       const writingLanguage = resolveWritingLanguage(currentProject?.novelConfig.writingLanguage)
-      const writingSkills = await freezeWritingSkillsSnapshot(projectSession, writingLanguage)
+      const writingSkills = await freezeWritingSkillsSnapshot(projectSession, writingLanguage, ['planning'])
       if (!isProjectSessionCurrent(projectSession)) return
       const cmd = new GenerateFieldCommand(fieldKey)
       await cmd.execute({

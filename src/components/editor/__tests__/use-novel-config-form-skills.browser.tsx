@@ -157,6 +157,7 @@ describe('useNovelConfigForm single-field writing skill freezing (#1415)', () =>
     expect(freezeWritingSkillsSnapshot).toHaveBeenCalledWith(
       { projectId: projectA.id, projectPath: projectA.path, leaseId: projectA.sessionLease },
       'zh-CN',
+      ['planning'],
     )
     expect(executeFieldCommand).toHaveBeenCalledTimes(1)
     const [, params] = executeFieldCommand.mock.calls[0] as [string, CommandExecuteParams]

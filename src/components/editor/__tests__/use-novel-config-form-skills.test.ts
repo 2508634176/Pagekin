@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerationSession, GenerationTask } from '../../../services/generation/generation-harness'
 import { BaseWorkflowCommand, type CommandExecuteParams, type WorkflowGenerationRuntimeDependencies } from '../../../services/workflows/commands/base-command'
 import { GenerateFieldCommand } from '../../../services/workflows/commands/generate-field.command'
+import { freezeWritingSkillsSnapshot } from '../../../services/agent/writing-skill-bindings'
 import { useFakeModelStream, workflowRuntimeDependencies } from '../../../services/workflows/commands/__tests__/workflow-generation-runtime.fixture'
 import { useProjectStore } from '../../../stores/project-store'
 import { useLLMStore } from '../../../stores/llm-store'
@@ -207,7 +208,68 @@ describe('GenerateFieldCommand planning skill injection (#1415)', () => {
       step: {},
       context: baseContext(),
       callbacks: { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() },
-    })).rejects.toThrow()
+    })).rejects.toThrow(/^WRITING_SKILL_SNAPSHOT_REQUIRED$/u)
     expect(generateStream).not.toHaveBeenCalled()
+  })
+
+  it('does not let a broken review binding block single-field planning generation', async () => {
+    const projectSession = { projectId: 'project-a', projectPath: 'C:\\novels\\project-a', leaseId: 'lease-a' }
+    useProjectStore.setState({
+      currentProject: {
+        id: 'project-a',
+        name: '潮汐港',
+        path: 'C:\\novels\\project-a',
+        sessionLease: 'lease-a',
+        novelConfig: { genre: '悬疑', worldSetting: '', writingLanguage: 'zh-CN' },
+      } as never,
+      saveProject: vi.fn(async () => true),
+    })
+    vi.stubGlobal('window', {
+      aiNovelAPI: {
+        invoke: vi.fn(async (channel: string, targetPath?: string) => {
+          if (channel === 'prompt:load-global') return { templates: [], diagnostics: [] }
+          if (channel === 'skills:list-user') return []
+          if (channel === 'fs:check-exists') return typeof targetPath === 'string' && targetPath.endsWith('writing-skills.json')
+          if (channel === 'fs:read-file') {
+            return {
+              success: true,
+              content: JSON.stringify({
+                version: 1,
+                bindings: {
+                  planning: 'builtin:long-form-continuity',
+                  review: 'user:missing-review-skill',
+                },
+              }),
+            }
+          }
+          return { success: true }
+        }),
+      },
+    })
+    const observedPrompts: string[] = []
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({
+      generateStream: vi.fn<typeof originalGenerateStream>(async (messages, streamCallbacks) => {
+        observedPrompts.push(messages.map(message => message.content).join('\n'))
+        streamCallbacks.onDone?.('旧港以潮汐计时。', undefined, 'stop')
+        return 'field-planning-only-req'
+      }),
+    })
+
+    const writingSkills = await freezeWritingSkillsSnapshot(projectSession, 'zh-CN', ['planning'])
+    expect(writingSkills.planning?.skillId).toBe('builtin:long-form-continuity')
+    expect(writingSkills.review).toBeUndefined()
+
+    const callbacks: StepCallbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    const command = new GenerateFieldCommand('worldSetting', workflowRuntimeDependencies)
+    const reply = await command.execute({
+      step: {},
+      context: baseContext({ writingSkills }),
+      callbacks,
+    })
+
+    expect(reply).toBe('旧港以潮汐计时。')
+    expect(observedPrompts).toHaveLength(1)
+    expect(observedPrompts[0]).toContain('【补充写作 Skill：')
   })
 })
