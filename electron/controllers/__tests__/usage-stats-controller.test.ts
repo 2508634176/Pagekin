@@ -209,3 +209,17 @@ it('换成英文界面后不问，已经开着的也停记停发', async () => {
   expect(bodies).toHaveLength(1)
   expect(fs.readFileSync(statePath, 'utf8')).toBe(before)
 })
+
+it('重新注册控制器后，跨周关闭数据库不会触发旧监听重复发周报', async () => {
+  launch()
+  expect(await call('usage-stats:choose', true)).toEqual({ success: true })
+  await vi.waitFor(() => expect(bodies).toHaveLength(1), 10_000)
+  bodies = []
+  await settled()
+  launch()
+  await settled()
+  vi.setSystemTime(new Date(2026, 11, 22, 10))
+  closeProjectDatabase()
+  await settled()
+  expect(bodies.map(body => JSON.parse(body).kind)).toEqual(['weekly'])
+})
