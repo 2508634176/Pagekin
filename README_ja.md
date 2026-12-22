@@ -13,6 +13,15 @@
 <a href="https://github.com/EthanYoQ/Pagekin/releases/latest"><img src="https://img.shields.io/badge/%E7%84%A1%E6%96%99%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-Windows%20%7C%20macOS%20%7C%20Linux%EF%BC%88%E3%83%97%E3%83%AC%E3%83%93%E3%83%A5%E3%83%BC%EF%BC%89-2b4c8c?style=for-the-badge" alt="Windows 版、macOS 版、Linux 版（プレビュー）のインストーラーを無料ダウンロード" /></a>
 <a href="https://github.com/EthanYoQ/Pagekin"><img src="https://img.shields.io/github/stars/EthanYoQ/Pagekin?style=for-the-badge&logo=github&label=Star&color=e3a008" alt="GitHub で Pagekin に Star を付ける" /></a>
 
+<p>
+  <a href="https://trendshift.io/repositories/90923?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-90923" target="_blank" rel="noopener noreferrer">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/repositories/90923?theme=dark" />
+      <img src="https://trendshift.io/api/badge/repositories/90923" alt="EthanYoQ/Pagekin — GitHub Trending (TypeScript) デイリー 12 位 | Trendshift" width="250" height="55" />
+    </picture>
+  </a>
+</p>
+
 <sub>旧名は「AI 小说作家 / AI Novel Writer」。中国語名は「书童」で、昔の書生に付き添った少年の世話係を指します。</sub>
 
 </div>
