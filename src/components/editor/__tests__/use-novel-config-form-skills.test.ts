@@ -154,7 +154,7 @@ describe('GenerateFieldCommand planning skill injection (#1415)', () => {
     const observedPrompts: string[] = []
     useLLMStore.setState({ defaultModelId: 'model-1' })
     useFakeModelStream.setState({
-      generateStream: vi.fn(async (messages, streamCallbacks) => {
+      generateStream: vi.fn<typeof originalGenerateStream>(async (messages, streamCallbacks) => {
         observedPrompts.push(messages.map(message => message.content).join('\n'))
         streamCallbacks.onDone?.('旧港以潮汐计时。', undefined, 'stop')
         return 'field-skill-req'

@@ -536,39 +536,43 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
         if (agentInput && key === 'assistant_writing_identity') agentPrompt = { selected: selected?.toString('utf8') ?? builtin, builtin };
         if (input.importSlot || editorInlineInput || input.finalizationGenerationSlot) importPrompts[key] = JSON.parse(selected?.toString('utf8') ?? builtin);
     }
-    const bindingsBytes = observe(deps.projectStorageRoot, 'writing-skills.json', true);
-    const bindings = bindingsBytes ? JSON.parse(bindingsBytes.toString('utf8')) : { version: 1, bindings: {} };
-    if (bindings.version !== 1 || !bindings.bindings || typeof bindings.bindings !== 'object' || Array.isArray(bindings.bindings))
-        fail('GENERATION_SKILL_BINDINGS_INVALID');
     const skills: {
         stage: string;
         identity: string;
         hash: string;
     }[] = [];
-    for (const stage of input.skillStages) {
-        const id = bindings.bindings[stage];
-        if (id === undefined) {
-            skills.push({ stage, identity: 'unbound', hash: hash('') });
-            continue;
+    if (input.skillStages.length > 0) {
+        const bindingsBytes = observe(deps.projectStorageRoot, 'writing-skills.json', true);
+        const bindings = bindingsBytes ? JSON.parse(bindingsBytes.toString('utf8')) : { version: 1, bindings: {} };
+        if (bindings.version !== 1 || !bindings.bindings || typeof bindings.bindings !== 'object' || Array.isArray(bindings.bindings))
+            fail('GENERATION_SKILL_BINDINGS_INVALID');
+        for (const stage of input.skillStages) {
+            const id = bindings.bindings[stage];
+            if (id === undefined) {
+                skills.push({ stage, identity: 'unbound', hash: hash('') });
+                continue;
+            }
+            if (typeof id !== 'string' || !/^(builtin|user|project):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id))
+                fail('GENERATION_SKILL_ID_INVALID');
+            const [scope, name] = id.split(':');
+            if (name === '.' || name === '..')
+                fail('GENERATION_SKILL_ID_INVALID');
+            const text = scope === 'builtin'
+                ? deps.readBuiltinSkill?.(name, facts.language)
+                : observe(scope === 'project' ? deps.projectStorageRoot : deps.globalDataRoot, `skills/${name}/SKILL.md`, true)?.toString('utf8');
+            if (!text)
+                fail('GENERATION_SKILL_MISSING');
+            const bundle: InstalledWritingSkillBundle = scope === 'user'
+                ? readInstalledWritingSkillBundle(relative => observe(deps.globalDataRoot, `skills/${name}/${relative}`, true))
+                : { status: 'none' };
+            if (bundle.status === 'damaged')
+                fail('GENERATION_SKILL_BUNDLE_DAMAGED');
+            const inspected = inspectInstalledWritingSkill(text, bundle, name);
+            const bundled = bundle.status === 'intact' ? bundle.files.flatMap(file => [file.path, file.content]) : [];
+            if (scope !== 'builtin' && !inspected.compatible || !['bilingual', facts.language].includes(inspected.metadata.language))
+                fail('GENERATION_SKILL_INCOMPATIBLE');
+            skills.push({ stage, identity: id, hash: hash(bundled.length ? JSON.stringify([text, ...bundled]) : text) });
         }
-        if (typeof id !== 'string' || !/^(builtin|user|project):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id))
-            fail('GENERATION_SKILL_ID_INVALID');
-        const [scope, name] = id.split(':');
-        if (name === '.' || name === '..')
-            fail('GENERATION_SKILL_ID_INVALID');
-        const text = scope === 'builtin' ? deps.readBuiltinSkill?.(name, facts.language) : observe(scope === 'project' ? deps.projectStorageRoot : deps.globalDataRoot, `skills/${name}/SKILL.md`)!.toString('utf8');
-        if (!text)
-            fail('GENERATION_SKILL_MISSING');
-        const bundle: InstalledWritingSkillBundle = scope === 'user'
-            ? readInstalledWritingSkillBundle(relative => observe(deps.globalDataRoot, `skills/${name}/${relative}`, true))
-            : { status: 'none' };
-        if (bundle.status === 'damaged')
-            fail('GENERATION_SKILL_BUNDLE_DAMAGED');
-        const inspected = inspectInstalledWritingSkill(text, bundle, name);
-        const bundled = bundle.status === 'intact' ? bundle.files.flatMap(file => [file.path, file.content]) : [];
-        if (scope !== 'builtin' && !inspected.compatible || !['bilingual', facts.language].includes(inspected.metadata.language))
-            fail('GENERATION_SKILL_INCOMPATIBLE');
-        skills.push({ stage, identity: id, hash: hash(bundled.length ? JSON.stringify([text, ...bundled]) : text) });
     }
     for (const file of observed) {
         const now = readFile(file.root, file.relative, true);

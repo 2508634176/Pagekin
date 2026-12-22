@@ -53,6 +53,7 @@ function createContext(): WorkflowContext {
     },
     writingLanguage: 'zh-CN',
     uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'),
+    writingSkills: {},
     data: {
       novelConfigSummary: '类型: 玄幻',
       chapters: [

@@ -55,7 +55,7 @@ function arrangeOutlineRejectedAtChapter7(rejection: string, lastChapterDone = f
   const command = new GeneratePlotArchitectureCommand(['synopsis'], { expectedProjectPath: projectSession.projectPath, novelConfig }, undefined,
     { synopsisRange: { from: 6, to: 10 } })
   const context = { runId: 'architecture-run', projectPath: projectSession.projectPath, projectSession,
-    writingLanguage: 'zh-CN' as const, uiLocale: locale, interfaceLocale: shown(locale), data: {}, cancelled: false }
+    writingLanguage: 'zh-CN' as const, uiLocale: locale, interfaceLocale: shown(locale), writingSkills: {}, data: {}, cancelled: false }
   const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
   return { run: () => command.execute({ step: {}, context, callbacks }), execute, commit }
 }

@@ -134,6 +134,7 @@ function workflowContext(options: { generationModelId?: string } = {}): Workflow
     ...(options.generationModelId ? { generationModelId: options.generationModelId } : {}),
     writingLanguage: 'zh-CN',
     uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'),
+    writingSkills: {},
     data: {},
     cancelled: false,
   }

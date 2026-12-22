@@ -70,12 +70,6 @@ const originalWorkflow = useWorkflowStore.getState()
 
 let root: Root
 let container: HTMLDivElement
-let latestForm: ReturnType<typeof useNovelConfigForm>
-
-function FormHarness({ projectKey }: { projectKey: string }) {
-  latestForm = useNovelConfigForm(projectKey)
-  return null
-}
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -118,6 +112,25 @@ afterEach(async () => {
 })
 
 describe('useNovelConfigForm single-field writing skill freezing (#1415)', () => {
+  function FormHarness({ projectKey, pendingRef }: { projectKey: string; pendingRef: { current: Promise<void> | null } }) {
+    const form = useNovelConfigForm(projectKey)
+    return (
+      <>
+        <button data-field="worldSetting" onClick={() => { pendingRef.current = form.generateField('worldSetting') }}>worldSetting</button>
+        <button data-field="coreOutline" onClick={() => { pendingRef.current = form.generateField('coreOutline') }}>coreOutline</button>
+        <output data-role="generating">{form.generatingField ?? ''}</output>
+        <p data-role="error">{form.generateError ? `${form.generateError.field}:${form.generateError.message}` : ''}</p>
+      </>
+    )
+  }
+
+  const generatingText = () => container.querySelector('[data-role="generating"]')?.textContent ?? ''
+  const errorText = () => container.querySelector('[data-role="error"]')?.textContent ?? ''
+  const clickField = (field: 'worldSetting' | 'coreOutline') => {
+    const button = container.querySelector(`button[data-field="${field}"]`) as HTMLButtonElement
+    button.click()
+  }
+
   it('freezes writing skills before executing GenerateFieldCommand and passes the snapshot in context', async () => {
     const projectA = useProjectStore.getState().currentProject!
     const snapshot: FrozenWritingSkillSnapshot = Object.freeze({
@@ -133,10 +146,12 @@ describe('useNovelConfigForm single-field writing skill freezing (#1415)', () =>
     })
     freezeWritingSkillsSnapshot.mockResolvedValue(snapshot)
     executeFieldCommand.mockResolvedValue('生成的世界观')
+    const pendingRef = { current: null as Promise<void> | null }
 
-    await act(async () => root.render(<FormHarness projectKey={projectA.path} />))
+    await act(async () => root.render(<FormHarness projectKey={projectA.path} pendingRef={pendingRef} />))
     await act(async () => {
-      await latestForm.generateField('worldSetting')
+      clickField('worldSetting')
+      await pendingRef.current
     })
 
     expect(freezeWritingSkillsSnapshot).toHaveBeenCalledWith(
@@ -146,7 +161,7 @@ describe('useNovelConfigForm single-field writing skill freezing (#1415)', () =>
     expect(executeFieldCommand).toHaveBeenCalledTimes(1)
     const [, params] = executeFieldCommand.mock.calls[0] as [string, CommandExecuteParams]
     expect(params.context.writingSkills).toBe(snapshot)
-    expect(latestForm.generatingField).toBeNull()
+    expect(generatingText()).toBe('')
   })
 
   it('aborts after switching projects during skill freezing and clears generatingField without clobbering a new session', async () => {
@@ -158,14 +173,15 @@ describe('useNovelConfigForm single-field writing skill freezing (#1415)', () =>
       .mockReturnValueOnce(freezeA.promise)
       .mockReturnValueOnce(freezeB.promise)
     executeFieldCommand.mockResolvedValue('B 的核心大纲')
+    const pendingRef = { current: null as Promise<void> | null }
 
-    await act(async () => root.render(<FormHarness projectKey={projectA.path} />))
-    let runA!: Promise<void>
+    await act(async () => root.render(<FormHarness projectKey={projectA.path} pendingRef={pendingRef} />))
     await act(async () => {
-      runA = latestForm.generateField('worldSetting')
+      clickField('worldSetting')
       await Promise.resolve()
     })
-    expect(latestForm.generatingField).toBe('worldSetting')
+    const runA = pendingRef.current!
+    expect(generatingText()).toBe('worldSetting')
 
     await act(async () => {
       setActiveProjectSessionContext({
@@ -174,23 +190,23 @@ describe('useNovelConfigForm single-field writing skill freezing (#1415)', () =>
         leaseId: projectB.sessionLease!,
       })
       useProjectStore.setState({ currentProject: projectB })
-      root.render(<FormHarness projectKey={projectB.path} />)
+      root.render(<FormHarness projectKey={projectB.path} pendingRef={pendingRef} />)
     })
-    expect(latestForm.generatingField).toBeNull()
+    expect(generatingText()).toBe('')
 
-    let runB!: Promise<void>
     await act(async () => {
-      runB = latestForm.generateField('coreOutline')
+      clickField('coreOutline')
       await Promise.resolve()
     })
-    expect(latestForm.generatingField).toBe('coreOutline')
+    const runB = pendingRef.current!
+    expect(generatingText()).toBe('coreOutline')
 
     await act(async () => {
       freezeA.resolve(Object.freeze({}))
       await runA
     })
     expect(executeFieldCommand).not.toHaveBeenCalled()
-    expect(latestForm.generatingField).toBe('coreOutline')
+    expect(generatingText()).toBe('coreOutline')
 
     await act(async () => {
       freezeB.resolve(Object.freeze({}))
@@ -198,7 +214,7 @@ describe('useNovelConfigForm single-field writing skill freezing (#1415)', () =>
     })
     expect(executeFieldCommand).toHaveBeenCalledTimes(1)
     expect(executeFieldCommand.mock.calls[0]?.[0]).toBe('coreOutline')
-    expect(latestForm.generatingField).toBeNull()
+    expect(generatingText()).toBe('')
   })
 
   it('reports freeze failures in generateError and clears generatingField', async () => {
@@ -211,17 +227,17 @@ describe('useNovelConfigForm single-field writing skill freezing (#1415)', () =>
         { skillId: authorOwned('user:gone') },
       ),
     }))
+    const pendingRef = { current: null as Promise<void> | null }
 
-    await act(async () => root.render(<FormHarness projectKey={projectA.path} />))
+    await act(async () => root.render(<FormHarness projectKey={projectA.path} pendingRef={pendingRef} />))
     await act(async () => {
-      await latestForm.generateField('worldSetting')
+      clickField('worldSetting')
+      await pendingRef.current
     })
 
     expect(executeFieldCommand).not.toHaveBeenCalled()
-    expect(latestForm.generatingField).toBeNull()
-    expect(latestForm.generateError).toEqual({
-      field: 'worldSetting',
-      message: expect.stringContaining('user:gone'),
-    })
+    expect(generatingText()).toBe('')
+    expect(errorText()).toContain('worldSetting:')
+    expect(errorText()).toContain('user:gone')
   })
 })
