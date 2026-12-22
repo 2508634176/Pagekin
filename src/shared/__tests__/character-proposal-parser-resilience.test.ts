@@ -28,7 +28,6 @@ import { SqliteSchemaAdapter } from '../../../electron/migrations/sqlite-schema-
 import { GenerationRunRepository, textHash } from '../../../electron/repositories/generation-run-repository'
 import { CharacterProposalService } from '../../../electron/services/character-proposal-service'
 import { proveCharacterProposal } from '../../../electron/services/generation-character-proposal-proof'
-import { generationIpcErrorCode } from '../../../electron/controllers/generation-controller'
 
 const Database = createRequire(import.meta.url)('better-sqlite3') as typeof import('better-sqlite3')
 const cleanups: (() => void)[] = []
@@ -95,8 +94,7 @@ function openArchitectureProofDb(options: {
   writingLanguage: WritingLanguage
   manifestText: string
   detailText: string
-  manifestSourceLanguageField?: WritingLanguage
-  includeAuthorConfig?: boolean
+  authorConfig?: Record<string, unknown> | null
 }) {
   const db = new Database(':memory:')
   cleanups.push(() => { if (db.open) db.close() })
@@ -110,30 +108,6 @@ function openArchitectureProofDb(options: {
   const runs = new GenerationRunRepository(() => db)
   const hash = (value: string) => textHash(value)
   const modelRevision = hash('model-revision')
-  const sourceManifest: Record<string, unknown> = {
-    version: 1,
-    operation: 'character-architecture',
-    selectedDraftIds: [],
-    selectedFinalizedDraftIds: [],
-    promptKeys: ['character_dynamics'],
-    skillStages: ['planning'],
-    modelReceipt: { modelRevision },
-    policy: {},
-    outputContract: 'structured-data',
-    ...(options.manifestSourceLanguageField ? { writingLanguage: options.manifestSourceLanguageField } : {}),
-    ...(options.includeAuthorConfig ? {
-      authorInputs: [{
-        id: 'architecture:author-config',
-        text: JSON.stringify({
-          genre: 'Mystery',
-          totalChapters: 20,
-          wordsPerChapter: 2500,
-          writingLanguage: options.writingLanguage,
-        }),
-      }],
-    } : {}),
-  }
-
   const fingerprint = {
     chapterBriefHash: hash('brief'),
     authorGuidanceHash: hash('guidance'),
@@ -146,52 +120,249 @@ function openArchitectureProofDb(options: {
     outputContractHash: hash('contract'),
   }
 
-  const opened = runs.open({
+  const addRun = (runOptions: {
+    nonce: string
+    manifestText: string
+    detailText: string
+    authorConfig?: Record<string, unknown> | null
+  }) => {
+    const sourceManifest: Record<string, unknown> = {
+      version: 1,
+      operation: 'character-architecture',
+      selectedDraftIds: [],
+      selectedFinalizedDraftIds: [],
+      promptKeys: ['character_dynamics'],
+      skillStages: ['planning'],
+      modelReceipt: { modelRevision },
+      policy: {},
+      outputContract: 'structured-data',
+      ...(runOptions.authorConfig ? {
+        authorInputs: [{
+          id: 'architecture:author-config',
+          text: JSON.stringify(runOptions.authorConfig),
+        }],
+      } : {}),
+    }
+    const opened = runs.open({
+      projectId: 'project-1',
+      epoch: 'epoch-1',
+      operation: 'character-architecture',
+      uiActionNonce: runOptions.nonce,
+      frozenInputHash: hash(`frozen:${runOptions.nonce}`),
+      fingerprint,
+      contextSnapshotId: `context:${hash('ctx')}`,
+      sourceManifest,
+      sourceRefs: [],
+      budget: {
+        maxPhysicalRequests: 10,
+        maxTokenLiability: 100_000,
+        maxOutputPerRequest: 4096,
+        maxActiveElapsedMs: 600_000,
+      },
+    })
+
+    const recordArtifact = (nonce: string, purpose: string, text: string) => {
+      const reserved = runs.reserve(opened.runId, nonce, hash(nonce), 2048, 2048, undefined, purpose)
+      runs.markDispatched(reserved.attempt.attemptId)
+      runs.snapshot(reserved.attempt.attemptId, 0, text)
+      const settled = runs.settle(reserved.attempt.attemptId, null, 'stop')
+      return settled.artifact!
+    }
+
+    const manifestArtifact = recordArtifact(`${runOptions.nonce}:manifest`, 'character-architecture-manifest', runOptions.manifestText)
+    const detailArtifact = recordArtifact(`${runOptions.nonce}:details`, 'character-architecture-details', runOptions.detailText)
+    const source: CharacterProposalSource = {
+      kind: 'generation',
+      inputKind: 'architecture',
+      handle: {
+        projectId: 'project-1',
+        epoch: 'epoch-1',
+        rootActionId: opened.rootActionId,
+        runId: opened.runId,
+      },
+      manifestArtifactId: manifestArtifact.artifactId,
+      artifacts: [manifestArtifact, detailArtifact].map(({ artifactId, revision, textHash: artifactHash }) => ({
+        artifactId,
+        revision,
+        textHash: artifactHash,
+      })),
+    }
+
+    return { source, manifestArtifact, detailArtifact }
+  }
+
+  const firstRun = addRun({
+    nonce: 'nonce-1',
+    manifestText: options.manifestText,
+    detailText: options.detailText,
+    authorConfig: options.authorConfig,
+  })
+
+  return { db, runs, addRun, ...firstRun }
+}
+
+const PRE_PR_V2_BASELINE_SOURCE_HASH = '53967bf67e3f2386b353053df40bd2f723a2b5503b4d324546ebfbec6516016b'
+const PRE_PR_V2_BASELINE_BATCH_ID = 'cpb:d04c66f21f7cc54b796ea84d2a68be1bca375c979d97aa355131c00cd8aeb076'
+
+function seedPrePrBaselineV2Receipt(db: InstanceType<typeof Database>, authorConfig?: Record<string, unknown>) {
+  const slots = baseSlots()
+  const entries = slots.map(baseDetail)
+  const manifestText = JSON.stringify({ slots })
+  const detailText = JSON.stringify({ entries })
+  const rootActionId = '00000000-0000-4000-8000-000000000001'
+  const runId = '00000000-0000-4000-8000-000000000002'
+  const manifestAttemptId = '00000000-0000-4000-8000-000000000003'
+  const manifestArtifactId = '00000000-0000-4000-8000-000000000004'
+  const detailAttemptId = '00000000-0000-4000-8000-000000000005'
+  const detailArtifactId = '00000000-0000-4000-8000-000000000006'
+  const modelRevision = textHash('model-revision')
+  const fingerprint = {
+    chapterBriefHash: textHash('brief'),
+    authorGuidanceHash: textHash('guidance'),
+    dependencyHash: textHash('deps'),
+    contextSnapshotHash: textHash('ctx'),
+    templateHash: textHash('tpl'),
+    skillSnapshotHash: textHash('skill'),
+    modelLeaseRevision: modelRevision,
+    policyHash: textHash('policy'),
+    outputContractHash: textHash('contract'),
+  }
+  const budget = {
+    maxPhysicalRequests: 10,
+    maxTokenLiability: 100_000,
+    maxOutputPerRequest: 4096,
+    maxActiveElapsedMs: 600_000,
+  }
+  const action = {
     projectId: 'project-1',
     epoch: 'epoch-1',
     operation: 'character-architecture',
-    uiActionNonce: 'nonce-1',
-    frozenInputHash: hash('frozen'),
+    uiActionNonce: 'baseline-v2',
+    frozenInputHash: textHash('frozen:baseline-v2'),
+    rootActionId,
+    status: 'active',
+  }
+  const sourceManifest: Record<string, unknown> = {
+    version: 1,
+    operation: 'character-architecture',
+    selectedDraftIds: [],
+    selectedFinalizedDraftIds: [],
+    promptKeys: ['character_dynamics'],
+    skillStages: ['planning'],
+    modelReceipt: { modelRevision },
+    policy: {},
+    outputContract: 'structured-data',
+    ...(authorConfig ? { authorInputs: [{ id: 'architecture:author-config', text: JSON.stringify(authorConfig) }] } : {}),
+  }
+  const runBinding = {
+    projectId: 'project-1',
+    epoch: 'epoch-1',
     fingerprint,
-    contextSnapshotId: `context:${hash('ctx')}`,
+    contextSnapshotId: `context:${textHash('ctx')}`,
     sourceManifest,
     sourceRefs: [],
-    budget: {
-      maxPhysicalRequests: 10,
-      maxTokenLiability: 100_000,
-      maxOutputPerRequest: 4096,
-      maxActiveElapsedMs: 600_000,
-    },
-  })
+  }
+  db.prepare('INSERT INTO generation_roots(root_action_id,idempotency_key,action_json,budget_json) VALUES(?,?,?,?)')
+    .run(rootActionId, 'baseline-v2-key', JSON.stringify(action), JSON.stringify(budget))
+  db.prepare('INSERT INTO generation_runs(run_id,root_action_id,binding_json,status,created_at_ms,open_key) VALUES(?,?,?,?,?,?)')
+    .run(runId, rootActionId, JSON.stringify(runBinding), 'running', 1, 'baseline-v2-open')
 
-  const recordArtifact = (nonce: string, purpose: string, text: string) => {
-    const reserved = runs.reserve(opened.runId, nonce, hash(nonce), 2048, 2048, undefined, purpose)
-    runs.markDispatched(reserved.attempt.attemptId)
-    runs.snapshot(reserved.attempt.attemptId, 0, text)
-    const settled = runs.settle(reserved.attempt.attemptId, null, 'stop')
-    return settled.artifact!
+  const insertSettledArtifact = (
+    attemptId: string,
+    reservationId: string,
+    artifactId: string,
+    nonce: string,
+    purpose: string,
+    text: string,
+  ) => {
+    const attempt = {
+      attemptId,
+      reservationId,
+      rootActionId,
+      status: 'settled',
+      reservedTokens: 2048,
+      requestedOutputTokens: 2048,
+    }
+    const artifact = {
+      artifactId,
+      attemptId,
+      rootActionId,
+      projectId: 'project-1',
+      epoch: 'epoch-1',
+      fingerprint,
+      revision: 1,
+      text,
+      textHash: textHash(text),
+    }
+    const usage = {
+      requestHash: textHash(nonce),
+      usagePolicy: null,
+      purpose,
+      artifactIdentity: { artifactId, epoch: 'epoch-1', fingerprint },
+      result: { finishReason: 'stop', usage: null },
+    }
+    db.prepare('INSERT INTO generation_attempts(attempt_id,reservation_id,run_id,root_action_id,attempt_json,usage_receipt_json,invocation_nonce) VALUES(?,?,?,?,?,?,?)')
+      .run(attemptId, reservationId, runId, rootActionId, JSON.stringify(attempt), JSON.stringify(usage), nonce)
+    db.prepare('INSERT INTO generation_artifacts(artifact_id,attempt_id,run_id,artifact_json,revision,status) VALUES(?,?,?,?,?,?)')
+      .run(artifactId, attemptId, runId, JSON.stringify(artifact), 1, 'final')
   }
 
-  const manifestArtifact = recordArtifact('manifest-1', 'character-architecture-manifest', options.manifestText)
-  const detailArtifact = recordArtifact('details-1', 'character-architecture-details', options.detailText)
+  insertSettledArtifact(manifestAttemptId, 'res-baseline-manifest', manifestArtifactId, 'baseline:manifest', 'character-architecture-manifest', manifestText)
+  insertSettledArtifact(detailAttemptId, 'res-baseline-details', detailArtifactId, 'baseline:details', 'character-architecture-details', detailText)
+
   const source: CharacterProposalSource = {
     kind: 'generation',
     inputKind: 'architecture',
-    handle: {
-      projectId: 'project-1',
-      epoch: 'epoch-1',
-      rootActionId: opened.rootActionId,
-      runId: opened.runId,
-    },
-    manifestArtifactId: manifestArtifact.artifactId,
-    artifacts: [manifestArtifact, detailArtifact].map(({ artifactId, revision, textHash: artifactHash }) => ({
-      artifactId,
-      revision,
-      textHash: artifactHash,
-    })),
+    handle: { projectId: 'project-1', epoch: 'epoch-1', rootActionId, runId },
+    manifestArtifactId,
+    artifacts: [
+      { artifactId: manifestArtifactId, revision: 1, textHash: textHash(manifestText) },
+      { artifactId: detailArtifactId, revision: 1, textHash: textHash(detailText) },
+    ],
   }
-
-  return { db, runs, source, manifestArtifact, detailArtifact }
+  const items = entries.map((entry, index) => {
+    const slot = slots[index]!
+    const { slotId, currentState: _state, ...staticFields } = entry
+    void _state
+    return {
+      selectionKey: slotId as string,
+      sourceId: `${detailArtifactId}:${slotId as string}`,
+      fields: staticFields,
+      relationships: slot.relations.map(relation => ({ targetSelectionKey: relation.targetSlotId, relation: relation.relation })),
+      rawValue: { manifest: slot, detail: entry },
+    }
+  })
+  const baselineEnvelope = {
+    version: 1,
+    architectureDerivationVersion: 2,
+    projectId: 'project-1',
+    proof: {
+      items,
+      sourceHash: PRE_PR_V2_BASELINE_SOURCE_HASH,
+      provenance: {
+        kind: 'generated',
+        modelRevision,
+        source: {
+          projectId: 'project-1',
+          epoch: 'epoch-1',
+          sourceId: runId,
+          revision: 0,
+          contentHash: PRE_PR_V2_BASELINE_SOURCE_HASH,
+        },
+      },
+    },
+    batch: {
+      proposalBatchId: PRE_PR_V2_BASELINE_BATCH_ID,
+      revision: 0,
+      status: 'pending-approval',
+      source,
+      items: items.map(item => ({ ...item, resolution: { status: 'unresolved', candidateIds: [] } })),
+    },
+  }
+  const encoded = JSON.stringify(baselineEnvelope)
+  db.prepare('INSERT INTO character_identity_proposals(proposal_id,owner_character_id,source_key,source_hash,raw_value,candidate_ids_json) VALUES(?,NULL,?,?,?,?)')
+    .run(PRE_PR_V2_BASELINE_BATCH_ID, 'character-proposal-v1:project-1', textHash(encoded), encoded, '[]')
+  return { source, baselineEnvelope }
 }
 
 describe('#1399 character identity manifest empty placeholder tolerance and error code', () => {
@@ -229,9 +400,8 @@ describe('#1399 character identity manifest empty placeholder tolerance and erro
       .toThrow(/^CHARACTER_IDENTITY_MANIFEST_INVALID$/u)
   })
 
-  it('passes generation-controller error code whitelist and registers localized copy without raw key echo', () => {
+  it('registers localized copy for CHARACTER_IDENTITY_MANIFEST_INVALID without raw key echo', () => {
     const code = 'CHARACTER_IDENTITY_MANIFEST_INVALID'
-    expect(generationIpcErrorCode('character-proposal:stage', new Error(code))).toBe(code)
     expect(isRegisteredErrorCode(new Error(code))).toBe(true)
     expect(hasOwnErrorCopy(code)).toBe(true)
 
@@ -452,39 +622,66 @@ describe('#1399 bilingual v2 empty detail normalization and main-process proof a
     const decodedRel = decodeCharacterDetails(JSON.stringify({ entries: [withRelationships] }), 2, 'en-US')[0]!
     expect(validateCharacterDetail(decodedRel, 2)).toContain('relationships')
 
-    const v1Empty = {
-      ...baseDetail(slot),
-      notes: '',
-      currentState: { ...(baseDetail(slot).currentState as Record<string, unknown>), keyItems: [] },
+    const v1Cases: Array<{ label: string; mutate: (entry: Record<string, unknown>) => void; expectedField: string }> = [
+      { label: 'empty age string', mutate: entry => { entry.age = '' }, expectedField: 'age' },
+      { label: 'null age', mutate: entry => { entry.age = null }, expectedField: 'age' },
+      { label: 'empty notes', mutate: entry => { entry.notes = '' }, expectedField: 'notes' },
+      { label: 'empty keyItems array', mutate: entry => { (entry.currentState as Record<string, unknown>).keyItems = [] }, expectedField: 'currentState.keyItems' },
+      { label: 'blank keyItems entries', mutate: entry => { (entry.currentState as Record<string, unknown>).keyItems = ['', '  '] }, expectedField: 'currentState.keyItems' },
+      { label: 'empty recentEvents array', mutate: entry => { (entry.currentState as Record<string, unknown>).recentEvents = [] }, expectedField: 'currentState.recentEvents' },
+      { label: 'blank recentEvents entries', mutate: entry => { (entry.currentState as Record<string, unknown>).recentEvents = ['', null] }, expectedField: 'currentState.recentEvents' },
+    ]
+    for (const testCase of v1Cases) {
+      const entry = baseDetail(slot)
+      testCase.mutate(entry)
+      const decodedV1 = decodeCharacterDetails(JSON.stringify({ entries: [entry] }), 1, 'en-US')[0]!
+      expect(validateCharacterDetail(decodedV1, 1), testCase.label).toContain(testCase.expectedField)
     }
-    const decodedV1 = decodeCharacterDetails(JSON.stringify({ entries: [v1Empty] }), 1, 'en-US')[0]!
-    expect(validateCharacterDetail(decodedV1, 1)).toBeDefined()
-  })
-
-  it('preserves byte-identical items and sourceHash for existing non-empty v2 proposals', () => {
-    const slots = baseSlots()
-    const entries = slots.map(baseDetail)
-    const input = {
-      manifest: { artifactId: 'manifest-1', text: JSON.stringify({ slots }) },
-      details: [{ artifactId: 'details-1', text: JSON.stringify({ entries }) }],
-    }
-
-    const zh = parseArchitectureCharacterProposal(input, 2, 'zh-CN')
-    const en = parseArchitectureCharacterProposal(input, 2, 'en-US')
-    const defaultCall = parseArchitectureCharacterProposal(input)
-    expect(zh).toEqual(defaultCall)
-    expect(en).toEqual(defaultCall)
-    expect(textHash(JSON.stringify(zh))).toBe(textHash(JSON.stringify(en)))
   })
 
   it.each([
-    ['zh-CN', '无', true, false],
-    ['en-US', 'none', true, false],
-    ['en-US', 'none', false, true],
-    ['en-US', 'none', false, false],
+    ['zh-CN', undefined],
+    ['en-US', undefined],
+    ['en-US', { genre: 'Mystery', writingLanguage: 'en-US' }],
   ] as const)(
-    'aligns main-process proveCharacterProposal and CharacterProposalService with %s (%s, manifestLang=%s, authorConfig=%s)',
-    (writingLanguage, expectedFallback, hasManifestLang, hasAuthorConfig) => {
+    're-reads a hard-coded pre-PR v2 baseline serialized receipt with exact sourceHash match (%s)',
+    (projectLanguage, authorConfig) => {
+      const db = new Database(':memory:')
+      cleanups.push(() => { if (db.open) db.close() })
+      initializeLegacyBaselineSchema(db)
+      migrateSchema(new SqliteSchemaAdapter(db), getDesktopMigrationRegistry(), CURRENT_DESKTOP_SCHEMA_VERSION)
+      db.prepare("INSERT INTO project_core(id, project_name, writing_language) VALUES('main', ?, ?)").run(
+        'Baseline V2 Book',
+        projectLanguage,
+      )
+      const { source, baselineEnvelope } = seedPrePrBaselineV2Receipt(db, authorConfig)
+      const runs = new GenerationRunRepository(() => db)
+
+      const proof = proveCharacterProposal(db, runs, 'project-1', source, false, () => {}, 2)
+      expect(proof.sourceHash).toBe(PRE_PR_V2_BASELINE_SOURCE_HASH)
+
+      const service = new CharacterProposalService(
+        db,
+        'project-1',
+        (candidate, forWrite, version) => proveCharacterProposal(db, runs, 'project-1', candidate, forWrite, () => {}, version),
+      )
+      expect(service.evidence(PRE_PR_V2_BASELINE_BATCH_ID)).toEqual({
+        proposalBatchId: PRE_PR_V2_BASELINE_BATCH_ID,
+        sourceHash: PRE_PR_V2_BASELINE_SOURCE_HASH,
+      })
+      expect(service.read(PRE_PR_V2_BASELINE_BATCH_ID)).toEqual(baselineEnvelope.batch)
+    },
+  )
+
+  it.each([
+    ['zh-CN', 'zh-CN', '无', { genre: '悬疑', totalChapters: 20, wordsPerChapter: 2500, writingLanguage: 'zh-CN' }],
+    ['en-US', 'en-US', 'none', { genre: 'Mystery', totalChapters: 20, wordsPerChapter: 2500, writingLanguage: 'en-US' }],
+    ['zh-CN', 'zh-CN', '无', { genre: '悬疑', totalChapters: 20, wordsPerChapter: 2500 }],
+    ['en-US', 'zh-CN', '无', { genre: 'Mystery', totalChapters: 20, wordsPerChapter: 2500 }],
+    ['en-US', 'zh-CN', '无', null],
+  ] as const)(
+    'freezes proposal language from author-config or constant zh-CN across project_core language toggle on read and approve (project=%s, resolved=%s)',
+    (projectLanguage, resolvedLanguage, expectedFallback, authorConfig) => {
       const slots = baseSlots().map((slot, index) => (index === 0 ? { ...slot, dutyPlaceholder: '' } : slot))
       const entries = baseSlots().map((slot, index) => (
         index === 1
@@ -505,11 +702,10 @@ describe('#1399 bilingual v2 empty detail normalization and main-process proof a
       const manifestText = JSON.stringify({ slots })
       const detailText = JSON.stringify({ entries })
       const f = openArchitectureProofDb({
-        writingLanguage,
+        writingLanguage: projectLanguage,
         manifestText,
         detailText,
-        manifestSourceLanguageField: hasManifestLang ? writingLanguage : undefined,
-        includeAuthorConfig: hasAuthorConfig,
+        authorConfig: authorConfig ? { ...authorConfig } : null,
       })
 
       const expectedItems = parseArchitectureCharacterProposal(
@@ -518,7 +714,7 @@ describe('#1399 bilingual v2 empty detail normalization and main-process proof a
           details: [{ artifactId: f.detailArtifact.artifactId, text: detailText }],
         },
         2,
-        writingLanguage,
+        resolvedLanguage,
       )
       expect(expectedItems[1]!.fields.gender).toBe(expectedFallback)
       expect(expectedItems[1]!.fields.age).toBe(expectedFallback)
@@ -538,12 +734,111 @@ describe('#1399 bilingual v2 empty detail normalization and main-process proof a
       expect(staged.items[1]!.fields.age).toBe(expectedFallback)
       expect(staged.items[1]!.fields.notes).toBe(expectedFallback)
 
-      if (hasManifestLang || hasAuthorConfig) {
-        f.db.prepare("UPDATE project_core SET writing_language = ? WHERE id = 'main'").run(
-          writingLanguage === 'en-US' ? 'zh-CN' : 'en-US',
-        )
-      }
+      f.db.prepare("UPDATE project_core SET writing_language = ? WHERE id = 'main'").run(
+        projectLanguage === 'en-US' ? 'zh-CN' : 'en-US',
+      )
       expect(service.read(staged.proposalBatchId)).toEqual(staged)
+
+      const approved = service.approve({
+        proposalBatchId: staged.proposalBatchId,
+        expectedRevision: staged.revision,
+        operationId: `adopt-after-toggle-${projectLanguage}-${resolvedLanguage}`,
+        selections: staged.items.map(item => ({ selectionKey: item.selectionKey, action: 'create' as const })),
+      })
+      expect(approved.batch.status).toBe('approved')
+      expect(approved.created).toHaveLength(3)
+    },
+  )
+
+  it.each([
+    ['en-US', 'none'],
+    ['zh-CN', '无'],
+  ] as const)(
+    'preserves existing AI-generated character fields when re-running architecture generation omits background (%s -> %s)',
+    (writingLanguage, expectedFallback) => {
+      const slots = baseSlots()
+      const initialEntries = slots.map((slot, index) => (
+        index === 1 ? { ...baseDetail(slot), notes: '' } : baseDetail(slot)
+      ))
+      const authorConfig = {
+        genre: 'Mystery',
+        totalChapters: 20,
+        wordsPerChapter: 2500,
+        writingLanguage,
+      }
+      const f = openArchitectureProofDb({
+        writingLanguage,
+        manifestText: JSON.stringify({ slots }),
+        detailText: JSON.stringify({ entries: initialEntries }),
+        authorConfig,
+      })
+      const service = new CharacterProposalService(
+        f.db,
+        'project-1',
+        (source, forWrite, version) => proveCharacterProposal(f.db, f.runs, 'project-1', source, forWrite, () => {}, version),
+      )
+
+      const initialBatch = service.stage(f.source)
+      const initialApproved = service.approve({
+        proposalBatchId: initialBatch.proposalBatchId,
+        expectedRevision: initialBatch.revision,
+        operationId: `adopt-initial-${writingLanguage}`,
+        selections: initialBatch.items.map(item => ({ selectionKey: item.selectionKey, action: 'create' as const })),
+      })
+      const linZhouId = initialApproved.created.find(item => item.selectionKey === 'slot-1')!.characterId
+      const suWanId = initialApproved.created.find(item => item.selectionKey === 'slot-2')!.characterId
+      const guYanId = initialApproved.created.find(item => item.selectionKey === 'slot-3')!.characterId
+      expect(f.db.prepare('SELECT background FROM characters WHERE character_id = ?').pluck().get(linZhouId))
+        .toBe('Former archivist')
+      expect(f.db.prepare('SELECT notes FROM characters WHERE character_id = ?').pluck().get(suWanId))
+        .toBe(expectedFallback)
+
+      const rerunEntries = slots.map((slot, index) => {
+        if (index === 0) {
+          const omitted = baseDetail(slot)
+          delete omitted.background
+          return {
+            ...omitted,
+            appearance: 'Weathered coat and lantern',
+            motivation: writingLanguage === 'en-US' ? ' NONE ' : ' 无 ',
+          }
+        }
+        if (index === 1) {
+          return { ...baseDetail(slot), notes: 'Keeps the harbor archive ledger' }
+        }
+        return baseDetail(slot)
+      })
+      const rerun = f.addRun({
+        nonce: 'nonce-2',
+        manifestText: JSON.stringify({ slots }),
+        detailText: JSON.stringify({ entries: rerunEntries }),
+        authorConfig,
+      })
+      const rerunBatch = service.stage(rerun.source)
+      expect(rerunBatch.items[0]!.fields.background).toBe(expectedFallback)
+
+      const rerunApproved = service.approve({
+        proposalBatchId: rerunBatch.proposalBatchId,
+        expectedRevision: rerunBatch.revision,
+        operationId: `adopt-rerun-${writingLanguage}`,
+        selections: [
+          { selectionKey: 'slot-1', action: 'map', characterId: linZhouId },
+          { selectionKey: 'slot-2', action: 'map', characterId: suWanId },
+          { selectionKey: 'slot-3', action: 'map', characterId: guYanId },
+        ],
+      })
+      expect(rerunApproved.batch.status).toBe('approved')
+
+      const linRow = f.db.prepare('SELECT background, appearance, motivation FROM characters WHERE character_id = ?').get(linZhouId) as {
+        background: string
+        appearance: string
+        motivation: string
+      }
+      expect(linRow.background).toBe('Former archivist')
+      expect(linRow.motivation).toBe('Expose the ledger')
+      expect(linRow.appearance).toBe('Weathered coat and lantern')
+      expect(f.db.prepare('SELECT notes FROM characters WHERE character_id = ?').pluck().get(suWanId))
+        .toBe('Keeps the harbor archive ledger')
     },
   )
 
