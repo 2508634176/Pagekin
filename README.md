@@ -13,6 +13,15 @@
 <a href="https://github.com/EthanYoQ/Pagekin/releases/latest"><img src="https://img.shields.io/badge/%E5%85%8D%E8%B4%B9%E4%B8%8B%E8%BD%BD-Windows%20%7C%20macOS%20%7C%20Linux%EF%BC%88%E9%A2%84%E8%A7%88%EF%BC%89-2b4c8c?style=for-the-badge" alt="免费下载 Windows、macOS 与 Linux（预览）安装包" /></a>
 <a href="https://github.com/EthanYoQ/Pagekin"><img src="https://img.shields.io/github/stars/EthanYoQ/Pagekin?style=for-the-badge&logo=github&label=Star&color=e3a008" alt="在 GitHub 上 Star 书童 Pagekin" /></a>
 
+<p>
+  <a href="https://trendshift.io/repositories/90923?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-90923" target="_blank" rel="noopener noreferrer">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/repositories/90923?theme=dark" />
+      <img src="https://trendshift.io/api/badge/repositories/90923" alt="EthanYoQ/Pagekin — GitHub Trending (TypeScript) #12 日榜 | Trendshift" width="250" height="55" />
+    </picture>
+  </a>
+</p>
+
 <sub>原名「AI 小说作家 / AI Novel Writer」</sub>
 
 </div>

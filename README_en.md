@@ -13,6 +13,15 @@ Free · Windows / macOS / Linux (preview) · Your books stay on your computer ·
 <a href="https://github.com/EthanYoQ/Pagekin/releases/latest"><img src="https://img.shields.io/badge/Free%20download-Windows%20%7C%20macOS%20%7C%20Linux%20(preview)-2b4c8c?style=for-the-badge" alt="Free download for Windows, macOS, and Linux (preview)" /></a>
 <a href="https://github.com/EthanYoQ/Pagekin"><img src="https://img.shields.io/github/stars/EthanYoQ/Pagekin?style=for-the-badge&logo=github&label=Star&color=e3a008" alt="Star Pagekin on GitHub" /></a>
 
+<p>
+  <a href="https://trendshift.io/repositories/90923?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-90923" target="_blank" rel="noopener noreferrer">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/repositories/90923?theme=dark" />
+      <img src="https://trendshift.io/api/badge/repositories/90923" alt="EthanYoQ/Pagekin — GitHub Trending (TypeScript) #12 Repository of the Day | Trendshift" width="250" height="55" />
+    </picture>
+  </a>
+</p>
+
 <sub>Formerly “AI Novel Writer”. Chinese name: 书童, “the scholar’s page”.</sub>
 
 </div>
