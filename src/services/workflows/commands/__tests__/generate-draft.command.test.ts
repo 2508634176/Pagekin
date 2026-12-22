@@ -5475,7 +5475,7 @@ ${headingPrefix}第3章：潮门
       const cases = [
         ['NETWORK_ERROR', 'NETWORK_ERROR'],
         ['GENERATION_PROVIDER_FAILED', 'GENERATION_PROVIDER_FAILED'],
-        ['ROOT_BUDGET_EXHAUSTED', undefined],
+        ['ROOT_BUDGET_EXHAUSTED', 'ROOT_BUDGET_EXHAUSTED'],
         [undefined, undefined],
       ] as const
       for (const [failureCode, expected] of cases) {

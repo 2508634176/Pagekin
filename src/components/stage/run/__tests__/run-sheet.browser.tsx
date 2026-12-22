@@ -764,6 +764,23 @@ describe('运行侧页', () => {
     expect(host!.textContent).toContain('内容太长')
   })
 
+  it('继续选区运行遇 ROOT_BUDGET_EXHAUSTED：显示额度停止说明而不静默清空错误', async () => {
+    const editor = { projectId: session.projectId, epoch: '旧会话', rootActionId: '选区预算根', runId: '选区预算' }
+    const recovery = { view: { handle: editor, status: 'running', artifacts: [], candidates: [], ledger: { physicalRequests: 1 } }, modelId: '原模型', sourceStatus: 'current',
+      context: { action: 'refine', kind: 'author-draft', documentText: '原文', documentHash: 'a'.repeat(64), from: 0, to: 2, selectedText: '原文' } }
+    const fallback = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'generation:list-recovery') return { planning: [], editors: [recovery], reviews: [], batches: [], drafts: [], partial: false }
+      if (channel === 'editor-inline:execute') return { run: recovery.view, outcome: { status: 'incomplete', content: '', finishReason: 'error',
+        receipt: { finishReason: 'error', failureCode: 'ROOT_BUDGET_EXHAUSTED' } } }
+      return fallback(channel, ...args)
+    })
+    await render()
+    const continueButton = await vi.waitFor(() => { const found = button('继续原选区任务'); expect(found).toBeTruthy(); return found! })
+    await act(async () => continueButton.click())
+    await vi.waitFor(() => expect(host!.textContent).toContain('这项生成已停止或用完额度'))
+  })
+
   it('审稿候选：卡片显示审稿结论与要点而不是原始 JSON，复制拿到原文', async () => {
     const reviewRun = { projectId: session.projectId, epoch: '旧会话', rootActionId: '审稿根', runId: '审稿' }
     const report = JSON.stringify({ summary: '时间线需要核对。', items: [
