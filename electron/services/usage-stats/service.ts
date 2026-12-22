@@ -42,9 +42,11 @@ const REQUEST_TIMEOUT_MS = 10_000
 export class UsageStatsService {
   private readonly attempted = new Set<string>()
   private sending = new AbortController()
+  private startTimer: ReturnType<typeof setTimeout> | null = null
   private draining = false
   private startDelayOver = false
   private stopped = false
+  private disposed = false
   private readonly now: () => Date
 
   constructor(private readonly deps: UsageStatsDependencies) {
@@ -52,18 +54,33 @@ export class UsageStatsService {
   }
 
   collecting(): boolean {
-    return this.choice() === 'on'
+    return !this.disposed && this.choice() === 'on'
   }
 
   start(): void {
-    setTimeout(() => {
+    if (this.disposed) return
+    if (this.startTimer !== null) clearTimeout(this.startTimer)
+    this.startTimer = setTimeout(() => {
+      this.startTimer = null
+      if (this.disposed) return
       this.startDelayOver = true
       this.sendQueued()
     }, this.deps.startDelayMs)
     this.opened()
   }
 
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    if (this.startTimer !== null) {
+      clearTimeout(this.startTimer)
+      this.startTimer = null
+    }
+    this.sending.abort()
+  }
+
   opened(): void {
+    if (this.disposed) return
     const choice = this.choice()
     if (choice === 'off' || choice === 'stopped') this.forget()
     else this.update(state => state)
@@ -174,8 +191,8 @@ export class UsageStatsService {
   }
 
   private sendQueued(): void {
+    if (this.disposed || this.draining) return
     void ignoreFailure('使用统计没有发出', async () => {
-      if (this.draining) return
       this.draining = true
       try {
         for (let report = this.nextUntried(); report; report = this.nextUntried()) await this.send(report)

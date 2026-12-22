@@ -17,7 +17,12 @@ const COLLECTING_DAYS = 365
 
 const SCREEN_MARKED: readonly ScreenMarkedFeature[] = ['usedKnowledgeSearch', 'usedExport']
 
-export function registerUsageStatsController(): void {
+let disposeActiveController: (() => void) | null = null
+
+export function registerUsageStatsController(): () => void {
+  disposeActiveController?.()
+  disposeActiveController = null
+
   const setup = usageStatsSetup({
     packaged: app.isPackaged, userDataOverridden: app.commandLine.hasSwitch('user-data-dir'), env: process.env, platform: process.platform,
   })
@@ -25,7 +30,7 @@ export function registerUsageStatsController(): void {
     handle('usage-stats:read', async () => ({ state: 'unavailable' }))
     handle('usage-stats:choose', async () => ({ success: false, failure: { code: 'CONFIG_WRITE_FAILED' } }))
     handle('usage-stats:mark-used', async () => undefined)
-    return
+    return () => undefined
   }
 
   const service = new UsageStatsService({
@@ -61,10 +66,15 @@ export function registerUsageStatsController(): void {
     sampleCustomization()
   }
 
+  const originalIpcHandle = ipcMain.handle
   observeUsage(ipcMain, onEvent)
-  onProjectDatabaseBeforeClose(() => { quietly(sampleOpenWork) })
-  app.on('before-quit', () => { quietly(sampleOpenWork) })
-  app.on('browser-window-focus', () => { quietly(() => { service.opened(); sampleOpenWork() }) })
+  const observedIpcHandle = ipcMain.handle
+  const onBeforeClose = () => { quietly(sampleOpenWork) }
+  const onBeforeQuit = () => { quietly(sampleOpenWork) }
+  const onWindowFocus = () => { quietly(() => { service.opened(); sampleOpenWork() }) }
+  const unwatchDatabaseClose = onProjectDatabaseBeforeClose(onBeforeClose)
+  app.on('before-quit', onBeforeQuit)
+  app.on('browser-window-focus', onWindowFocus)
 
   handle('usage-stats:read', async () => service.view())
   handle('usage-stats:choose', async (_event, enabled: unknown) => {
@@ -81,5 +91,19 @@ export function registerUsageStatsController(): void {
   handle('usage-stats:mark-used', async (_event, feature: ScreenMarkedFeature) => {
     if (SCREEN_MARKED.includes(feature)) quietly(() => onEvent({ kind: 'used', feature }))
   })
+
+  let disposed = false
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    if (disposeActiveController === dispose) disposeActiveController = null
+    if (ipcMain.handle === observedIpcHandle) ipcMain.handle = originalIpcHandle
+    unwatchDatabaseClose()
+    app.off('before-quit', onBeforeQuit)
+    app.off('browser-window-focus', onWindowFocus)
+    service.dispose()
+  }
+  disposeActiveController = dispose
   quietly(() => service.start())
+  return dispose
 }

@@ -11,14 +11,22 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 type IpcHandler = (event: unknown, ...args: unknown[]) => Promise<unknown>
 const electron = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>(),
-  listeners: new Map<string, () => void>(),
+  listeners: new Map<string, Set<() => void>>(),
   locale: 'zh-CN',
 }))
 const samples = vi.hoisted((): Promise<unknown>[] => [])
 vi.mock('electron', () => ({
   app: {
     isPackaged: false, getLocale: () => electron.locale, getVersion: () => '1.5.6',
-    commandLine: { hasSwitch: () => true }, on: (name: string, listener: () => void) => { electron.listeners.set(name, listener) },
+    commandLine: { hasSwitch: () => true },
+    on: (name: string, listener: () => void) => {
+      const group = electron.listeners.get(name) ?? new Set<() => void>()
+      group.add(listener)
+      electron.listeners.set(name, group)
+    },
+    off: (name: string, listener: () => void) => {
+      electron.listeners.get(name)?.delete(listener)
+    },
   },
   ipcMain: { handle: (channel: string, handler: IpcHandler) => { electron.handlers.set(channel, handler) } },
 }))
@@ -50,19 +58,34 @@ const SECRET_KEY = 'sk-bronze-door'
 const globalRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-stats-global-'))
 const configPath = path.join(globalRoot, 'config.json')
 const statePath = path.join(globalRoot, 'usage-stats.json')
+const inFlightRequests = new Set<Promise<void>>()
 let server: Server
 let bodies: string[]
 let workspace: string
 let session: { projectId: string; leaseId: string; projectPath: string }
+let disposeUsageStats: (() => void) | null = null
 
 const call = <T = { success: boolean }>(channel: string, ...args: unknown[]) => electron.handlers.get(channel)!({}, ...args) as Promise<T>
 const inWork = <T = { success: boolean }>(channel: string, ...args: unknown[]) => call<T>(channel, ...args, session.projectPath, session)
 const settled = () => new Promise(resolve => { setTimeout(resolve, 700) })
+const emitAppEvent = (name: string) => {
+  for (const listener of [...(electron.listeners.get(name) ?? [])]) listener()
+}
 
 beforeAll(async () => {
-  server = createServer(async (request, response) => {
-    bodies.push(await text(request))
-    response.writeHead(204).end()
+  server = createServer((request, response) => {
+    const handling = (async () => {
+      try {
+        const body = await text(request)
+        if (body) bodies.push(body)
+      } catch {
+        return
+      } finally {
+        if (!response.writableEnded) response.writeHead(204).end()
+      }
+    })()
+    inFlightRequests.add(handling)
+    void handling.finally(() => { inFlightRequests.delete(handling) })
   })
   await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve) })
   vi.stubEnv('AI_NOVEL_USAGE_STATS_TEST_ENDPOINT', `http://127.0.0.1:${(server.address() as AddressInfo).port}/report`)
@@ -77,12 +100,12 @@ afterAll(async () => {
 const { handle } = ipcMain
 function launch() {
   electron.handlers.clear()
-  ipcMain.handle = handle
-  registerUsageStatsController()
+  disposeUsageStats = registerUsageStatsController()
   registerConfigController()
   registerLLMController()
   registerDatabaseController()
   registerFinalizationController()
+  return disposeUsageStats
 }
 
 beforeEach(() => {
@@ -96,10 +119,13 @@ beforeEach(() => {
   openCanonicalProjectFixture(lease.rootPath)
 })
 afterEach(async () => {
+  disposeUsageStats?.()
+  disposeUsageStats = null
+  ipcMain.handle = handle
   await Promise.allSettled(samples.splice(0))
-  await settled()
-  vi.useRealTimers()
+  await Promise.allSettled(inFlightRequests)
   closeProjectDatabase()
+  vi.useRealTimers()
   projectAccess.invalidateCurrentSession()
   fs.rmSync(workspace, { recursive: true, force: true })
 })
@@ -204,7 +230,7 @@ it('换成英文界面后不问，已经开着的也停记停发', async () => {
   expect(await call('usage-stats:read')).toEqual({ state: 'unavailable' })
   const before = fs.readFileSync(statePath, 'utf8')
   await inWork('db:draft-create', { chapterNumber: 1, version: 1, source: 'write', content: '正文', wordCount: 2 })
-  electron.listeners.get('browser-window-focus')!()
+  emitAppEvent('browser-window-focus')
   await settled()
   expect(bodies).toHaveLength(1)
   expect(fs.readFileSync(statePath, 'utf8')).toBe(before)
@@ -222,4 +248,19 @@ it('重新注册控制器后，跨周关闭数据库不会触发旧监听重复�
   closeProjectDatabase()
   await settled()
   expect(bodies.map(body => JSON.parse(body).kind)).toEqual(['weekly'])
+})
+
+it('释放控制器后，跨周关闭数据库或焦点事件都不再触发上报', async () => {
+  const dispose = launch()
+  expect(await call('usage-stats:choose', true)).toEqual({ success: true })
+  await vi.waitFor(() => expect(bodies).toHaveLength(1), 10_000)
+  bodies = []
+  dispose()
+  vi.setSystemTime(new Date(2026, 11, 22, 10))
+  closeProjectDatabase()
+  emitAppEvent('before-quit')
+  emitAppEvent('browser-window-focus')
+  await settled()
+  expect(bodies).toEqual([])
+  expect(fs.existsSync(statePath)).toBe(true)
 })
