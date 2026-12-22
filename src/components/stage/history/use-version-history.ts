@@ -55,6 +55,11 @@ export function findOpenReopenDraft(drafts: readonly DraftMeta[]): DraftMeta | n
 
 const NO_VERSIONS: VersionRecord[] = []
 
+export interface LoadedVersionResult {
+  versions: VersionRecord[]
+  openReopenDraft: DraftMeta | null
+}
+
 type LoadedVersions = { chapter: number; session: ProjectSessionContext | null }
   & ({ ok: true; versions: VersionRecord[]; openReopenDraft: DraftMeta | null } | { ok: false })
 
@@ -63,9 +68,15 @@ export function useVersionHistory(projectKey: string) {
   const text = useLocaleStore(s => s.text)
   const [chapters, setChapters] = useState<VersionChapter[]>([])
   const [selectedChapter, setSelectedChapter] = useState<number | null>(null)
+  const selectedChapterRef = useRef<number | null>(null)
   const [loaded, setLoaded] = useState<LoadedVersions | null>(null)
   const versionReads = useRef(new LatestRequestGate())
   const [loading, setLoading] = useState(true)
+
+  const selectChapter = useCallback((chapterNumber: number | null) => {
+    selectedChapterRef.current = chapterNumber
+    setSelectedChapter(chapterNumber)
+  }, [])
 
   const loadChapters = useCallback(async () => {
     const projectSession = captureProjectSession(currentProject)
@@ -91,18 +102,21 @@ export function useVersionHistory(projectKey: string) {
     return () => { mounted = false }
   }, [loadChapters])
 
-  const loadVersions = useCallback(async (chapterNumber: number): Promise<{ versions: VersionRecord[]; openReopenDraft: DraftMeta | null }> => {
+  const loadVersions = useCallback(async (chapterNumber: number): Promise<LoadedVersionResult | null> => {
     const project = useProjectStore.getState().currentProject
     const projectSession = captureProjectSession(project)
+    if (selectedChapterRef.current !== chapterNumber) return null
     const request = versionReads.current.begin()
     if (!projectSession || !isProjectSessionPath(projectSession, projectKey)) {
       setLoaded({ chapter: chapterNumber, session: projectSessionContextFromProject(project), ok: true, versions: [], openReopenDraft: null })
       return { versions: [], openReopenDraft: null }
     }
-    const latest = () => versionReads.current.isLatest(request) && isProjectSessionCurrent(projectSession)
+    const latest = () => versionReads.current.isLatest(request)
+      && selectedChapterRef.current === chapterNumber
+      && isProjectSessionCurrent(projectSession)
     try {
       const drafts = await ipc.invokeWithProjectSession(projectSession, 'db:draft-list', chapterNumber, projectSession.projectPath)
-      if (!isProjectSessionCurrent(projectSession)) return { versions: [], openReopenDraft: null }
+      if (!latest()) return null
       const openReopenDraft = findOpenReopenDraft(drafts)
       const loaded: VersionRecord[] = drafts.map(draft => ({
         id: draft.id,
@@ -112,11 +126,12 @@ export function useVersionHistory(projectKey: string) {
         created_at: draft.createdAt,
         dependencies_stale: draft.dependenciesStale,
       }))
-      if (latest()) setLoaded({ chapter: chapterNumber, session: projectSession, ok: true, versions: loaded, openReopenDraft })
+      setLoaded({ chapter: chapterNumber, session: projectSession, ok: true, versions: loaded, openReopenDraft })
       return { versions: loaded, openReopenDraft }
     } catch {
-      if (latest()) setLoaded({ chapter: chapterNumber, session: projectSession, ok: false })
-      return { versions: [], openReopenDraft: null }
+      if (!latest()) return null
+      setLoaded({ chapter: chapterNumber, session: projectSession, ok: false })
+      return null
     }
   }, [projectKey])
 
@@ -128,8 +143,8 @@ export function useVersionHistory(projectKey: string) {
     return () => { mounted = false }
   }, [loadVersions, selectedChapter, sessionLease])
 
-  const reloadVersions = useCallback(async (): Promise<{ versions: VersionRecord[]; openReopenDraft: DraftMeta | null }> => {
-    if (selectedChapter === null) return { versions: [], openReopenDraft: null }
+  const reloadVersions = useCallback(async (): Promise<LoadedVersionResult | null> => {
+    if (selectedChapter === null || selectedChapterRef.current !== selectedChapter) return null
     setLoaded(null)
     return loadVersions(selectedChapter)
   }, [loadVersions, selectedChapter])
@@ -181,7 +196,7 @@ export function useVersionHistory(projectKey: string) {
       const reopened = await reopenFinalizedChapter(projectSession, { chapterNumber: selectedChapter, initialDraftId: versionId })
       if (!reopened.success) throw authorErrorOr(currentInterfaceLocale(), resultFailure(reopened), catalogNote('error.unregisteredCode'))
       if (!isProjectSessionCurrent(projectSession)) return null
-      await loadVersions(selectedChapter)
+      if (selectedChapterRef.current === selectedChapter) await loadVersions(selectedChapter)
       return { version: reopened.version, created: reopened.created }
     }
     const content = (await ipc.invokeWithProjectSession(projectSession, 'db:draft-get-full', versionId, projectSession.projectPath))?.content
@@ -197,8 +212,8 @@ export function useVersionHistory(projectKey: string) {
     }, projectSession.projectPath)
     if (!created.success) throw authorErrorOr(currentInterfaceLocale(), draftWriteFailure(created), note('没有新建回滚草稿', 'the rollback draft was not created', '巻き戻し用の草稿は作成されませんでした。'))
     if (!isProjectSessionCurrent(projectSession)) return null
-    const { versions: refreshed } = await loadVersions(selectedChapter)
-    return { version: refreshed.find(version => version.id === created.id)?.version ?? null, created: true }
+    const refreshed = selectedChapterRef.current === selectedChapter ? await loadVersions(selectedChapter) : null
+    return { version: refreshed?.versions.find(version => version.id === created.id)?.version ?? null, created: true }
   }, [loadVersions, projectKey, selectedChapter])
 
   const currentSession = projectSessionContextFromProject(currentProject)
@@ -210,7 +225,7 @@ export function useVersionHistory(projectKey: string) {
   const versions = !versionsLoading && loaded?.ok ? loaded.versions : NO_VERSIONS
   const openReopenDraft = !versionsLoading && loaded?.ok ? loaded.openReopenDraft : null
   return {
-    chapters, loading, selectedChapter, selectChapter: setSelectedChapter, versions, openReopenDraft, versionsLoading, versionsFailed, reloadVersions,
+    chapters, loading, selectedChapter, selectChapter, versions, openReopenDraft, versionsLoading, versionsFailed, reloadVersions,
     readComparison, createRollbackDraft,
   }
 }

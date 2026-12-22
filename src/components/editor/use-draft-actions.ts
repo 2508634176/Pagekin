@@ -177,12 +177,13 @@ export function resolveEffectiveDraftStatus(
   meta: Pick<DraftMeta, 'id' | 'status'> | null,
   identity: DraftTabIdentity,
 ): DraftStatus {
+  if (tab?.finalizationConflict || tab?.dirty) return workingDraftStatus(tab.draftStatus)
   const resource = parseResourceUri(identity.filePath)
   const currentMeta = meta && resource?.kind === 'draft' && resource.id === meta.id ? meta : null
+  if (tab?.draftStatus === 'superseded' && currentMeta?.status === 'finalized') return 'superseded'
   if (isMatchingDraftTab(tab, currentMeta, identity) && currentMeta && DRAFT_STATUS_INFO[currentMeta.status].readOnly) {
-    return !tab?.finalizationConflict && !tab?.dirty ? currentMeta.status : workingDraftStatus(tab?.draftStatus)
+    return currentMeta.status
   }
-  if (tab?.finalizationConflict) return workingDraftStatus(tab.draftStatus)
   return tab?.draftStatus ?? currentMeta?.status ?? 'draft'
 }
 
@@ -203,7 +204,11 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
   const [saveOutcome, setSaveOutcome] = useState<SaveOutcome>('idle')
   const currentBodyRef = useRef(content)
 
-  const reload = useCallback(() => setReloadKey(key => key + 1), [])
+  const loadReads = useRef(new LatestRequestGate())
+  const reload = useCallback(() => {
+    loadReads.current.begin()
+    setReloadKey(key => key + 1)
+  }, [])
   const mergeReads = useRef(new LatestRequestGate())
   const closeMerge = useCallback(() => {
     mergeReads.current.begin()
@@ -212,17 +217,19 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
 
   useEffect(() => {
     let cancelled = false
+    const request = loadReads.current.begin()
     const load = async () => {
       const projectSession = captureProjectSession(currentProject)
       if (!projectSession || !isProjectSessionPath(projectSession, projectKey)) return
+      const isCurrent = () => !cancelled && loadReads.current.isLatest(request) && isProjectSessionCurrent(projectSession)
       const m = await parseDraftMeta(filePath, projectKey, projectSession)
-      if (cancelled || !isProjectSessionCurrent(projectSession) || !m) return
+      if (!isCurrent() || !m) return
       const bps = await ipc.invokeWithProjectSession(
         projectSession,
         'db:blueprint-get-all',
         projectSession.projectPath,
       )
-      if (cancelled || !isProjectSessionCurrent(projectSession)) return
+      if (!isCurrent()) return
       const bp = Array.isArray(bps) ? bps.find((b: unknown) => (b as { chapterNumber?: number }).chapterNumber === m.chapterNumber) : null
       setMeta({ ...m, chapterTitle: bp ? (bp as { title?: string }).title : undefined, createdAt: m.updatedAt ?? m.createdAt })
       const identity: DraftTabIdentity = {
@@ -251,7 +258,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
         ipc.invoke('db:review-list', m.id, projectKey),
         refreshChapterFacts([m], projectSession),
       ])
-      if (cancelled || !isProjectSessionCurrent(projectSession)) return
+      if (!isCurrent()) return
       setPendingRevisions(pending)
       setReviews(versionReviews)
       setLoaded(true)

@@ -200,4 +200,122 @@ describe('版本历史回退重开稿预检与冲突关框（#1411）', () => {
     await vi.waitFor(() => expect(button('打开当前重开稿')).toBeTruthy())
     expect(button('回退到此版本…')?.disabled).toBe(true)
   })
+
+  it('取消 A 章回退并切到 B 章后，A 章延迟返回 CHAPTER_REOPEN_ALREADY_OPEN 时不关闭 B 章弹窗也不让 B 章卡在正在读取', async () => {
+    drafts = [
+      { id: 11, chapterNumber: 3, version: 1, status: 'superseded', content: 'A 章旧定稿。' },
+      { id: 12, chapterNumber: 3, version: 2, status: 'finalized', content: 'A 章现定稿。' },
+      { id: 21, chapterNumber: 4, version: 1, status: 'draft', content: 'B 章初稿。' },
+      { id: 22, chapterNumber: 4, version: 2, status: 'draft', content: 'B 章现稿。' },
+    ]
+    let rejectReopen!: () => void
+    const reopenGate = new Promise<void>(resolve => { rejectReopen = resolve })
+    const base = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'db:blueprint-get-all') {
+        return [
+          { chapterNumber: 3, title: '雨夜车站' },
+          { chapterNumber: 4, title: '第三节车厢' },
+        ]
+      }
+      if (channel === 'chapter:reopen') {
+        await reopenGate
+        return { success: false, failure: { code: 'CHAPTER_REOPEN_ALREADY_OPEN' } }
+      }
+      return base(channel, ...args)
+    })
+    vi.spyOn(toast, 'error').mockImplementation(() => undefined)
+
+    await openChapterThree()
+    await click(/已被替换的定稿 v1/)
+    await vi.waitFor(() => expect(button('回退到此版本…')).toBeTruthy())
+    await click('回退到此版本…')
+    await click('新建回滚草稿')
+
+    await click('取消')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+    await click(/第三节车厢/)
+    await vi.waitFor(() => expect(button(/草稿 v1/)).toBeTruthy())
+    await click(/草稿 v1/)
+    await vi.waitFor(() => expect(button('回退到此版本…')).toBeTruthy())
+    await click('回退到此版本…')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('第 4 章')
+
+    drafts.push({
+      id: 13,
+      chapterNumber: 3,
+      version: 3,
+      status: 'draft',
+      content: 'A 章并发重开稿。',
+      sourceDependencies: reopenDep(12, 3),
+    })
+
+    await act(async () => {
+      rejectReopen()
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('第 4 章')
+    expect(host!.querySelector('.stage-hist-versions')?.textContent).toContain('草稿 v2')
+    expect(host!.querySelector('.stage-hist-versions')?.textContent).not.toContain('正在读取…')
+    expect(host!.querySelector('.stage-hist-diff')?.textContent).not.toContain('正在读取…')
+    expect(host!.querySelector('article[aria-readonly="true"]')?.textContent).toContain('B 章')
+  })
+
+  it('A 章 CHAPTER_REOPEN_ALREADY_OPEN 刷新版本列表期间切到 B 章时，A 章旧响应不覆盖 B 章且 B 章不卡在正在读取', async () => {
+    drafts = [
+      { id: 11, chapterNumber: 3, version: 1, status: 'superseded', content: 'A 章旧定稿。' },
+      { id: 12, chapterNumber: 3, version: 2, status: 'finalized', content: 'A 章现定稿。' },
+      { id: 21, chapterNumber: 4, version: 1, status: 'draft', content: 'B 章初稿。' },
+      { id: 22, chapterNumber: 4, version: 2, status: 'draft', content: 'B 章现稿。' },
+    ]
+    let releaseChapterThreeReload!: () => void
+    const chapterThreeReloadGate = new Promise<void>(resolve => { releaseChapterThreeReload = resolve })
+    let chapterThreeListCalls = 0
+    const base = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'db:blueprint-get-all') {
+        return [
+          { chapterNumber: 3, title: '雨夜车站' },
+          { chapterNumber: 4, title: '第三节车厢' },
+        ]
+      }
+      if (channel === 'db:draft-list' && args[0] === 3) {
+        chapterThreeListCalls += 1
+        if (chapterThreeListCalls === 2) await chapterThreeReloadGate
+      }
+      return base(channel, ...args)
+    })
+    vi.spyOn(toast, 'error').mockImplementation(() => undefined)
+
+    await openChapterThree()
+    await click(/已被替换的定稿 v1/)
+    await vi.waitFor(() => expect(button('回退到此版本…')).toBeTruthy())
+    await click('回退到此版本…')
+
+    drafts.push({
+      id: 13,
+      chapterNumber: 3,
+      version: 3,
+      status: 'draft',
+      content: 'A 章并发重开稿。',
+      sourceDependencies: reopenDep(12, 3),
+    })
+
+    await click('新建回滚草稿')
+    await vi.waitFor(() => expect(chapterThreeListCalls).toBe(2))
+
+    await click(/第三节车厢/)
+    await vi.waitFor(() => expect(button(/草稿 v2/)).toBeTruthy())
+
+    await act(async () => {
+      releaseChapterThreeReload()
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+
+    expect(host!.querySelector('.stage-hist-versions')?.textContent).toContain('草稿 v2')
+    expect(host!.querySelector('.stage-hist-versions')?.textContent).not.toContain('正在读取…')
+    expect(host!.querySelector('.stage-hist-diff')?.textContent).not.toContain('正在读取…')
+  })
 })

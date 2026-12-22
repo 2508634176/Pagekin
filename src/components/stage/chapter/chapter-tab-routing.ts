@@ -43,17 +43,29 @@ export function renameChapterTabs(projectKey: string, titles: ReadonlyMap<number
   })
 }
 
-export async function swapChapterTab(tabId: string, open: () => Promise<boolean> | boolean, before?: string): Promise<void> {
+export interface SwapChapterTabOptions {
+  before?: string
+  allowDiscardDirty?: boolean
+}
+
+export async function swapChapterTab(
+  tabId: string,
+  open: () => Promise<boolean> | boolean,
+  options: SwapChapterTabOptions = {},
+): Promise<void> {
   const tabs = useEditorStore.getState().tabs
   const index = tabs.findIndex(tab => tab.id === tabId)
-  before ??= tabs[index]?.content
+  const before = options.before ?? tabs[index]?.content
   if (!(await open())) return
   const opened = useEditorStore.getState().activeTabId
   if (!opened || opened === tabId) return
   const old = useEditorStore.getState().tabs.find(tab => tab.id === tabId)
-  if (old?.dirty && old.content !== before) {
-    const text = useLocaleStore.getState().text
-    toast.warning(text('原来那一稿在切换时又有了修改，它的标签留着，请保存后再关闭。', 'The previous draft changed while switching, so its tab stays open. Save it before closing.', '切り替え中に元の原稿が変更されたため、タブを開いたままにしました。保存してから閉じてください。'))
+  const changedWhileSwitching = Boolean(old?.dirty && old.content !== before)
+  if (old?.finalizationConflict || (old?.dirty && (!options.allowDiscardDirty || changedWhileSwitching))) {
+    if (changedWhileSwitching) {
+      const text = useLocaleStore.getState().text
+      toast.warning(text('原来那一稿在切换时又有了修改，它的标签留着，请保存后再关闭。', 'The previous draft changed while switching, so its tab stays open. Save it before closing.', '切り替え中に元の原稿が変更されたため、タブを開いたままにしました。保存してから閉じてください。'))
+    }
     return
   }
   useEditorStore.getState().closeTab(tabId)

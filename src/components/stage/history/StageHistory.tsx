@@ -94,6 +94,8 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
   const [reverting, setReverting] = useState(false)
   const [revertOpen, setRevertOpen] = useState(false)
   const comparisonReads = useRef(new LatestRequestGate())
+  const revertGate = useRef(new LatestRequestGate())
+  const selectionGeneration = useRef(0)
 
   const draftCounts = sameProjectSessionContext(draftSession, projectSessionContextFromProject(project)) ? draftsByChapter : null
   const ordered = useMemo(() => [...versions].sort((left, right) => right.version - left.version), [versions])
@@ -111,10 +113,16 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
     setSelectedVersionId(null)
     setComparison(null)
     setMissingPicked(false)
+    setRevertOpen(false)
+    setReverting(false)
   }
 
   const pickChapter = (chapterNumber: number) => {
+    selectionGeneration.current += 1
+    revertGate.current.begin()
     comparisonReads.current.begin()
+    setRevertOpen(false)
+    setReverting(false)
     setSelectedVersionId(null)
     setComparison(null)
     setMissingPicked(false)
@@ -127,6 +135,10 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
   }
 
   const pickVersion = async (versionId: number, openReopenId: number | null = openReopenDraft?.id ?? null) => {
+    selectionGeneration.current += 1
+    revertGate.current.begin()
+    setRevertOpen(false)
+    setReverting(false)
     const request = comparisonReads.current.begin()
     setSelectedVersionId(versionId)
     setComparison(null)
@@ -174,34 +186,54 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
     }
   }
 
+  const handleRevertOpenChange = (open: boolean) => {
+    if (!open) {
+      revertGate.current.begin()
+      setReverting(false)
+    }
+    setRevertOpen(open)
+  }
+
   const revert = async () => {
     if (!selected || selectedChapter === null) return
+    const session = captureProjectSession(useProjectStore.getState().currentProject)
+    if (!session || !isProjectSessionPath(session, projectKey)) return
+    const targetVersionId = selected.id
+    const capturedSelection = selectionGeneration.current
+    const revertRequest = revertGate.current.begin()
+    const isSameSelection = () => selectionGeneration.current === capturedSelection && isProjectSessionCurrent(session)
+    const isActiveRevert = () => revertGate.current.isLatest(revertRequest) && isSameSelection()
     setReverting(true)
     try {
-      const created = await createRollbackDraft(selected.id, finalized)
+      const created = await createRollbackDraft(targetVersionId, finalized)
       if (created === null) return
-      setRevertOpen(false)
+      if (isActiveRevert()) setRevertOpen(false)
+      if (!isProjectSessionCurrent(session)) return
       if (!created.created) toast.info(text(`这一章已有一份内容相同的重开稿（草稿 v${created.version}），没有再新建。`, `This chapter already has a reopened draft with the same text (draft v${created.version}), so nothing new was created.`, `この章には同じ内容で開き直した原稿（草稿 v${created.version}）があるため、新しい草稿は作成していません。`))
       else toast.success(created.version === null
         ? text('已新建回滚草稿，原有各稿都保留', 'Rollback draft created. Every earlier version is kept.', '巻き戻し用の草稿を作成しました。以前の原稿はすべて保持されています。')
         : text(`已新建草稿 v${created.version}，原有各稿都保留`, `Draft v${created.version} created. Every earlier version is kept.`, `草稿 v${created.version}を作成しました。以前の原稿はすべて保持されています。`))
       reloadDraftCounts()
-      comparisonReads.current.begin()
-      setSelectedVersionId(null)
-      setComparison(null)
+      if (isSameSelection()) {
+        comparisonReads.current.begin()
+        setSelectedVersionId(null)
+        setComparison(null)
+      }
     } catch (error) {
-      setRevertOpen(false)
+      if (isActiveRevert()) setRevertOpen(false)
+      if (!isProjectSessionCurrent(session)) return
       const reason = displayedErrorMessage(currentInterfaceLocale(), error)
       toast.error(text(`回退失败：${reason}`, `Could not revert: ${reason}`, `元に戻せませんでした：${reason}`))
       if (reasonOf(error)?.code === 'CHAPTER_REOPEN_ALREADY_OPEN') {
         reloadDraftCounts()
+        if (!isSameSelection()) return
         const refreshed = await reloadVersions()
-        if (refreshed.openReopenDraft && refreshed.versions.some(version => version.id === selected.id)) {
-          await pickVersion(selected.id, refreshed.openReopenDraft.id)
+        if (refreshed && isSameSelection() && refreshed.openReopenDraft && refreshed.versions.some(version => version.id === targetVersionId)) {
+          await pickVersion(targetVersionId, refreshed.openReopenDraft.id)
         }
       }
     } finally {
-      setReverting(false)
+      if (revertGate.current.isLatest(revertRequest)) setReverting(false)
     }
   }
 
@@ -352,7 +384,7 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
         {selected && latest && selectedChapter !== null && (
           <RevertDialog
             open={revertOpen}
-            onOpenChange={setRevertOpen}
+            onOpenChange={handleRevertOpenChange}
             chapterNumber={selectedChapter}
             source={versionName(selected, text)}
             nextVersion={latest.version + 1}

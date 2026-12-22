@@ -211,4 +211,98 @@ describe('定稿后当前章页签终态同步（#1400）', () => {
     expect(activeTab()?.dirty).toBe(true)
     expect(activeTab()?.filePath).toBe(draftResourceUri(draft.id))
   })
+
+  it('AI 新写草稿页签缺少 draftId 和 projectSessionLease 且已脏（dirty=true）时，数据库定稿后绝不锁成只读', async () => {
+    const draft = backend.addDraft({ status: 'finalized', version: 1, content: ORIGINAL })
+    await mount()
+    await act(async () => {
+      useEditorStore.getState().openFile({
+        id: `ai-generated-${draft.id}`,
+        name: '第 3 章 · 雨夜车站',
+        type: 'chapter',
+        filePath: draftResourceUri(draft.id),
+        projectKey: SESSION.projectPath,
+        chapterNumber: 3,
+        content: `${ORIGINAL}\n\n作者在未保存的 AI 草稿页签里续写了一段。`,
+        savedContent: ORIGINAL,
+        dirty: true,
+      })
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)) })
+
+    expect(activeTab()?.dirty).toBe(true)
+    expect(activeTab()?.draftStatus).not.toBe('finalized')
+    expect(document.body.textContent).not.toContain('已定稿，只读')
+    expect(document.body.textContent).not.toContain('这一稿不能直接定稿')
+  })
+
+  it('旧定稿 v1 正在等待蓝图读取期间，新定稿替换它并触发 FINALIZE_COMPLETE 后，旧元数据不会把 superseded 盖回 finalized', async () => {
+    const v1 = backend.addDraft({ status: 'finalized', version: 1, content: ORIGINAL })
+    const v2 = backend.addDraft({ status: 'draft', version: 2, content: `${ORIGINAL}\n\n第二版定稿正文。` })
+    await mount()
+    await openDraft(v1.id)
+    await expect.element(page.getByText('已定稿，只读')).toBeVisible()
+
+    let releaseStaleBlueprint!: () => void
+    const staleBlueprintGate = new Promise<void>(resolve => { releaseStaleBlueprint = resolve })
+    let releaseFreshBlueprint!: () => void
+    const freshBlueprintGate = new Promise<void>(resolve => { releaseFreshBlueprint = resolve })
+    const baseInvoke = backend.invoke.getMockImplementation()!
+    let reloadBlueprintCalls = 0
+    backend.invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'db:blueprint-get-all') {
+        reloadBlueprintCalls += 1
+        if (reloadBlueprintCalls === 1) await staleBlueprintGate
+        if (reloadBlueprintCalls === 2) await freshBlueprintGate
+      }
+      return baseInvoke(channel, ...args)
+    })
+
+    await act(async () => {
+      globalEventBus.emit('WORKFLOW_COMPLETE', {
+        runId: 'stale-load-trigger',
+        type: 'chapter_creation',
+        projectPath: SESSION.projectPath,
+        projectSession: SESSION,
+      })
+    })
+    await vi.waitFor(() => expect(reloadBlueprintCalls).toBe(1))
+
+    v1.status = 'superseded'
+    v2.status = 'finalized'
+    const v1TabId = activeTab()!.id
+    await act(async () => {
+      useEditorStore.setState(state => ({
+        tabs: state.tabs.map(tab => tab.id === v1TabId ? { ...tab, draftStatus: 'superseded' } : tab),
+      }))
+      globalEventBus.emit('FINALIZE_COMPLETE', {
+        tabId: 'v2-tab',
+        chapterNumber: 3,
+        chapterTitle: BLUEPRINT.title,
+        projectPath: SESSION.projectPath,
+        projectSession: SESSION,
+        draftId: v2.id,
+        finalizationId: 'fin-v2',
+        contentHash: 'b'.repeat(64),
+        contentRevision: 2,
+        snapshotContent: v2.content,
+        publicationStatus: 'published',
+        source: 'manual',
+      })
+      releaseStaleBlueprint()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(activeTab()?.draftStatus).toBe('superseded')
+    expect(document.body.textContent).toContain('已被替换的定稿')
+    expect(document.body.textContent).not.toContain('已定稿，只读')
+
+    await act(async () => {
+      releaseFreshBlueprint()
+      await new Promise(resolve => setTimeout(resolve, 40))
+    })
+    expect(activeTab()?.draftStatus).toBe('superseded')
+    expect(document.body.textContent).toContain('已被替换的定稿')
+  })
 })
