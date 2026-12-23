@@ -314,6 +314,7 @@ const ERROR_KEYS = {
   TASK_BUDGET_SCOPE_SPLIT_REQUIRED: 'error.generationInputTooLarge',
   MODEL_NOT_FOUND: 'error.generationModelUnavailable',
   NO_DEFAULT_MODEL: 'error.generationModelMissing',
+  CHARACTER_IDENTITY_MANIFEST_INVALID: 'error.characterIdentityManifestInvalid',
   CHARACTER_PROPOSAL_ALREADY_APPROVED: 'error.characterProposalAlreadyDecided',
   CHARACTER_PROPOSAL_NOT_PENDING_FINALIZED: 'error.characterProposalAlreadyDecided',
   CHARACTER_APPROVAL_NONCE_CONFLICT: 'error.characterProposalAlreadyDecided',

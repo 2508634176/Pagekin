@@ -15,7 +15,7 @@ import { SummaryRepository } from '../repositories/summary-repository'
 import { normalizeFinalizedCharacterProposalSource } from './finalized-character-generation-proof'
 import { readLegacyRosterGenerationProof } from './legacy-roster-generation-proof'
 import { assertDirectoryBlueprintsUnchanged } from './generation-character-proposal-proof'
-import type { ArchitectureDerivationVersion } from '../../src/shared/character-proposal-parser'
+import { isEmptyDetailFallback, type ArchitectureDerivationVersion } from '../../src/shared/character-proposal-parser'
 import type { ImportPurpose } from '../../src/shared/import-run'
 
 export interface CharacterProposalProof {
@@ -347,6 +347,11 @@ export class CharacterProposalService {
         fields: Partial<CharacterStaticFields>
         aliases: string[]
       }>()
+      const detailFallbackApplies = batch.source.kind === 'generation'
+        && batch.source.inputKind === 'architecture'
+        && envelope.architectureDerivationVersion === 2
+      const isIgnoredDetailFallback = (key: string, value: unknown): boolean =>
+        detailFallbackApplies && key !== 'name' && key !== 'role' && isEmptyDetailFallback(value)
       for (const selection of request.selections) {
         const item = byKey.get(selection.selectionKey)
         if (!item || !['create', 'map', 'keep-unresolved'].includes(selection.action)
@@ -366,6 +371,7 @@ export class CharacterProposalService {
           const adopted = Object.fromEntries(Object.entries(item.fields).filter(([key, value]) => {
             if (batch.source.kind === 'import' && key === 'name' && existing.fields.name.trim()) return false
             const current = existing.fields[key as keyof CharacterStaticFields] ?? ''
+            if (current.trim() && isIgnoredDetailFallback(key, value)) return false
             const origin = provenance.fields?.[key]?.kind ?? provenance.kind
             return current !== value && (!current.trim() || origin !== 'author' && origin !== 'legacy')
           })) as Partial<CharacterStaticFields>
@@ -375,7 +381,8 @@ export class CharacterProposalService {
           for (const [key, value] of Object.entries(adopted)) {
             if (typeof value !== 'string') continue
             const currentMerged = mergedFields[key]
-            if (typeof currentMerged === 'string' && currentMerged.trim()) continue
+            if (typeof currentMerged === 'string' && currentMerged.trim()
+              && (!isIgnoredDetailFallback(key, currentMerged) || isIgnoredDetailFallback(key, value))) continue
             mergedFields[key] = value
           }
           const itemAliases = batch.source.kind === 'import'

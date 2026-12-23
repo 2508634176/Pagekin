@@ -1236,4 +1236,9 @@ describe('chapter outline command through registered main IPC and formal CAS', (
       expect(f.fetch).toHaveBeenCalledTimes(3)
     } finally { model.temperature = temperature }
   })
+
+  it('whitelists CHARACTER_IDENTITY_MANIFEST_INVALID on character-proposal:stage', () => {
+    expect(generationIpcErrorCode('character-proposal:stage', new Error('CHARACTER_IDENTITY_MANIFEST_INVALID')))
+      .toBe('CHARACTER_IDENTITY_MANIFEST_INVALID')
+  })
 })

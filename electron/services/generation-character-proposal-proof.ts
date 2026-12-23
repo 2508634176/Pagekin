@@ -4,6 +4,8 @@ import type { MainGenerationRunHandle } from '../../src/services/generation/gene
 import { directoryProposalSelectionKey, type CharacterProposalItem, type CharacterProposalSource } from '../../src/shared/character-proposal'
 import type { GenerationAuthorInput } from '../../src/shared/generation-owner-contract'
 import { characterProposalMaterialChunks, parseArchitectureCharacterProposal, parsePlanningMaterialCharacterProposal, type ArchitectureDerivationVersion } from '../../src/shared/character-proposal-parser'
+import { parseJsonOrUndefined } from '../../src/shared/ignore-failure'
+import { DEFAULT_WRITING_LANGUAGE, resolveWritingLanguage, type WritingLanguage } from '../../src/shared/writing-language'
 import { GenerationRunRepository, textHash } from '../repositories/generation-run-repository'
 import type { BlueprintData } from '../repositories/blueprint-repository'
 import type { CharacterProposalProof } from './character-proposal-service'
@@ -87,6 +89,22 @@ export function assertDirectoryBlueprintsUnchanged(db: Database.Database, operat
     if (!current || JSON.stringify([current.title, current.role, current.purpose, current.key_events, JSON.parse(current.characters), current.suspense_hook, current.user_guidance])
       !== JSON.stringify([blueprint.title, blueprint.role, blueprint.purpose, blueprint.keyEvents, blueprint.characters, blueprint.suspenseHook, blueprint.userGuidance])) throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
   }
+}
+
+function architectureProposalWritingLanguage(
+  sourceManifest: Readonly<Record<string, unknown>>,
+): WritingLanguage {
+  const authorInputs = Array.isArray(sourceManifest.authorInputs)
+    ? sourceManifest.authorInputs as GenerationAuthorInput[]
+    : []
+  const authorConfigText = authorInputs.find(input => input?.id === 'architecture:author-config')?.text
+  if (typeof authorConfigText === 'string') {
+    const parsed = parseJsonOrUndefined(authorConfigText, 'architecture author config in proposal proof')
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return resolveWritingLanguage((parsed as { writingLanguage?: unknown }).writingLanguage)
+    }
+  }
+  return DEFAULT_WRITING_LANGUAGE
 }
 
 export function proveCharacterProposal(db: Database.Database, runs: GenerationRunRepository, projectId: string,
@@ -208,7 +226,11 @@ export function proveCharacterProposal(db: Database.Database, runs: GenerationRu
   if (source.inputKind === 'architecture') {
     const manifest = artifacts.find(item => item.artifactId === source.manifestArtifactId)
     if (!manifest || run.binding.sourceManifest.operation !== 'character-architecture') throw new Error('CHARACTER_PROPOSAL_MANIFEST_INVALID')
-    items = parseArchitectureCharacterProposal({ manifest, details: artifacts.filter(item => item !== manifest) }, architectureDerivationVersion)
+    items = parseArchitectureCharacterProposal(
+      { manifest, details: artifacts.filter(item => item !== manifest) },
+      architectureDerivationVersion,
+      architectureProposalWritingLanguage(run.binding.sourceManifest),
+    )
   } else {
     if (source.manifestArtifactId || run.binding.sourceManifest.operation !== 'planning-material-character-extraction') throw new Error('CHARACTER_PROPOSAL_SOURCE_INVALID')
     const inputs = run.binding.sourceManifest.authorInputs as GenerationAuthorInput[]

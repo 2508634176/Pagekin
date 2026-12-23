@@ -287,6 +287,7 @@ export const enUS = {
   'error.writingSkillUrlBranchUnsupported': 'The branch in this GitHub URL has unsupported characters. Check the URL.',
   'error.writingSkillUrlPathUnsupported': 'The path in this GitHub URL has unsupported characters. Check the URL.',
   'error.generationFinalizationRecoveryUnavailable': "This step's generation record changed, so it was not generated again.",
+  'error.characterIdentityManifestInvalid': 'No characters were saved. The generated cast list had invalid fields. Generate again.',
   'error.characterProposalAlreadyDecided': 'These proposals were already handled. Refresh to see the current state.',
   'error.characterRosterChanged': 'Not saved: the cast just changed. Refresh and try again.',
   'error.characterRosterNotReady': 'Can’t apply yet. Resolve the notices on the Cast page first.',
