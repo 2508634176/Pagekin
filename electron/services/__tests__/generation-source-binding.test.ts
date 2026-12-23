@@ -586,6 +586,13 @@ it('resolves legacy frontmatter-name bindings only when uniquely matched to one 
     put(f.deps.globalDataRoot, 'skills/legacy-bar/SKILL.md', skillText);
     expect(() => f.build()).toThrow('GENERATION_SKILL_MISSING');
 });
+it('does not fall back to legacy frontmatter scanning when the exact directory SKILL.md is a 0-byte file', () => {
+    const f = fixture();
+    put(f.deps.projectStorageRoot, 'writing-skills.json', JSON.stringify({ version: 1, bindings: { drafting: 'user:foo-alt' } }));
+    put(f.deps.globalDataRoot, 'skills/foo-alt/SKILL.md', '');
+    put(f.deps.globalDataRoot, 'skills/legacy-foo/SKILL.md', '---\nname: foo-alt\nlanguage: zh-CN\n---\n保持叙述具体。');
+    expect(() => f.build()).toThrow('GENERATION_SKILL_MISSING');
+});
 it('rejects an empty prompt selection before reading assets', () => {
     const f = fixture(); f.input.promptKeys = [];
     f.deps.readBuiltinPrompt = () => { throw new Error('MUST_NOT_READ'); };
