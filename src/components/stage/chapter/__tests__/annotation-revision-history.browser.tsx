@@ -104,3 +104,29 @@ it('没有批注历史时不显示任何内容', async () => {
   await act(async () => {})
   expect(host.textContent).toBe('')
 })
+
+it('批注历史摘要按自然段与写作语言字词统计差异', async () => {
+  const invoke = vi.mocked((window as unknown as { aiNovelAPI: { invoke: (channel: string) => Promise<unknown> } }).aiNovelAPI.invoke)
+  invoke.mockResolvedValueOnce([
+    { id: 2, version: 2, before: '我走进北塔。', after: '我走进南塔。', annotations: [{ id: 'b', from: 0, to: 6, selectedText: '我走进北塔。', instruction: '改成南塔' }], createdAt: '2026-11-11 09:00:00' },
+    { id: 1, version: 1, before: '林岚走进北塔。', after: '我走进北塔。', annotations: [{ id: 'a', from: 0, to: 7, selectedText: '林岚走进北塔。', instruction: '改成第一人称' }], createdAt: '2026-11-11 08:00:00' },
+  ])
+  await act(async () => root.render(<AnnotationRevisionHistory draftId={7} projectKey="C:/合成批注" refresh={0} />))
+  await expect.element(page.getByText('批注历史版本（2）')).toBeVisible()
+  await act(async () => page.getByText('批注历史版本（2）').click())
+  expect(host.textContent).toContain('改动 1 段 · 新增 1 字 · 删去 1 字')
+  expect(host.textContent).toContain('改动 1 段 · 新增 1 字 · 删去 2 字')
+  expect(host.textContent).not.toContain('新增 1 处')
+
+  useProjectStore.setState({ currentProject: { id: 'history-project', sessionLease: 'history-epoch', path: 'C:/合成批注', novelConfig: { writingLanguage: 'en-US' } } as never })
+  invoke.mockResolvedValueOnce([
+    { id: 3, version: 3, before: 'I walked in.', after: 'She walked in.', annotations: [{ id: 'c', from: 0, to: 12, selectedText: 'I walked in.', instruction: 'Use third person' }], createdAt: '2026-11-11 10:00:00' },
+  ])
+  const { useLocaleStore } = await import('../../../../stores/locale-store')
+  useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'en-US' })
+  try {
+    await act(async () => root.render(<AnnotationRevisionHistory draftId={7} projectKey="C:/合成批注" refresh={1} />))
+    await expect.element(page.getByText('Annotation history (1)')).toBeVisible()
+    expect(host.textContent).toContain('1 paragraph changed · 1 word added · 1 word removed')
+  } finally { useLocaleStore.setState({ locale: 'zh-CN', interfaceLocale: 'zh-CN' }) }
+})

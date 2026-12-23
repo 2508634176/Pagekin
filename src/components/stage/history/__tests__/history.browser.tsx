@@ -591,4 +591,46 @@ describe('版本历史', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(invoke.mock.calls.filter(([channel]) => channel === 'db:draft-create')).toHaveLength(1)
   })
+
+  it('多段改写显示自然段与写作语言字词差异统计，不再折叠为「新增 1 处」', async () => {
+    drafts = [
+      { id: 11, chapterNumber: 3, version: 1, status: 'draft', content: '雨从傍晚开始就没有停过。\n\n林舟攥着那封灰色的信。' },
+      { id: 12, chapterNumber: 3, version: 2, status: 'draft', content: '雨从傍晚开始就没有停过。\n\n林舟攥着那封没有署名的信。\n\n他想起母亲说过的话。' },
+    ]
+    await openChapterThree()
+    await click(/草稿 v1/)
+    const stats = await vi.waitFor(() => {
+      const node = host!.querySelector('.stage-hist-stats')
+      expect(node).toBeTruthy()
+      return node!
+    })
+    expect(stats.textContent).toContain('改动 2 段 · 新增 14 字 · 删去 3 字')
+    expect(stats.textContent).not.toContain('新增 1 处')
+  })
+
+  it('英文写作语言按词统计并随界面语言切换三语差异文案', async () => {
+    drafts = [
+      { id: 11, chapterNumber: 3, version: 1, status: 'draft', content: 'The quiet station stood empty.\n\nRain tapped against the dark window.' },
+      { id: 12, chapterNumber: 3, version: 2, status: 'draft', content: 'The silent old station stood empty.\n\nRain tapped against the dark window.' },
+    ]
+    useProjectStore.setState({
+      currentProject: {
+        id: session.projectId,
+        path: session.projectPath,
+        sessionLease: session.leaseId,
+        name: 'Night Train',
+        novelConfig: { writingLanguage: 'en-US' },
+      } as unknown as ProjectData,
+    })
+
+    await openChapterThree()
+    await click(/草稿 v1/)
+    await vi.waitFor(() => expect(host!.querySelector('.stage-hist-stats')?.textContent).toContain('改动 1 段 · 新增 2 词 · 删去 1 词'))
+
+    await act(async () => { useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'en-US' }) })
+    await vi.waitFor(() => expect(host!.querySelector('.stage-hist-stats')?.textContent).toContain('1 paragraph changed · 2 words added · 1 word removed'))
+
+    await act(async () => { useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' }) })
+    await vi.waitFor(() => expect(host!.querySelector('.stage-hist-stats')?.textContent).toContain('1段落を変更 · 2語追加 · 1語削除'))
+  })
 })
