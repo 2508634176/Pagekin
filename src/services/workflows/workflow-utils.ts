@@ -36,6 +36,7 @@ export { stripDraftThinkingTags as stripThinkingTags } from '../../shared/draft-
 
 const NO_AUTOMATIC_RETRY: ReadonlySet<string | undefined> = new Set([
   'GENERATION_PROVIDER_AUTH_FAILED',
+  'GENERATION_MODEL_REQUIRED',
   'ROOT_BUDGET_EXHAUSTED',
   FINALIZATION_CONTENT_FILTERED,
 ])

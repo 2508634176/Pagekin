@@ -205,6 +205,30 @@ export class GenerationRunRepository {
         }
         return false;
     }
+    hasInFlightRunForModel(modelId: string, inFlightRunIds: readonly string[] = []): boolean {
+        const runIds = new Set(inFlightRunIds);
+        const candidateRoots = this.db().prepare(
+            `SELECT root_action_id FROM generation_roots WHERE ${UNSEALED_ROOT} AND json_extract(action_json,'$.status') IS NOT 'sealed'`,
+        ).pluck().all() as string[];
+        if (candidateRoots.length > 0) {
+            const byRoot = runIndexOf(this.db()).runsOfRoots(candidateRoots);
+            const candidateRunIds = [...byRoot.values()].flatMap(entries => entries.map(entry => entry.runId));
+            if (candidateRunIds.length > 0) {
+                const attemptRunIds = this.db().prepare(
+                    "SELECT DISTINCT run_id FROM generation_attempts WHERE run_id IN (SELECT value FROM json_each(?)) AND json_extract(attempt_json,'$.status') IN ('reserved','dispatch-marked')",
+                ).pluck().all(encode(candidateRunIds)) as string[];
+                for (const runId of attemptRunIds) runIds.add(runId);
+            }
+        }
+        if (runIds.size === 0) return false;
+        const readModelId = this.db().prepare(
+            `SELECT json_extract(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,'$.sourceManifest.modelReceipt.modelId') FROM generation_runs WHERE run_id=?`,
+        ).pluck();
+        for (const runId of runIds) {
+            if (readModelId.get(runId) === modelId) return true;
+        }
+        return false;
+    }
     stateCheckChapters(runId: string): readonly ContinuityCheckChapter[] | null {
         const database = this.db();
         let entry = stateCheckChapterCache.get(database);

@@ -77,8 +77,15 @@ export class RepairLegacyCharacterRosterCommand extends BaseWorkflowCommand<stri
       void ignoreFailure('legacy roster repair cancellation failed', () => client.cancel())
     }, 50)
     try {
-      const modelId = context.generationModelId || routeModelId('legacy-character-roster-repair') || ''
-      const current = await client.open(handle ? { handle } : { modelId, uiActionNonce: `legacy-roster:${context.runId}` })
+      let request: { handle: MainGenerationRunHandle } | { modelId: string; uiActionNonce: string }
+      if (handle) {
+        request = { handle }
+      } else {
+        const modelId = context.generationModelId?.trim() || routeModelId('legacy-character-roster-repair')
+        if (!modelId) throw authorError(context.interfaceLocale, { code: 'GENERATION_MODEL_REQUIRED' })
+        request = { modelId, uiActionNonce: `legacy-roster:${context.runId}` }
+      }
+      const current = await client.open(request)
       pinWorkflowModel(context, current.modelId)
       context.mainGenerationRunHandle = current.view.handle
       context.data.legacyRosterGenerationHandle = current.view.handle

@@ -459,6 +459,7 @@ export const zhCN = {
   'error.modelSettingsFileDamaged': '没保存，models.json 坏了。请到数据文件夹移走它。',
   'error.stageModelUnavailable': '这个模型不能用了，仍用原来的。请另选一个。',
   'error.stageModelRequestInvalid': '分工设置没有保存，请重新选择。',
+  'error.modelInActiveGeneration': '这个模型正在生成，请等生成结束或取消后再删除。',
   'error.defaultModelRollbackFailed': '模型没删掉，但默认或分工设置丢了，请重新选。',
   'error.modelEndpointInvalid': 'Base URL 填错了，请到「设置 → AI 模型」修改。',
   'error.mcpConfigInvalid': 'MCP 配置坏了，没有加载服务器。请检查用户配置目录。',

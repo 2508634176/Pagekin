@@ -6,6 +6,7 @@ import { useProjectStore } from '../../../../stores/project-store'
 import { useWorkflowStore, type WorkflowContext, type WorkflowRun } from '../../../../stores/workflow-store'
 import { RunFinalizePostProcessCommand } from '../finalize-chapter.command'
 import { RepairLegacyCharacterRosterCommand } from '../legacy-character-roster-repair.command'
+import { errorCodeOf } from '../../../../i18n/app-errors'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 
 const SESSION = { projectId: 'p1', leaseId: 'l1', projectPath: 'C:/book' }
@@ -59,11 +60,10 @@ describe('缺模型前置拦截与多阶段模型追踪 (#1425, #1428)', () => {
       if (channel === 'db:post-process-create-run') return { success: true, id: 1 } as never
       if (channel === 'db:post-process-get-steps') return stepRows as never
       if (channel === 'db:post-process-mark-step-failed') {
-        const [, stepKey, error, attemptCount] = args as [number, string, string, number]
-        stepRows.push({ stepKey, stepLabel: '章节剧情要点', critical: true, ok: false, error, attemptCount, lastAttemptAt: '2026-12-23T00:00:00.000Z' })
+        const [, stepKey, errorMsg] = args as [number, string, string, string]
+        stepRows.push({ stepKey, label: '章节剧情要点', critical: true, ok: false, errorMsg, attemptCount: 1, lastAttemptAt: '2026-12-23T00:00:00.000Z' })
         return { success: true } as never
       }
-      if (channel === 'db:post-process-finish-run') return { success: true } as never
       if (channel === 'finalization-generation:read') return null as never
       if (channel === 'finalization-generation:begin') throw new Error('MODEL_NOT_FOUND')
       throw new Error(`Unexpected channel: ${String(channel)}`)
@@ -87,18 +87,23 @@ describe('缺模型前置拦截与多阶段模型追踪 (#1425, #1428)', () => {
   })
 
   it('旧角色名单修复无可用模型时前置抛 GENERATION_MODEL_REQUIRED 且绝不发 legacy-roster:begin', async () => {
-    const invoke = vi.spyOn(ipc, 'invokeWithProjectSession').mockImplementation(async (_session, channel) => {
+    const invoke = vi.spyOn(ipc, 'invokeWithProjectSession').mockImplementation((async (_session: unknown, channel: string) => {
       if (channel === 'legacy-roster:read-source') {
-        return { snapshot: { migrationState: 'legacy_markdown_only', revision: 1 } } as never
+        return { snapshot: { migrationState: 'legacy_markdown_only', revision: 1 } }
       }
-      if (channel === 'generation:list') return [] as never
+      if (channel === 'generation:list') return []
       if (channel === 'legacy-roster:begin') throw new Error('SHOULD_NOT_CALL_BEGIN')
       throw new Error(`Unexpected channel: ${String(channel)}`)
-    })
+    }) as never)
 
     const cmd = new RepairLegacyCharacterRosterCommand({ expectedProjectPath: SESSION.projectPath })
-    await expect(cmd.execute({ step: {}, context: contextOf(), callbacks: callbacks() }))
-      .rejects.toThrow('GENERATION_MODEL_REQUIRED')
+    let caught: unknown
+    try {
+      await cmd.execute({ step: {}, context: contextOf(), callbacks: callbacks() })
+    } catch (error) {
+      caught = error
+    }
+    expect(errorCodeOf(caught)).toBe('GENERATION_MODEL_REQUIRED')
     expect(invoke.mock.calls.some(([, channel]) => channel === 'legacy-roster:begin')).toBe(false)
   })
 

@@ -69,6 +69,11 @@ export default function StageModelsSection() {
   }
 
   const defaultLabel = label(defaultModelId)
+  const stageRoutes = MODEL_STAGES.map(stage => ({
+    stage,
+    route: routeStageModel(stage, { models, defaultModelId, stageModelIds }),
+  }))
+  const missingDefaultBanner = defaultLabel === null && stageRoutes.some(({ route }) => route.source === 'none')
   const single = generationModels.length === 1 && defaultLabel !== null
   const choose = async (stage: ModelStage, modelId: string | null) => {
     const request = (latestRequest.current[stage] ?? 0) + 1
@@ -85,14 +90,31 @@ export default function StageModelsSection() {
 
   return (
     <>
+      {missingDefaultBanner && (
+        <Notice
+          tone="warn"
+          title={text('还没有可用的默认模型', 'No usable default AI model', '使えるデフォルトのAIモデルがありません')}
+          actions={(
+            <Button variant="secondary" size="sm" onClick={() => openModels(false)}>
+              {text('前往配置默认模型', 'Configure default model', 'デフォルトモデルを設定')}
+              <ArrowRight size={14} aria-hidden="true" />
+            </Button>
+          )}
+        >
+          {text(
+            '跟随默认的环节现在无法生成，请设默认模型或单独指定。',
+            'Stages following the default cannot generate. Set a default or assign each stage.',
+            'デフォルトに従う工程は今すぐ生成できません。デフォルトを設定するか各工程に指定してください。',
+          )}
+        </Notice>
+      )}
       {single && (
         <Notice tone="info" title={text('只有一个 AI 模型时，各环节都用它', 'With one AI model, every stage uses it', 'AIモデルが1つのときはすべての工程で使います。')} actions={toModels}>
           {text('在「AI 模型」里再添加一个，就能给环节分工。', 'Add another in AI models to split the work.', '「AIモデル」で別のモデルを追加すると、工程ごとに割り当てられます。')}
         </Notice>
       )}
       <div className="stage-set-rows">
-        {MODEL_STAGES.map(stage => {
-          const route = routeStageModel(stage, { models, defaultModelId, stageModelIds })
+        {stageRoutes.map(({ stage, route }) => {
           const selectId = `${idPrefix}-${stage}`
           const saving = pending[stage] !== undefined
           const value = pending[stage] ?? (route.source === 'stage' ? route.modelId : '')

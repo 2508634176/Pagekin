@@ -386,9 +386,13 @@ export class RunFinalizePostProcessCommand extends BaseWorkflowCommand<PostProce
     const generation: FinalizePostProcessGeneration = {
       finalizedStage: (stepKey, generationContext) => runFinalizationGeneration({
         session: projectSession, slot: { source: this.params.finalizedSource, stepKey },
-        modelId: () => generationContext.generationModelId
-          ?? availableGenerationModelId(useLLMStore.getState().models, generationContext.data.finalizationModelId as string | undefined)
-          ?? routeModelId(stepKey === 'character_cards' ? 'finalized-character-state' : 'finalized-chapter-notes') ?? '',
+        modelId: () => {
+          const resolved = generationContext.generationModelId
+            ?? availableGenerationModelId(useLLMStore.getState().models, generationContext.data.finalizationModelId as string | undefined)
+            ?? routeModelId(stepKey === 'character_cards' ? 'finalized-character-state' : 'finalized-chapter-notes')
+          if (!resolved) throw new Error('GENERATION_MODEL_REQUIRED')
+          return resolved
+        },
         ...(generationContext.data.generationBatchId && generationContext.mainGenerationRootHandle
           ? { parentRootActionId: generationContext.mainGenerationRootHandle.rootActionId } : {}),
         ...explicit[stepKey],

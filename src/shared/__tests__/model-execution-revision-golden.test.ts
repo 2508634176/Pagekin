@@ -34,7 +34,7 @@ const BASE: ModelProfile = {
 
 const WITH_MAPPING: ModelProfile = {
   ...BASE,
-  reasoningOverride: 'on',
+  reasoningOverride: 'high',
   reasoningMapping: {
     adapter: 'openai-reasoning-effort',
     supportedEfforts: ['low', 'high'],
@@ -71,7 +71,7 @@ const EMBED: ModelProfile = {
 
 const GOLDEN_REVISIONS = [
   ['base', BASE, '0c0b91733e0281c861b2cae9349676ac6b18f7fb3f2e816ab02c8b3e2f35bbd8', 'a20fa5419acbea81eab68c55ceab027e65c4d92a6206cfe534ce2b3a61381fcb'],
-  ['withMapping', WITH_MAPPING, '6b854752e3d83ff1bd28dd8fc75edfabb4c961657d910cfbefa4c1b3807a0ecd', 'a20fa5419acbea81eab68c55ceab027e65c4d92a6206cfe534ce2b3a61381fcb'],
+  ['withMapping', WITH_MAPPING, '83f39782c2015661629a82e058424a733b9413a8866405e6818795f3585a72da', 'a20fa5419acbea81eab68c55ceab027e65c4d92a6206cfe534ce2b3a61381fcb'],
   ['minimal', MINIMAL, '362ba805082478e1ba6ab8f6d90e7cefc47f35188d88749f38c5c3e4e749f452', 'e8a18965eb5bd769c6d3a766a35ba709fa6bbebcbc16214aca6355a11a31f09e'],
   ['embed', EMBED, 'a27dca2787d0edac8b958befb57dcf577a057c081871d2a36ae80e7927d3267f', '5343f25134fe274eaf2511525aa42d49cd0ac0a28de8613d9c390ccbda9aeeb7'],
 ] as const
@@ -101,7 +101,7 @@ describe('模型执行修订黄金 SHA-256 契约 (#1426)', () => {
       reasoningMappingProvenance: {
         source: 'probed',
         probedAt: '2026-12-23T00:00:00.000Z',
-        probedFor: { protocol: 'openai', baseUrl: 'https://api.deepseek.com/v1', modelName: 'deepseek-v4-flash' },
+        probedFor: { protocol: 'openai', requestUrl: 'https://api.deepseek.com/v1/chat/completions', modelName: 'deepseek-v4-flash' },
       },
     }, 64000)
 

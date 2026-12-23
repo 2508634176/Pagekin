@@ -11,6 +11,7 @@ import { getActiveProjectSessionContext } from '../../shared/project-session-con
 import { EDITOR_INLINE_INSTRUCTION_MAX_LENGTH, type EditorInlineAnnotation } from '../../shared/editor-inline-generation'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { useLayoutStore } from '../../stores/layout-store'
+import { useWorkflowStore } from '../../stores/workflow-store'
 import { Button } from '../ui/Button'
 
 type Piece = { kind: 'same'; text: string } | { kind: 'change'; index: number; from: number; to: number; before: string; after: string }
@@ -123,11 +124,18 @@ export default function InlineAnnotationReview({ before, after, annotations, onC
       update(piece.index, { error: text('这处的批注太长，没法重新生成。可以点「编辑」直接改。', 'The notes for this change are too long to regenerate it. Use Edit to change it directly.', '注釈が長すぎて再生成できません。「編集」で直接修正できます。') })
       return
     }
+    const modelId = routeModelId('editor-inline')
+    if (!modelId) {
+      update(piece.index, { error: failureText(currentInterfaceLocale(), { code: 'GENERATION_MODEL_REQUIRED' }) })
+      return
+    }
     update(piece.index, { busy: true, accepted: false, editing: false, error: '' })
     const client = createEditorInlineGeneration(session)
+    const inlineToken = crypto.randomUUID()
     rerollClients.current.add(client)
+    useWorkflowStore.getState().beginInlineGeneration(inlineToken, modelId)
     try {
-      await client.open({ input: { action: 'instruct', instruction, documentText: selected, selectedText: selected, from: 0, to: selected.length }, modelId: routeModelId('editor-inline') ?? '', uiActionNonce: crypto.randomUUID() })
+      await client.open({ input: { action: 'instruct', instruction, documentText: selected, selectedText: selected, from: 0, to: selected.length }, modelId, uiActionNonce: crypto.randomUUID() })
       const receipt = await client.execute()
       if (receipt.outcome.status !== 'completed' || receipt.outcome.finishReason !== 'stop' || receipt.sourceStatus !== 'current' || !(receipt.run.candidates ?? receipt.run.artifacts).some(candidate => candidate.text === receipt.outcome.content && candidate.status === 'completed' && candidate.compositionEligible)) throw new Error(receipt.outcome.receipt.failureCode ?? 'REROLL_INCOMPLETE')
       const candidate = receipt.outcome.content
@@ -141,7 +149,10 @@ export default function InlineAnnotationReview({ before, after, annotations, onC
     } catch (cause) {
       update(piece.index, { busy: false, error: failureText(currentInterfaceLocale(), reasonOf(cause), { fallback: note('重新生成失败，请重试', 'Regeneration failed; try again', '再生成に失敗しました。再試行してください。') }) })
     }
-    finally { rerollClients.current.delete(client) }
+    finally {
+      useWorkflowStore.getState().endInlineGeneration(inlineToken)
+      rerollClients.current.delete(client)
+    }
   }
   return <section className="inline-annotation-review" aria-label={text('批注修改对比', 'Annotation revision comparison', '注釈による変更の比較')}>
     <p>{text('红色为删除，绿色为新增。点击标色文字可编辑、重新生成或接受；全部确认后自动保存版本。', 'Red is removed, green is added. Select a change to edit, reroll or accept it; confirming all saves a version.', '赤は削除、緑は追加で、色の付いた箇所を選ぶと編集、再生成、採用ができます。すべて確定するとバージョンが自動保存されます。')}</p>

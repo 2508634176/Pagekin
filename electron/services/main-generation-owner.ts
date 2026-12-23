@@ -1926,6 +1926,20 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       }
       return repository.hasActiveRunForModel(modelId, pendingRunIds)
     },
+    hasInFlightRunForModel: (modelId: string): boolean => {
+      if (closed || !deps.database.open) return false
+      const pendingRunIds: string[] = []
+      for (const key of pending.keys()) {
+        try {
+          const parsed = JSON.parse(key) as unknown
+          const runId = Array.isArray(parsed) && typeof parsed[0] === 'string' ? parsed[0] : undefined
+          if (runId) pendingRunIds.push(runId)
+        } catch {
+          continue
+        }
+      }
+      return repository.hasInFlightRunForModel(modelId, pendingRunIds)
+    },
     suspendForProjectClose: () => {
       preparations.clear()
       finalizedCharacters.close()

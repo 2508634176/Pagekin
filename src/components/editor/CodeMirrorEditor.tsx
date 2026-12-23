@@ -28,7 +28,9 @@ import { routeModelId } from '../../services/model-routing'
 import { countDraftUnits } from '../../shared/draft-units'
 import { activeInterfaceLocale, currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { useLayoutStore } from '../../stores/layout-store'
-import { displayedErrorMessage } from '../../i18n/app-errors'
+import { useWorkflowStore } from '../../stores/workflow-store'
+import { caughtFailure, displayedErrorMessage, failureText } from '../../i18n/app-errors'
+import { note } from '../../shared/failure'
 import { isTerminalProviderFailure } from '../../services/generation/generation-harness'
 import { networkFailureText } from '../../services/generation/prompt-budget-failure'
 import { getActiveProjectSessionContext, sameProjectSessionContext } from '../../shared/project-session-context'
@@ -286,7 +288,13 @@ export default function CodeMirrorEditor({
       const proof = (receipt.run.candidates ?? receipt.run.artifacts).find(candidate => candidate.text === receipt.outcome.content && candidate.status === 'completed' && candidate.compositionEligible === true)
       aiCandidateRef.current = proof ? { artifactId: proof.artifactId, textHash: proof.textHash } : null
       setAiResult(receipt.outcome.content); setAiError(receipt.sourceStatus === 'current' ? null : uiText('来源已变化，结果仅可复制', 'Sources changed; the result can only be copied.', '参照元が変わったため、結果はコピーのみ可能です。'))
-    } catch { if (sequence === aiRequestSequenceRef.current) setAiError(uiText('原运行未完整完成，结果不可应用', 'The original run did not complete; its result cannot be applied.', '元の実行が未完了のため、結果を適用できません。')) }
+    } catch (cause) {
+      if (sequence === aiRequestSequenceRef.current) {
+        setAiError(failureText(currentInterfaceLocale(), caughtFailure(cause), {
+          fallback: note('原运行未完整完成，结果不可应用', 'The original run did not complete; its result cannot be applied.', '元の実行が未完了のため、結果を適用できません。'),
+        }))
+      }
+    }
   }
 
   const recoveryKey = recoveryHandle ? JSON.stringify([recoveryNonce, recoveryHandle]) : ''
@@ -371,11 +379,11 @@ export default function CodeMirrorEditor({
   }, [])
 
   useEffect(() => {
-    if (aiResult === '') {
+    if (aiResult === '' && aiError === null) {
       const timer = setInterval(() => setLoadingDots(d => d.length >= 3 ? '.' : d + '.'), 400)
       return () => clearInterval(timer)
     }
-  }, [aiResult])
+  }, [aiResult, aiError])
 
   const handleUpdate = useCallback((v: ViewUpdate) => {
     if (v.docChanged) {
@@ -563,6 +571,7 @@ export default function CodeMirrorEditor({
 
   const handleAIAction = async (request: EditorInlineRequest, targetRange = selectionRange) => {
     let requestSequence: number | null = null
+    let inlineToken: string | null = null
     try {
       if (!targetRange || !editorRef.current?.view || !editable) return
       const session = getActiveProjectSessionContext()
@@ -579,6 +588,13 @@ export default function CodeMirrorEditor({
       setActiveAIAction(request.action)
       setActiveNote(request.action === 'instruct' ? request.instruction : request.action === 'batch-instruct' ? uiText(`共 ${request.annotations.length} 条批注`, `${request.annotations.length} annotations`, `注釈は全${request.annotations.length}件`) : null)
       setNoteDraft(null); setAiResult(''); setAiError(null); setMaterials(NO_MATERIALS)
+      const modelId = routeModelId('editor-inline')
+      if (!modelId) {
+        setAiError(failureText(currentInterfaceLocale(), { code: 'GENERATION_MODEL_REQUIRED' }))
+        return
+      }
+      inlineToken = crypto.randomUUID()
+      useWorkflowStore.getState().beginInlineGeneration(inlineToken, modelId)
       const novelConfig: Partial<NovelConfig> = useProjectStore.getState().currentProject?.novelConfig ?? {}
       const prepared = chapterNumber === undefined ? undefined : await prepareEditorChapterContext({ session, novelConfig,
         language: resolveWritingLanguage(novelConfig.writingLanguage), chapterNumber, action: request.action, precedingChars: targetRange.from })
@@ -591,7 +607,7 @@ export default function CodeMirrorEditor({
       aiTargetRef.current = { ...input, requestSequence, filePath, sessionKey: JSON.stringify(session), insertsAfter: false }
       const client = createEditorInlineGeneration(session)
       inlineRef.current = client
-      const recovery = await client.open({ input, modelId: routeModelId('editor-inline') ?? '', uiActionNonce: crypto.randomUUID() })
+      const recovery = await client.open({ input, modelId, uiActionNonce: crypto.randomUUID() })
       if (requestSequence !== aiRequestSequenceRef.current) return
       aiTargetRef.current.insertsAfter = editorInlineInsertsAfterSelection(recovery.context)
       setMaterials(materialsView(recovery.context, prepared?.threadsLeftOut))
@@ -617,9 +633,14 @@ export default function CodeMirrorEditor({
       setAiResult(receipt.outcome.content)
       if (receipt.sourceStatus !== 'current') setAiError(uiText('来源已变化，结果仅可复制', 'Sources changed; the result can only be copied.', '参照元が変わったため、結果はコピーのみ可能です。'))
       else if (request.action === 'batch-instruct' && documentChanged) setAiError(uiText('正文或原目标已变化，结果未应用；你仍可复制预览内容', 'The document or original target changed. The result was not applied; you can still copy the preview.', '本文または対象箇所が変わったため、結果は適用されていません。プレビューの内容はコピーできます。'))
-    } catch {
+    } catch (cause) {
       if (requestSequence !== aiRequestSequenceRef.current) return
-      setAiResult(''); setAiError(uiText('生成失败，结果不可应用', 'Generation failed; the result cannot be applied.', '生成に失敗したため、結果を適用できません。'))
+      setAiResult('')
+      setAiError(failureText(currentInterfaceLocale(), caughtFailure(cause), {
+        fallback: note('生成失败，结果不可应用', 'Generation failed; the result cannot be applied.', '生成に失敗したため、結果を適用できません。'),
+      }))
+    } finally {
+      if (inlineToken) useWorkflowStore.getState().endInlineGeneration(inlineToken)
     }
   }
 

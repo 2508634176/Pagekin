@@ -52,6 +52,7 @@ import { readMainGenerationPolicy } from '../main-generation-plan'
 import { ModelExecutionLeaseRegistry } from '../model-execution-lease'
 import type { GenerationRunServiceDependencies } from '../generation-run-service'
 import { registerLLMController } from '../../controllers/llm-controller'
+import type { DraftStatus } from '../../../src/shared/draft-status'
 import { DraftRepository } from '../../repositories/draft-repository'
 
 const Database = createRequire(import.meta.url)('better-sqlite3') as typeof import('better-sqlite3')
@@ -235,10 +236,8 @@ describe('精确在途模型删除门禁 (#1425)', () => {
 
   it('commitReview 正常跑完后（即使根仍 active/running）立即允许 llm:delete-model 删除', async () => {
     const reviewBody = JSON.stringify({
-      overallScore: 8,
       summary: '结构清晰。',
-      issues: [],
-      strengths: ['节奏稳'],
+      items: [{ category: '节奏', severity: 'pass', description: '开篇切入干脆。' }],
     })
     const { db, owner } = createOwnerFixture(async (_request, options) => {
       options.onVisible({ kind: 'delta', text: reviewBody })
@@ -252,16 +251,18 @@ describe('精确在途模型删除门禁 (#1425)', () => {
     const deleteHandler = mocks.handlers.get('llm:delete-model')!
 
     const content = '林岚推开木门，门外风雪正紧。'
-    const draft = DraftRepository.saveDraft(1, content, undefined, undefined, undefined, db)
+    const draftId = DraftRepository.create({ chapterNumber: 1, source: 'write', content, wordCount: content.length }, db)
+    const draftRow = db.prepare('SELECT version, status FROM drafts WHERE id = ?').get(draftId) as { version: number; status: DraftStatus }
     const prepared = owner.prepareReviewRevision({
       operation: 'review-chapter',
-      draftId: draft.id,
+      draftId,
       expectedDraft: {
         chapterNumber: 1,
-        version: draft.version,
-        status: draft.status,
+        version: draftRow.version,
+        status: draftRow.status,
         contentHash: textHash(content),
       },
+      authorInputs: [],
       uiLocale: 'zh-CN',
     })
     const view = owner.begin({
@@ -269,36 +270,33 @@ describe('精确在途模型删除门禁 (#1425)', () => {
       uiActionNonce: 'review-done-1',
       modelId: MODEL_A.id,
       chapterNumber: 1,
-      selectedDraftIds: [draft.id],
+      selectedDraftIds: [draftId],
       selectedFinalizedDraftIds: [],
-      promptKeys: ['review_chapter'],
-      skillStages: [],
+      promptKeys: ['consistency_check'],
+      skillStages: ['review'],
       output: 'structured-data',
+      authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(prepared.context) }],
       reviewRevisionContextId: prepared.contextId,
     })
     const prompt = '请审稿第一章。'
     owner.bindMaterialDecision(view.handle, {
-      mode: 'full',
+      version: 1,
+      verdict: 'admitted',
       promptHash: textHash(prompt),
-      budget: {
-        contextWindowTokens: 32768,
-        outputTokens: 2048,
-        safetyMarginTokens: 512,
-        inputTokens: 20000,
-        usedTokens: 100,
-      },
+      capacity: { maxInputUnits: 18_000, methodVersion: 'utf8-bytes-v1', admittedUnits: 0 },
+      coverage: { required: 0, included: 0, complete: true },
       included: [],
       omitted: [],
-      compressed: [],
     })
     const receipt = await owner.execute({
       handle: view.handle,
       invocationNonce: 'review-0',
       task: { purpose: 'review-chapter', output: 'structured-data', messages: [{ role: 'user', content: prompt }] },
     })
-    const artifact = receipt.run.candidates?.at(-1)
+    const artifact = receipt.run.artifacts.at(-1)
     expect(artifact).toBeTruthy()
     owner.commitReview({
+      contextId: prepared.contextId,
       handle: view.handle,
       artifact: { artifactId: artifact!.artifactId, revision: artifact!.revision, textHash: artifact!.textHash },
     })

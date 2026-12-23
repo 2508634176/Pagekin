@@ -192,7 +192,7 @@ describe('编辑与删除在途模型的无误报确认与拦截 (#1425, #1426)'
       reasoningMappingProvenance: {
         source: 'probed',
         probedAt: '2026-12-23T00:00:00.000Z',
-        probedFor: { protocol: 'openai', baseUrl: 'https://api.deepseek.com', modelName: 'mock-a' },
+        probedFor: { protocol: 'openai', requestUrl: 'https://api.deepseek.com/v1/chat/completions', modelName: 'mock-a' },
       },
     }
     storedModels = [MOCK_A, MOCK_B, BGE]
@@ -234,7 +234,7 @@ describe('编辑与删除在途模型的无误报确认与拦截 (#1425, #1426)'
 
   it('多阶段运行（generationModelIds）或行内 AI 正在使用模型时，前端同步拦截删除且不发 llm:delete-model', async () => {
     useWorkflowStore.setState({
-      activeRuns: [runningWorkflow({ generationModelId: MOCK_A.id, generationModelIds: [MOCK_A.id, MOCK_B.id] } as WorkflowRun)],
+      activeRuns: [runningWorkflow({ generationModelId: MOCK_A.id, generationModelIds: [MOCK_A.id, MOCK_B.id] })],
     })
     useLayoutStore.setState({ settingsSection: 'llm' })
     await mount()

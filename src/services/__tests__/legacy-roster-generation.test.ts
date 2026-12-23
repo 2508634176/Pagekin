@@ -15,8 +15,8 @@ const stored = { view: { handle: { ...handle, epoch: '会话2' }, status: 'compl
 const originalModel = useLLMStore.getState().defaultModelId
 function install(invoke: ReturnType<typeof vi.fn>) { vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } }); return createLegacyRosterGeneration(session) }
 function params(): CommandExecuteParams { return { step: {}, context: { runId: '界面动作', projectPath: session.projectPath, projectSession: session, data: {}, cancelled: false }, callbacks: { log: vi.fn(), setProgress: vi.fn(), onChunk: vi.fn() } } as unknown as CommandExecuteParams }
-beforeEach(() => { useProjectStore.setState({ currentProject: { id: session.projectId, path: session.projectPath, sessionLease: session.leaseId, novelConfig: {} } as never }); useLLMStore.setState({ defaultModelId: '' }); useWorkflowStore.setState({ activeRuns: [], history: [] }) })
-afterEach(() => { vi.unstubAllGlobals(); useProjectStore.setState({ currentProject: null }); useLLMStore.setState({ defaultModelId: originalModel }); vi.restoreAllMocks() })
+beforeEach(() => { useProjectStore.setState({ currentProject: { id: session.projectId, path: session.projectPath, sessionLease: session.leaseId, novelConfig: {} } as never }); useLLMStore.setState({ models: [{ id: '默认模型', purposes: ['generation'] }] as never, defaultModelId: '默认模型', stageModelIds: {} }); useWorkflowStore.setState({ activeRuns: [], history: [] }) })
+afterEach(() => { vi.unstubAllGlobals(); useProjectStore.setState({ currentProject: null }); useLLMStore.setState({ models: [], defaultModelId: originalModel, stageModelIds: {} }); vi.restoreAllMocks() })
 it('第三会话恢复原model与artifact，仅stage不重新请求，不正式采用', async () => {
  const invoke = vi.fn(async (channel: string) => { if (channel === 'legacy-roster:read') return stored; if (channel === 'legacy-roster:stage') return batch; throw new Error(channel) })
  install(invoke); const args = params()

@@ -50,7 +50,12 @@ beforeEach(async () => {
   failureCode = undefined
   diagnostics = undefined
   useProjectStore.setState({ currentProject: { id: 'editor-project', sessionLease: 'editor-epoch', path: 'C:/合成编辑器', novelConfig: {} } as never })
-  useLLMStore.setState({ defaultModelId: 'editor-model', loaded: true })
+  useLLMStore.setState({
+    models: [{ id: 'editor-model', name: 'Editor', purposes: ['generation'] } as never],
+    defaultModelId: 'editor-model',
+    stageModelIds: {},
+    loaded: true,
+  })
   const recoveries = new Map<string, unknown>()
   invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
     if (channel === 'editor-inline:begin') {
