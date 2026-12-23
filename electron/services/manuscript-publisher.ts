@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import { titleIsOwnChapterNumber } from '../../src/shared/chapter-number-title'
 import { shortenTitleForFileName } from '../../src/shared/chapter-title-limit'
+import { stripLeadingDuplicateChapterHeading } from '../../src/shared/manuscript-heading-dedup'
 import { retryWhileWindowsFileBusy } from '../utils/windows-file-busy-retry'
 
 const WINDOWS_ILLEGAL_FILE_NAME_CHARS = /[<>:"/\\|?*]/g
@@ -117,9 +118,17 @@ export function republishTarget(input: PublishManuscriptInput & Pick<ManuscriptT
   return resolveManuscriptTarget(input).fileName
 }
 
-export function writtenManuscripts({ chapterNumber, chapterTitle, content }: ManuscriptChapter): [current: string, earlier: string] {
-  const written = (title: string) => `${chapterHeading(chapterNumber, title)}\n\n${content.replace(/^#+ .*\r?\n*/, '')}`
-  return [written(headerTitle(chapterNumber, chapterTitle)), written(sanitizeWindowsFileNamePart(chapterTitle))]
+export function writtenManuscripts({ chapterNumber, chapterTitle, content }: ManuscriptChapter): [current: string, ...earlier: string[]] {
+  const currentTitle = headerTitle(chapterNumber, chapterTitle)
+  const earlierTitle = sanitizeWindowsFileNamePart(chapterTitle)
+  const dedupedBody = stripLeadingDuplicateChapterHeading({ chapterNumber, chapterTitle, content })
+  const legacyBody = content.replace(/^#+ .*\r?\n*/u, '')
+  const current = `${chapterHeading(chapterNumber, currentTitle)}\n\n${dedupedBody}`
+  const legacyForms = [
+    `${chapterHeading(chapterNumber, currentTitle)}\n\n${legacyBody}`,
+    `${chapterHeading(chapterNumber, earlierTitle)}\n\n${legacyBody}`,
+  ].filter((form, index, forms) => form !== current && forms.indexOf(form) === index)
+  return [current, ...legacyForms]
 }
 
 export async function publishManuscript(input: PublishManuscriptInput): Promise<void> {
