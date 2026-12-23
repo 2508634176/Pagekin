@@ -1,5 +1,6 @@
 import { useProjectStore } from '../../stores/project-store'
 import { MAX_BATCH_CHAPTERS, MIN_BATCH_CHAPTERS, type GenerationBatchProgress } from '../../shared/generation-owner-contract'
+import { isRootBudgetExhaustedFailure } from '../../shared/generation-contract'
 import { hashAuthorText } from '../../shared/source-ref'
 import { parseResourceUri } from '../../shared/project-paths'
 import { workflowResourceKey, type WorkflowContext, type WorkflowDefinition, type WorkflowStep, type StepCallbacks } from '../../stores/workflow-store'
@@ -25,7 +26,7 @@ import type { FinalizeOutcome } from '../../shared/finalization-gap'
 import { normalizeChapterWordsTarget } from './chapter-creation-parameters'
 import { WorkflowCancelledError } from './workflow-cancellation'
 import { authorError, errorCodeOf, titledFallback } from '../../i18n/app-errors'
-import { AuthorError, note } from '../../shared/failure'
+import { AuthorError, note, type AuthorNote } from '../../shared/failure'
 import { errorLocaleForRun } from '../../i18n/core'
 import { currentInterfaceLocale } from '../../stores/locale-store'
 
@@ -146,6 +147,73 @@ async function captureBatchFinalizationSnapshot(
   }
 }
 
+function hasRootBudgetExhaustedError(error: unknown): boolean {
+  if (isRootBudgetExhaustedFailure(errorCodeOf(error))) return true
+  return error instanceof Error && isRootBudgetExhaustedFailure(errorCodeOf(error.cause))
+}
+
+type BatchBudgetRootState = 'recoverable' | 'blocked' | 'unknown'
+type BatchBudgetFailureStage = 'drafting' | 'auto_finalize'
+
+const BATCH_BUDGET_EXHAUSTED_NOTES: Record<BatchBudgetFailureStage, Record<BatchBudgetRootState, AuthorNote>> = {
+  drafting: {
+    recoverable: note(
+      '这一批的额度用完了。请点「不再恢复」，重新开批。',
+      'This batch has reached its limit. Choose Dismiss, then start a new batch.',
+      'この一括執筆は上限に達しました。「復元を見送る」を選び、新しく開始してください。',
+    ),
+    blocked: note(
+      '已完成章节已保存，这一批额度用完了。请为剩余章节重新开批。',
+      'Completed chapters are saved; this batch reached its limit. Start a new batch for the remaining chapters.',
+      '完了した章は保存済みです。この一括執筆は上限に達したため、残りの章で新しく開始してください。',
+    ),
+    unknown: note(
+      '这一批额度用完了，暂未能确认批次状态。请刷新后查看。',
+      'This batch reached its limit, and its status could not be confirmed. Refresh to check the batch state.',
+      'この一括執筆は上限に達しましたが、状態を確認できませんでした。更新して状況を確認してください。',
+    ),
+  },
+  auto_finalize: {
+    recoverable: note(
+      '这一批额度用完。请点「不再恢复」，到「正文」处理本章再开批。',
+      'This batch reached its limit. Choose Dismiss, finish this chapter in Manuscript, then start a new batch.',
+      'この一括執筆は上限に達しました。「復元を見送る」を選び、「本文」でこの章を処理してから新しく開始してください。',
+    ),
+    blocked: note(
+      '本章已保存，额度用完。请先到「正文」处理，再为剩余章节开批。',
+      'This chapter is saved; this batch reached its limit. Finish it in Manuscript first, then start a new batch for the remaining chapters.',
+      'この章は保存済みです。この一括執筆は上限に達しました。先に「本文」でこの章を処理し、残りの章で新しく開始してください。',
+    ),
+    unknown: note(
+      '本章已保存，额度用完，批次状态未确认。请先到「正文」查看。',
+      'This chapter is saved; this batch reached its limit, and its status could not be confirmed. Check this chapter in Manuscript first.',
+      'この章は保存済みですが、一括執筆は上限に達し状態を確認できませんでした。先に「本文」でこの章を確認してください。',
+    ),
+  },
+}
+
+async function readBatchBudgetRootState(
+  projectSession: ProjectSessionContext,
+  rootHandle: GenerationBatchProgress['rootHandle'],
+): Promise<BatchBudgetRootState> {
+  const rootView = await ipc.invokeWithProjectSession(projectSession, 'generation:read', rootHandle).catch(() => null)
+  if (!rootView?.ledger || rootView.ledger.blockedCode === undefined) return 'unknown'
+  return rootView.ledger.blockedCode === null ? 'recoverable' : 'blocked'
+}
+
+async function batchBudgetExhaustedError(
+  projectSession: ProjectSessionContext,
+  rootHandle: GenerationBatchProgress['rootHandle'],
+  stage: BatchBudgetFailureStage,
+  uiLocale: Locale,
+): Promise<AuthorError> {
+  const rootState = await readBatchBudgetRootState(projectSession, rootHandle)
+  return authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), {
+    code: 'ROOT_BUDGET_EXHAUSTED',
+    note: BATCH_BUDGET_EXHAUSTED_NOTES[stage][rootState],
+  })
+}
+
 function writeBatchDraft({ currentChapterRunHandle: started, currentChapterRun, models }: GenerationBatchProgress,
   write: (run: Pick<GenerateDraftCommandOptions, 'resumeHandle' | 'replacesRunId'>) => Promise<string>): Promise<string> {
   if (!started) return write({})
@@ -194,6 +262,12 @@ async function runOneBatchChapter(
   context.mainGenerationRootHandle = Object.freeze({ ...progress.rootHandle })
   context.data.generationBatchId = progress.batchId
   const saved = progress.completedChapters.find(item => item.chapterNumber === chapterNumber)
+  const translateBudgetFailure = (stage: BatchBudgetFailureStage) => async (error: unknown): Promise<never> => {
+    if (hasRootBudgetExhaustedError(error)) {
+      throw await batchBudgetExhaustedError(projectSession, progress.rootHandle, stage, uiLocale)
+    }
+    throw error
+  }
   const finishPostProcess = async (chapter: GenerationBatchProgress['completedChapters'][number], finalizationId: string,
     { title, characters }: Pick<ChapterInfo, 'title' | 'characters'>, stepKeys?: readonly string[]) => {
     const project = useProjectStore.getState().currentProject
@@ -203,7 +277,7 @@ async function runOneBatchChapter(
       finalizedSource: { draftId: chapter.draftId, chapterNumber, finalizationId, contentHash: chapter.contentHash },
       sourceLabel: localeText(uiLocale, `第${chapterNumber}章定稿`, `Chapter ${chapterNumber} finalization`),
       stopOnFailure: true, onlyFailed: true, retryInvalidResult: true, skipBlueprintStateCheck: true, chapterEntities: characters, stepKeys,
-    }).execute({ step, context, callbacks })
+    }).execute({ step, context, callbacks }).catch(translateBudgetFailure('auto_finalize'))
   }
   if (saved?.finalizationId && saved.characterStatePending) {
     const blueprint = await ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get', chapterNumber, projectPath)
@@ -264,10 +338,7 @@ async function runOneBatchChapter(
   const writeDraft = (run: Pick<GenerateDraftCommandOptions, 'resumeHandle' | 'replacesRunId'>) => new GenerateDraftCommand(chapterInfo, {
     batchId: progress.batchId, selectedCandidateDrafts: selectedCandidates, ...run,
   }).execute({ step, context, callbacks })
-  const draftContent = savedDraft?.content ?? await writeBatchDraft(progress, writeDraft).catch((error: unknown) => {
-    if (errorCodeOf(error) !== 'ROOT_BUDGET_EXHAUSTED') throw error
-    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('这一批的额度用完了。请点「不再恢复」，重新开批。', 'This batch has reached its limit. Choose Dismiss, then start a new batch.', 'この一括執筆は上限に達しました。「復元を見送る」を選び、新しく開始してください。') })
-  })
+  const draftContent = savedDraft?.content ?? await writeBatchDraft(progress, writeDraft).catch(translateBudgetFailure('drafting'))
   if (saved) {
     context.data.draftId = saved.draftId
     context.data.draftVersion = saved.version
@@ -328,7 +399,7 @@ async function runOneBatchChapter(
     skipBlueprintStateCheck: true,
     eventSource: 'batch',
     ...(snapshot ? { snapshot } : {}),
-  }).execute({ step, context, callbacks })
+  }).execute({ step, context, callbacks }).catch(translateBudgetFailure('auto_finalize'))
 
   const finalized = await ipc.invokeWithProjectSession(projectSession, 'generation:read-batch', { batchId: progress.batchId })
   const finalizationId = finalized.completedChapters.find(item => item.chapterNumber === chapterNumber)?.finalizationId

@@ -58,6 +58,7 @@ vi.mock('../../ipc-client', () => ({
         return undefined
       }
       if (channel === 'generation:read-batch' || channel === 'generation:confirm-batch-finalization') return structuredClone(doubles.batch)
+      if (channel === 'generation:read') return { handle: args[0], status: 'running', nonReplayable: false, artifacts: [], ledger: { blockedCode: null } }
       if (channel === 'db:draft-get-full') {
         const item = doubles.batch?.completedChapters.find(item => item.draftId === args[0])
         if (item) return { ...item, id: item.draftId, content: doubles.draftContents.get(item.draftId) ?? 'generated draft' }
