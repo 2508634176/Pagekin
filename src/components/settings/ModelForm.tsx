@@ -155,7 +155,7 @@ export function ModelForm({
 }: {
   model: ModelProfile
   onChange: (m: ModelProfile) => void
-  confirmSave: (model: ModelProfile) => Promise<boolean>
+  confirmSave: (model: ModelProfile, options?: { clearReasoningMapping?: boolean }) => Promise<boolean>
   onSave: (model: ModelProfile, connected: boolean, options?: { clearReasoningMapping?: boolean }) => void
   onCancel: () => void
   saving: boolean
@@ -450,7 +450,10 @@ export function ModelForm({
   }
 
   const handleSave = async () => {
-    if (!await confirmSave(model)) return
+    const clearOptions = reasoningCleared.current && model.reasoningMapping === undefined
+      ? { clearReasoningMapping: true }
+      : undefined
+    if (!await confirmSave(model, clearOptions)) return
     if (!testPassed.current) {
       const flight = testFlight.current ?? runTest()
       setSaveStep('testing')

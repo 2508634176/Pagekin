@@ -459,6 +459,7 @@ export const jaJP = {
   'error.modelSettingsFileDamaged': 'models.json が壊れているため、保存していません。データフォルダーから移動し、モデルを追加し直してください。',
   'error.stageModelUnavailable': 'そのモデルは使えなくなったため、今のモデルのままです。別のモデルを選んでください。',
   'error.stageModelRequestInvalid': '工程の設定を保存できませんでした。選び直してください。',
+  'error.modelInActiveGeneration': 'このモデルは生成中です。完了するかキャンセルしてから削除してください。',
   'error.defaultModelRollbackFailed': 'モデルは削除されていませんが、デフォルトか工程の設定が失われました。選び直してください。',
   'error.modelEndpointInvalid': 'Base URL が正しくありません。「設定 → AIモデル」で修正してください。',
   'error.mcpConfigInvalid': 'MCP の設定が破損しているため、サーバーを読み込めません。ユーザー設定フォルダーを確認してください。',

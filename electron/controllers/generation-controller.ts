@@ -47,6 +47,12 @@ export function hasActiveGenerationForModel(modelId: string): boolean {
   }
   return false
 }
+export function hasInFlightGenerationForModel(modelId: string): boolean {
+  for (const entry of owners.values()) {
+    if (entry.owner.hasInFlightRunForModel(modelId)) return true
+  }
+  return false
+}
 export function assertGenerationSourcesCurrent(handle: MainGenerationRunHandle, blueprintRange?: { startChapter: number; endChapter: number }): void {
   const database = getProjectDb()
   const entry = database && owners.get(database)

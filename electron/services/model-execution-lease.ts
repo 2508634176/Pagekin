@@ -5,6 +5,10 @@ import type {
   ModelExecutionLeaseReceipt,
   ModelProfile,
 } from '../../src/shared/ipc-channels'
+import {
+  modelExecutionEndpointSubject,
+  modelExecutionRevisionInput,
+} from '../../src/shared/model-execution-revision'
 import { contextWindowOutputCap, resolveContextWindow, type ContextWindowSource } from '../../src/shared/model-profile-draft'
 import { resolveModelProfileCapabilities, resolveModelProfileStructuredOutput } from '../../src/shared/provider-presets'
 
@@ -44,27 +48,10 @@ function sha256(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
-function normalizeEndpoint(baseUrl: string): string {
-  const trimmed = baseUrl.trim()
-  try {
-    const endpoint = new URL(trimmed)
-    endpoint.hash = ''
-    endpoint.search = ''
-    endpoint.username = ''
-    endpoint.password = ''
-    endpoint.pathname = endpoint.pathname.replace(/\/+$/u, '') || '/'
-    return endpoint.toString().replace(/\/$/u, '')
-  } catch {
-    throw new ModelExecutionLeaseError('MODEL_ENDPOINT_INVALID')
-  }
-}
-
 function endpointSubject(model: ModelProfile) {
-  return {
-    provider: model.provider,
-    protocol: model.protocol,
-    endpoint: normalizeEndpoint(model.baseUrl),
-  }
+  const subject = modelExecutionEndpointSubject(model)
+  if (!subject) throw new ModelExecutionLeaseError('MODEL_ENDPOINT_INVALID')
+  return subject
 }
 
 function positiveInteger(value: unknown): number | null {
@@ -125,18 +112,9 @@ export function resolveModelExecutionCapabilityEvidence(
 }
 
 function modelRevision(model: ModelProfile): string {
-  return sha256({
-    id: model.id,
-    ...endpointSubject(model),
-    modelName: model.modelName,
-    temperature: model.temperature,
-    maxTokens: model.maxTokens,
-    capabilities: model.capabilities ?? null,
-    reasoningOverride: model.reasoningOverride ?? 'auto',
-    ...(model.reasoningMapping ? { reasoningMapping: model.reasoningMapping } : {}),
-    purposes: model.purposes,
-    embeddingOptions: model.embeddingOptions ?? null,
-  })
+  const input = modelExecutionRevisionInput(model)
+  if (!input) throw new ModelExecutionLeaseError('MODEL_ENDPOINT_INVALID')
+  return sha256(input)
 }
 
 export interface CreateModelExecutionLeaseReceiptOptions {

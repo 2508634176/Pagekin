@@ -94,6 +94,7 @@ export interface WorkflowRun {
   projectPath: string
   projectSession: ProjectSessionContext | null
   generationModelId?: string
+  generationModelIds?: readonly string[]
   chapterWordsTarget?: number
   resourceKeys?: readonly string[]
   readResourceKeys?: readonly string[]
@@ -272,6 +273,7 @@ interface WorkflowState {
   activeRuns: WorkflowRun[]
   history: WorkflowRun[]
   globalLogs: Array<{ time: string; level: 'info' | 'warn' | 'error'; message: string }>
+  activeInlineModelIds: Readonly<Record<string, string>>
 
   waitingRuns: Record<string, { waitingForConfirm: boolean; waitingAfterStepIndex: number }>
 
@@ -291,6 +293,8 @@ interface WorkflowState {
   pauseWorkflow: (runId: string) => void
   resumeWorkflow: (runId: string) => void
   recordRunGenerationModel: (runId: string, modelId: string) => void
+  beginInlineGeneration: (token: string, modelId: string) => void
+  endInlineGeneration: (token: string) => void
   addLog: (level: 'info' | 'warn' | 'error', message: string, locale?: Locale) => void
   clearLogs: () => void
 }
@@ -325,6 +329,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
   activeRuns: [],
   history: [],
   globalLogs: [],
+  activeInlineModelIds: {},
   waitingRuns: {},
 
   isTypeRunning: (type) => get().activeRuns.some(r =>
@@ -465,7 +470,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
       projectSession,
       writingLanguage,
       uiLocale,
-      ...(generationModelId ? { generationModelId } : {}),
+      ...(generationModelId ? { generationModelId, generationModelIds: [generationModelId] } : {}),
       ...(chapterWordsTarget ? { chapterWordsTarget } : {}),
       ...(resourceKeys ? { resourceKeys } : {}),
       ...(readResourceKeys ? { readResourceKeys } : {}),
@@ -1042,8 +1047,31 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
   },
 
   recordRunGenerationModel: (runId, modelId) => {
+    const normalized = normalizeGenerationModelId(modelId)
+    if (!normalized) return
     const run = get().activeRuns.find(candidate => candidate.id === runId)
-    if (run && run.generationModelId !== modelId) updateRunById(set, runId, { generationModelId: modelId })
+    if (!run) return
+    const existing = run.generationModelIds ?? (run.generationModelId ? [run.generationModelId] : [])
+    const nextIds = existing.includes(normalized) ? existing : [...existing, normalized]
+    if (run.generationModelId !== normalized || nextIds !== existing || run.generationModelIds === undefined) {
+      updateRunById(set, runId, { generationModelId: normalized, generationModelIds: nextIds })
+    }
+  },
+
+  beginInlineGeneration: (token, modelId) => {
+    const normalized = normalizeGenerationModelId(modelId)
+    if (!token || !normalized) return
+    set(s => ({ activeInlineModelIds: { ...s.activeInlineModelIds, [token]: normalized } }))
+  },
+
+  endInlineGeneration: (token) => {
+    if (!token) return
+    set(s => {
+      if (!Object.hasOwn(s.activeInlineModelIds, token)) return s
+      const next = { ...s.activeInlineModelIds }
+      delete next[token]
+      return { activeInlineModelIds: next }
+    })
   },
 
   addLog: (level, message, locale = useLocaleStore.getState().locale) => {

@@ -259,6 +259,7 @@ export interface LLMControllerOptions {
   emitAutoProbe?: (event: ReasoningAutoProbeEvent) => void
   probe?: typeof probeOpenAIReasoning
   isModelInGeneration?: (modelId: string) => boolean
+  isModelInFlight?: (modelId: string) => boolean
 }
 
 function rememberContextWindow(snapshot: ModelProfile, windowTokens: number): void {
@@ -375,6 +376,9 @@ export function registerLLMController(options?: LLMControllerOptions) {
     let originalConfig: GlobalConfig | undefined
     let configChanged = false
     try {
+      if (options?.isModelInFlight?.(modelId)) {
+        throw new Error('LLM_MODEL_IN_ACTIVE_GENERATION')
+      }
       const modelsRead = tryReadJsonFile<StoredModelProfile[]>(MODELS_CONFIG_PATH)
       if (modelsRead.status === 'error') throw new Error('LLM_MODEL_CONFIG_CORRUPT', { cause: modelsRead.error })
       const originalModels = modelsRead.status === 'ok' ? normalizeModelProfiles(modelsRead.value) : []

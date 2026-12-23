@@ -457,6 +457,7 @@ export const enUS = {
   'error.modelSettingsFileDamaged': 'Not saved: models.json is damaged. Move it out of the app data folder, then add your models again.',
   'error.stageModelUnavailable': 'That model is no longer available, so the current one stays. Choose another.',
   'error.stageModelRequestInvalid': 'The stage setting was not saved. Choose again.',
+  'error.modelInActiveGeneration': 'This model is generating. Wait for it to finish or cancel it before deleting.',
   'error.defaultModelRollbackFailed': 'The model was not deleted, but its default or stage settings were lost. Choose them again.',
   'error.modelEndpointInvalid': 'The Base URL is wrong. Correct it in Settings > AI models.',
   'error.mcpConfigInvalid': 'The MCP configuration is damaged, so no servers were loaded. Check it in the user config folder.',

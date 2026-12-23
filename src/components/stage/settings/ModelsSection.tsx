@@ -112,7 +112,7 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
             label={retrieval ? text('检索模型', 'Retrieval models', '検索モデル') : text('AI 模型', 'AI models', 'AIモデル')}
             onEdit={section.edit}
             onSetDefault={modelId => void section.setDefault(modelId)}
-            onDelete={setDeleting}
+            onDelete={model => { if (!section.blockDeleteIfInUse(model.id)) setDeleting(model) }}
           />
         )}
       <DangerConfirm
