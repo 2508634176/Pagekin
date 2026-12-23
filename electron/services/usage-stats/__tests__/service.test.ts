@@ -46,7 +46,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   choice = 'off'
-  services.splice(0)
+  for (const service of services.splice(0)) service.dispose()
   server.closeAllConnections()
   await new Promise(resolve => { server.close(resolve) })
   fs.rmSync(directory, { recursive: true, force: true })
@@ -509,4 +509,50 @@ it('请求只带固定的请求头', async () => {
     accept: '*/*', 'accept-language': '*', 'sec-fetch-mode': 'cors', 'accept-encoding': 'gzip, deflate',
   })
   expect(request.method).toBe('POST')
+})
+
+it('释放后取消启动延迟定时器并掐断在途请求，不删本机记录', async () => {
+  newcomer = false
+  await enabled()
+  weekLater()
+  const delayed = new UsageStatsService({
+    statePath, endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/report`, startDelayMs: 60, stopsAt,
+    choice: () => choice, saveChoice: next => saveChoice(next), profile: () => profile, isNewcomer: () => newcomer, now: () => now,
+  })
+  services.push(delayed)
+  delayed.start()
+  delayed.dispose()
+  await new Promise(resolve => { setTimeout(resolve, 120) })
+  expect(received).toEqual([])
+  expect(fs.existsSync(statePath)).toBe(true)
+
+  reply = 'hang'
+  const active = launch()
+  await vi.waitFor(() => expect(received).toHaveLength(1), 10_000)
+  expect(received[0]!.request.socket.destroyed).toBe(false)
+  active.dispose()
+  await vi.waitFor(() => expect(received[0]!.request.socket.destroyed).toBe(true), 10_000)
+  expect(fs.existsSync(statePath)).toBe(true)
+})
+
+it('释放后 choose 不会修改配置、删记录或发请求', async () => {
+  newcomer = false
+  const service = await enabled()
+  const before = fs.readFileSync(statePath, 'utf8')
+  const saved: string[] = []
+  saveChoice = next => { saved.push(next); choice = next; return true }
+  service.dispose()
+
+  expect(service.choose(false)).toBeNull()
+  expect(saved).toEqual([])
+  expect(choice).toBe('on')
+  expect(fs.readFileSync(statePath, 'utf8')).toBe(before)
+
+  choice = 'off'
+  expect(service.choose(true)).toBeNull()
+  await settled()
+  expect(saved).toEqual([])
+  expect(choice).toBe('off')
+  expect(fs.readFileSync(statePath, 'utf8')).toBe(before)
+  expect(received).toEqual([])
 })
