@@ -27,7 +27,7 @@ const originalProjectState = useProjectStore.getState()
 const originalLocaleState = useLocaleStore.getState()
 
 function setupScenario(options: {
-  locale?: 'zh-CN' | 'en-US' | 'ja-JP'
+  locale?: 'zh-CN' | 'en-US'
   writingLanguage?: 'zh-CN' | 'en-US'
   userSkills?: MockUserSkillEntry[]
   bindings?: Partial<Record<WritingSkillStage, string>>

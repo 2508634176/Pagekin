@@ -572,7 +572,7 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
             } else {
                 const skillRoot = scope === 'project' ? deps.projectStorageRoot : deps.globalDataRoot;
                 text = observe(skillRoot, `skills/${name}/SKILL.md`, true)?.toString('utf8');
-                if (!text) {
+                if (text === undefined) {
                     const skillsDirectory = path.join(skillRoot, 'skills');
                     if (fs.existsSync(skillsDirectory)) {
                         const skillsInfo = fs.lstatSync(skillsDirectory);

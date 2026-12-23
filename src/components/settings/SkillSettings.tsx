@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Download, FileText, FolderOpen, Link2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
+import { AlertTriangle, Download, FileText, FolderOpen, Link2, OctagonAlert, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import { projectSessionContextFromProject, sameProjectSessionContext } from '../../shared/project-session-context'
+import { resolveWritingLanguage, type WritingLanguage } from '../../shared/writing-language'
 import {
+  isValidWritingSkillDirectoryName,
   MAX_WRITING_SKILL_BYTES,
+  parseWritingSkillId,
   WRITING_SKILL_STAGES,
+  writingSkillSupportsLanguage,
   type LocalWritingSkillInspection,
   type LocalWritingSkillSourceKind,
   type RemoteWritingSkillInspection,
@@ -17,8 +21,10 @@ import { useProjectStore } from '../../stores/project-store'
 import { ipc } from '../../services/ipc-client'
 import { skillRegistry, type LoadedSkill } from '../../services/agent/skill-registry'
 import {
+  evaluateWritingSkillBinding,
   loadWritingSkillBindings,
   saveWritingSkillBinding,
+  type WritingSkillBindingEvaluation,
 } from '../../services/agent/writing-skill-bindings'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
@@ -94,6 +100,9 @@ const BUILTIN_SKILL_COPY: Record<string, { name: readonly [string, string]; desc
 
 type Bindings = Partial<Record<WritingSkillStage, string>>
 
+type StageBindingDiagnosis = { readonly status: 'unbound' } | WritingSkillBindingEvaluation
+type BrokenStageBindingDiagnosis = Exclude<StageBindingDiagnosis, { status: 'unbound' | 'valid' }>
+
 type SkillCandidate =
   | { origin: 'github'; inspection: RemoteWritingSkillInspection }
   | { origin: 'local'; inspection: LocalWritingSkillInspection }
@@ -119,6 +128,69 @@ function localizedSkillDescription(skill: LoadedSkill, text: LocalizedText): str
 function stageCopy(text: LocalizedText, stage: WritingSkillStage): string {
   const copy = STAGE_COPY[stage]
   return text(copy[0], copy[1], copy[2])
+}
+
+function formatCompatibilityReasons(reasons: readonly WritingSkillCompatibilityReason[], text: LocalizedText): string {
+  return reasons.map((reason) => {
+    const copy = REASON_COPY[reason]
+    return copy ? text(copy[0], copy[1], copy[2]) : reason
+  }).join(text('；', '; ', '、'))
+}
+
+function diagnoseStageBinding(
+  boundId: string | undefined,
+  writingLanguage: WritingLanguage,
+  skills: readonly LoadedSkill[],
+): StageBindingDiagnosis {
+  if (!boundId) return { status: 'unbound' }
+  const evaluation = evaluateWritingSkillBinding(boundId, writingLanguage, skills)
+  if (evaluation.status !== 'missing') return evaluation
+  const parsed = parseWritingSkillId(boundId)
+  if (parsed && parsed.source !== 'builtin') {
+    const invalidDirectoryMatches = skills.filter(
+      candidate => candidate.source === parsed.source
+        && !isValidWritingSkillDirectoryName(candidate.directoryName)
+        && candidate.metadata.name === parsed.name,
+    )
+    if (invalidDirectoryMatches.length === 1) {
+      const skill = invalidDirectoryMatches[0]
+      const reasons = new Set<WritingSkillCompatibilityReason>(skill.writingSkill.reasons)
+      if (!writingSkillSupportsLanguage(skill.writingSkill.metadata.language, writingLanguage)) {
+        reasons.add('language-mismatch')
+      }
+      return { status: 'incompatible', boundId, skill, reasons: [...reasons], resolvedViaLegacyFrontmatter: true }
+    }
+    if (invalidDirectoryMatches.length > 1) {
+      return { status: 'ambiguous', boundId, candidates: invalidDirectoryMatches }
+    }
+  }
+  return evaluation
+}
+
+function brokenBindingLabel(diagnosis: BrokenStageBindingDiagnosis, text: LocalizedText): string {
+  const name = diagnosis.status === 'incompatible'
+    ? localizedSkillLabel(diagnosis.skill, text)
+    : diagnosis.boundId
+  return text(`${name}（已失效）`, `${name} (Invalid)`, `${name}（無効）`)
+}
+
+function brokenBindingReason(diagnosis: BrokenStageBindingDiagnosis, text: LocalizedText): string {
+  if (diagnosis.status === 'missing') {
+    return text(
+      `未找到已绑定的 Skill「${diagnosis.boundId}」，可能已被删除或卸载。`,
+      `Bound skill “${diagnosis.boundId}” was not found. It may have been deleted or uninstalled.`,
+      `割り当てられた Skill「${diagnosis.boundId}」が見つかりません。削除またはアンインストールされた可能性があります。`,
+    )
+  }
+  if (diagnosis.status === 'ambiguous') {
+    const directories = diagnosis.candidates.map(candidate => candidate.directoryName).join(text('、', ', ', '、'))
+    return text(
+      `旧绑定「${diagnosis.boundId}」同时匹配到多个目录（${directories}），无法确定使用哪一个。`,
+      `Legacy binding “${diagnosis.boundId}” matches multiple folders (${directories}) and cannot be resolved.`,
+      `旧割り当て「${diagnosis.boundId}」が複数のフォルダー（${directories}）に一致するため特定できません。`,
+    )
+  }
+  return formatCompatibilityReasons(diagnosis.reasons, text)
 }
 
 function CandidateCard({ candidate, busy, onInstall }: {
@@ -172,10 +244,7 @@ function CandidateCard({ candidate, busy, onInstall }: {
           )}
           {!inspection.compatible && (
             <p role="alert" className="mt-2 text-xs leading-5 text-[var(--warn)]">
-              {inspection.reasons.map((reason) => {
-                const copy = REASON_COPY[reason]
-                return copy ? text(copy[0], copy[1], copy[2]) : reason
-              }).join(text('；', '; ', '、'))}
+              {formatCompatibilityReasons(inspection.reasons, text)}
               {local?.sourceKind === 'file' && inspection.reasons.includes('relative-reference') && text(
                 '。有附带文件时，请用「选择文件夹」导入。',
                 '. If it comes with other files, import it with Choose folder.',
@@ -197,6 +266,7 @@ export default function SkillSettings() {
   const text = useLocaleStore(state => state.text)
   const project = useProjectStore(state => state.currentProject)
   const projectSession = useMemo(() => projectSessionContextFromProject(project), [project])
+  const writingLanguage = resolveWritingLanguage(project?.novelConfig?.writingLanguage)
   const [skills, setSkills] = useState<LoadedSkill[]>([])
   const [stored, setStored] = useState<{ session: ProjectSessionContext | null; bindings: Bindings }>({ session: null, bindings: {} })
   const bindings = sameProjectSessionContext(stored.session, projectSession) ? stored.bindings : {}
@@ -308,7 +378,7 @@ export default function SkillSettings() {
     setBusy(true)
     setError(null)
     try {
-      await saveWritingSkillBinding(projectSession, stage, skillId || null)
+      await saveWritingSkillBinding(projectSession, stage, skillId || null, undefined, undefined, writingLanguage)
       setBindings(projectSession, previous => {
         const next = { ...previous }
         if (skillId) next[stage] = skillId
@@ -335,7 +405,12 @@ export default function SkillSettings() {
       if (projectSession) {
         const { bindings: current } = await loadWritingSkillBindings(projectSession)
         for (const stage of WRITING_SKILL_STAGES) {
-          if (current[stage] === skill.skillId) await saveWritingSkillBinding(projectSession, stage, null)
+          const boundId = current[stage]
+          if (!boundId) continue
+          const diagnosed = diagnoseStageBinding(boundId, writingLanguage, skills)
+          const resolvesToSkill = boundId === skill.skillId
+            || ((diagnosed.status === 'valid' || diagnosed.status === 'incompatible') && diagnosed.skill.skillId === skill.skillId)
+          if (resolvesToSkill) await saveWritingSkillBinding(projectSession, stage, null)
         }
       }
       const result = await ipc.invoke('skills:uninstall-user', skill.directoryName)
@@ -348,7 +423,12 @@ export default function SkillSettings() {
     }
   }
 
-  const compatibleSkills = skills.filter(skill => skill.writingSkill.compatible)
+  const selectableSkills = skills.filter(
+    skill => skill.writingSkill.compatible && writingSkillSupportsLanguage(skill.writingSkill.metadata.language, writingLanguage),
+  )
+  const stageDiagnoses = Object.fromEntries(
+    WRITING_SKILL_STAGES.map(stage => [stage, diagnoseStageBinding(bindings[stage], writingLanguage, skills)]),
+  ) as Record<WritingSkillStage, StageBindingDiagnosis>
 
   return (
     <div className="flex flex-col gap-5">
@@ -427,23 +507,66 @@ export default function SkillSettings() {
                 : text('请先打开项目再绑定 Skill。', 'Open a project to bind skills.', 'プロジェクトを開いてから Skill を割り当ててください。')}
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            {WRITING_SKILL_STAGES.map(stage => (
-              <label key={stage} className="space-y-1 text-xs text-[var(--ink-2)]">
-                <span>{stageCopy(text, stage)}</span>
-                <NativeSelect className={SETTINGS_FIELD}
-                  value={bindings[stage] ?? ''}
-                  onChange={event => updateBinding(stage, event.target.value)}
-                  disabled={busy || !projectSession}
-                  aria-label={text(`${STAGE_COPY[stage][0]} Skill`, `${STAGE_COPY[stage][1]} skill`, `${STAGE_COPY[stage][2]} Skill`)}
-                >
-                  <option value="">{text('不启用', 'Disabled', '使用しない')}</option>
-                  {compatibleSkills.map(skill => (
-                    <option key={skill.skillId} value={skill.skillId}>{localizedSkillLabel(skill, text)}</option>
-                  ))}
-                </NativeSelect>
-              </label>
-            ))}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {WRITING_SKILL_STAGES.map(stage => {
+              const diagnosis = stageDiagnoses[stage]
+              const broken = diagnosis.status !== 'unbound' && diagnosis.status !== 'valid'
+              const selectValue = diagnosis.status === 'valid'
+                ? diagnosis.skill.skillId
+                : diagnosis.status === 'unbound'
+                  ? ''
+                  : diagnosis.boundId
+              return (
+                <div key={stage} className="space-y-1.5">
+                  <label className="block space-y-1 text-xs text-[var(--ink-2)]">
+                    <span>{stageCopy(text, stage)}</span>
+                    <NativeSelect
+                      className={cn(SETTINGS_FIELD, broken && 'border-[var(--danger-line)] text-[var(--danger)]')}
+                      value={selectValue}
+                      onChange={event => updateBinding(stage, event.target.value)}
+                      disabled={busy || !projectSession}
+                      aria-invalid={broken || undefined}
+                      aria-label={text(`${STAGE_COPY[stage][0]} Skill`, `${STAGE_COPY[stage][1]} skill`, `${STAGE_COPY[stage][2]} Skill`)}
+                    >
+                      <option value="">{text('不启用', 'Disabled', '使用しない')}</option>
+                      {broken && (
+                        <option value={diagnosis.boundId} disabled>
+                          {brokenBindingLabel(diagnosis, text)}
+                        </option>
+                      )}
+                      {selectableSkills.map(skill => (
+                        <option key={skill.skillId} value={skill.skillId}>{localizedSkillLabel(skill, text)}</option>
+                      ))}
+                    </NativeSelect>
+                  </label>
+                  {broken && (
+                    <div
+                      role="alert"
+                      aria-label={text(`${STAGE_COPY[stage][0]}失效绑定`, `${STAGE_COPY[stage][1]} invalid binding`, `${STAGE_COPY[stage][2]}の無効な割り当て`)}
+                      className="rounded-[var(--radius-lg)] border border-[var(--danger-line)] bg-[var(--danger-soft)] px-3 py-2.5 text-xs"
+                    >
+                      <div className="flex items-start gap-2">
+                        <OctagonAlert size={15} aria-hidden className="mt-0.5 shrink-0 text-[var(--danger)]" />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="font-medium text-[var(--danger)]">
+                            {text('当前绑定已失效，生成将无法开始', 'This binding is invalid and blocks generation', 'この割り当ては無効なため生成を開始できません')}
+                          </p>
+                          <p className="break-words leading-5 text-[var(--ink)]">
+                            {brokenBindingReason(diagnosis, text)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-2 flex justify-end">
+                        <Button variant="danger" size="sm" onClick={() => updateBinding(stage, '')} disabled={busy}>
+                          <Trash2 size={13} aria-hidden />
+                          {text('清除失效绑定', 'Clear invalid binding', '無効な割り当てを解除')}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         </section>
 
@@ -456,7 +579,10 @@ export default function SkillSettings() {
               {text('暂无可用 Skill', 'No skills available', '利用できる Skill はありません。')}
             </div>
           ) : skills.map(skill => {
-            const activeStages = WRITING_SKILL_STAGES.filter(stage => bindings[stage] === skill.skillId)
+            const activeStages = WRITING_SKILL_STAGES.filter(stage => {
+              const diagnosis = stageDiagnoses[stage]
+              return diagnosis.status === 'valid' && diagnosis.skill.skillId === skill.skillId
+            })
             const damaged = skill.writingSkill.reasons.includes('bundle-damaged')
             let statusLabel = text('不兼容', 'Incompatible', '非対応')
             if (skill.writingSkill.compatible) statusLabel = text('兼容', 'Compatible', '対応')
@@ -474,9 +600,9 @@ export default function SkillSettings() {
                     </span>
                   </div>
                   <p className="mt-1 text-xs leading-5 text-[var(--ink-3)]">{localizedSkillDescription(skill, text)}</p>
-                  {damaged && (
+                  {!skill.writingSkill.compatible && skill.writingSkill.reasons.length > 0 && (
                     <p className="mt-1 text-xs leading-5 text-[var(--warn)]">
-                      {text(REASON_COPY['bundle-damaged'][0], REASON_COPY['bundle-damaged'][1], REASON_COPY['bundle-damaged'][2])}
+                      {formatCompatibilityReasons(skill.writingSkill.reasons, text)}
                     </p>
                   )}
                   <div className="mt-1 flex flex-wrap gap-x-4 text-[0.7rem] text-[var(--ink-2)]">
