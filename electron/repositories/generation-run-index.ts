@@ -54,7 +54,6 @@ interface Snapshot {
     readonly byRoot: ReadonlyMap<string, readonly RunIndexEntry[]>
     readonly top: bigint
     readonly count: bigint
-    readonly keySig: string
     readonly sealed: ReadonlySet<string>
     readonly sealings: number
 }
@@ -85,13 +84,11 @@ function fullScan(db: Database.Database, sealed: ReadonlySet<string>): { entries
 }
 
 function snapshot(db: Database.Database): Snapshot {
-    const probe = db.prepare('SELECT count(*) AS count, coalesce(max(rowid), 0) AS top, min(open_key) AS lo, max(open_key) AS hi, coalesce(sum(length(open_key) + unicode(open_key)), 0) AS keySum FROM generation_runs')
-        .safeIntegers().get() as { count: bigint; top: bigint; lo: unknown; hi: unknown; keySum: bigint }
-    const { count, top } = probe
-    const keySig = `${String(probe.lo ?? '')}\0${String(probe.hi ?? '')}\0${probe.keySum}`
+    const { count, top } = db.prepare('SELECT count(*) AS count, coalesce(max(rowid), 0) AS top FROM generation_runs')
+        .safeIntegers().get() as { count: bigint; top: bigint }
     const sealings = sealingsOf(db)
     const prior = snapshots.get(db)?.sealings === sealings ? snapshots.get(db) : undefined
-    if (prior && prior.count === count && prior.top === top && prior.keySig === keySig) return prior
+    if (prior && prior.count === count && prior.top === top) return prior
     const sealed = prior?.sealed ?? new Set(db.prepare('SELECT root_action_id FROM generation_roots WHERE blocked_code=?').pluck().all(GENERATION_LEDGER_UNREADABLE) as string[])
     let next: { entries: readonly RunIndexEntry[]; byRoot: ReadonlyMap<string, readonly RunIndexEntry[]> } | undefined
     if (prior && count > prior.count && top > prior.top) {
@@ -117,7 +114,7 @@ function snapshot(db: Database.Database): Snapshot {
         }
     }
     next ??= fullScan(db, sealed)
-    const result: Snapshot = { ...next, top, count, keySig, sealed, sealings }
+    const result: Snapshot = { ...next, top, count, sealed, sealings }
     if (!db.inTransaction) snapshots.set(db, result)
     return result
 }

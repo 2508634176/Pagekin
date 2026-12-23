@@ -15,7 +15,7 @@ import { GENERATION_FAILURE_CODES, rootBudgetExhausted, tokenLiability, type Gen
 import { PROVIDER_CONTENT_FILTERED, type ProviderFailureCode } from '../llm/provider-context-length'
 import { DRAFT_RECONCILE_PURPOSE, stripDraftReconciliationBlock, withoutDraftReconciliationArtifacts } from '../../src/shared/draft-reconciliation'
 import { DRAFT_SHORT_OUTLINE_PURPOSE, draftShortOutlineBlock, stripDraftShortOutlineBlock } from '../../src/shared/draft-short-outline'
-import { GenerationRunRepository, textHash, type DurableGenerationRun, type RunBinding, type GenerationExecutionReceipt } from '../repositories/generation-run-repository'
+import { GenerationRunRepository, UNSEALED_ROOT, textHash, type DurableGenerationRun, type RunBinding, type GenerationExecutionReceipt } from '../repositories/generation-run-repository'
 import { candidateRunIds, runIndexOf } from '../repositories/generation-run-index'
 import { isLedgerUnreadable } from '../repositories/generation-ledger-admission'
 import { getCurrentProjectPath } from '../database'
@@ -829,11 +829,11 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   }
   const projectGenerationInFlight = () => {
     if ([...pending.values()].some(entry => entry.operation !== graphOperations['state-check'])) return true
-    const activeRoots = deps.database.prepare(`SELECT root_action_id FROM generation_roots
-      WHERE json_extract(action_json,'$.operation') IS NOT ? AND (json_extract(action_json,'$.status')='active' OR active_since_ms IS NOT NULL)`)
+    const candidateRoots = deps.database.prepare(`SELECT root_action_id FROM generation_roots
+      WHERE ${UNSEALED_ROOT} AND json_extract(action_json,'$.operation') IS NOT ? AND json_extract(action_json,'$.status') IS NOT 'sealed'`)
       .pluck().all(graphOperations['state-check']) as string[]
-    if (!activeRoots.length) return false
-    const byRoot = runIndexOf(deps.database).runsOfRoots(activeRoots)
+    if (!candidateRoots.length) return false
+    const byRoot = runIndexOf(deps.database).runsOfRoots(candidateRoots)
     const runIds = [...byRoot.values()].flatMap(entries => entries.map(entry => entry.runId))
     if (!runIds.length) return false
     return !!deps.database.prepare(`SELECT 1 FROM generation_attempts

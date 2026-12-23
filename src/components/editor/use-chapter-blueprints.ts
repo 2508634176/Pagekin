@@ -141,10 +141,13 @@ export function useChapterBlueprints({
   const currentProject = useProjectStore(s => s.currentProject)
   const [planningRecovery, setPlanningRecovery] = useState<GenerationRecoveryContext | null>(null)
   const [firstFrameSession, setFirstFrameSession] = useState<ProjectSessionContext | null>(null)
-  const [recoveryCheckedSession, setRecoveryCheckedSession] = useState<ProjectSessionContext | null>(null)
+  const [recoveryCheckedKey, setRecoveryCheckedKey] = useState<string | null>(null)
   const recoveryCheckedSessionRef = useRef<ProjectSessionContext | null>(null)
   const latestDirectoryRun = useWorkflowStore(state => state.history.find(run => run.type === 'directory' && run.projectPath === projectKey)?.id)
   const [recoveryRevision, setRecoveryRevision] = useState(0)
+  const recoveryCheckKey = firstFrameSession
+    ? `${firstFrameSessionKey(firstFrameSession)}\0${latestDirectoryRun ?? ''}\0${recoveryRevision}`
+    : null
   useEffect(() => {
     const offDismiss = globalEventBus.on('PLANNING_RECOVERY_CHANGED', ({ projectSession }) => {
       if (isCurrentProjectSession(projectSession)) setRecoveryRevision(value => value + 1)
@@ -157,7 +160,16 @@ export function useChapterBlueprints({
   useEffect(() => {
     const session = currentProjectSessionForPath(projectKey)
     if (!session || !sameProjectSessionContext(session, firstFrameSession)) return
+    markBlueprintFirstFrameReady(session)
+    return () => {
+      resetBlueprintFirstFrame(session)
+    }
+  }, [projectKey, firstFrameSession])
+  useEffect(() => {
+    const session = currentProjectSessionForPath(projectKey)
+    if (!session || !sameProjectSessionContext(session, firstFrameSession) || !recoveryCheckKey) return
     let current = true
+    recoveryCheckedSessionRef.current = null
     void ignoreFailure('blueprint recovery checkpoint unavailable', () =>
       ipc.invokeWithProjectSession(session, 'generation:find-blueprint-recovery').then(recovery => {
         if (current && isCurrentProjectSession(session)) setPlanningRecovery(recovery)
@@ -165,11 +177,11 @@ export function useChapterBlueprints({
       .finally(() => {
         if (current && isCurrentProjectSession(session)) {
           recoveryCheckedSessionRef.current = session
-          setRecoveryCheckedSession(session)
+          setRecoveryCheckedKey(recoveryCheckKey)
         }
       })
     return () => { current = false }
-  }, [projectKey, currentProject?.sessionLease, firstFrameSession, latestDirectoryRun, recoveryRevision])
+  }, [projectKey, currentProject?.sessionLease, firstFrameSession, recoveryCheckKey])
   const openPlanningRecovery = useCallback(() => {
     const session = currentProjectSessionForPath(projectKey)
     if (!session) return
@@ -205,7 +217,9 @@ export function useChapterBlueprints({
   const projectMatches = sameProjectPathKey(currentProjectSession?.projectPath, projectKey)
   const planningRecoveryPending = Boolean(
     projectMatches
-    && !sameProjectSessionContext(currentProjectSession, recoveryCheckedSession),
+    && (!sameProjectSessionContext(currentProjectSession, firstFrameSession)
+      || !recoveryCheckKey
+      || recoveryCheckedKey !== recoveryCheckKey),
   )
   const projectDataReady = Boolean(
     projectMatches
@@ -309,6 +323,7 @@ export function useChapterBlueprints({
       || !sameProjectPathKey(projectSession.projectPath, renderedProjectPath)
     ) {
       loadRequestGateRef.current.begin()
+      setFirstFrameSession(null)
       dataProjectSessionRef.current = null
       setDataProjectSession(null)
       setNextWriteChapter(null)
@@ -383,7 +398,6 @@ export function useChapterBlueprints({
       if (isLatestProjectRequest()) {
         setLoading(false)
         setFirstFrameSession(current => sameProjectSessionContext(current, projectSession) ? current : projectSession)
-        markBlueprintFirstFrameReady(projectSession)
       }
     }
   }, [
@@ -400,12 +414,12 @@ export function useChapterBlueprints({
   ])
 
   useEffect(() => {
-    const session = currentProjectSessionForPath(projectKey)
+    const loadRequestGate = loadRequestGateRef.current
     let mounted = true
     Promise.resolve().then(() => { if (mounted) loadBlueprints() })
     return () => {
       mounted = false
-      resetBlueprintFirstFrame(session)
+      loadRequestGate.begin()
     }
   }, [loadBlueprints, projectKey])
 

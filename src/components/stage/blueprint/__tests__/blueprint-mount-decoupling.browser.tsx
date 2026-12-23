@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
 import type { ProjectData } from '../../../../shared/ipc-channels'
+import { globalEventBus } from '../../../../shared/event-bus'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import type { ChapterBlueprint } from '../../../../services/workflows/directory-workflow'
 import { useEditorStore } from '../../../../stores/editor-store'
@@ -80,16 +81,16 @@ function makeProject(): ProjectData {
 let root: Root | undefined
 let container: HTMLDivElement | undefined
 let invoke: ReturnType<typeof vi.fn>
-let blueprintsGate: Deferred<ChapterBlueprint[]>
-let recoveryGate: Deferred<unknown>
+let blueprintsGates: Deferred<ChapterBlueprint[]>[]
+let recoveryGates: Deferred<unknown>[]
 let stateFindingsGate: Deferred<unknown[]>
 let latestContinuityGate: Deferred<unknown>
 
 beforeEach(async () => {
   await page.viewport(1280, 900)
   launchMock.mockClear()
-  blueprintsGate = deferred<ChapterBlueprint[]>()
-  recoveryGate = deferred<unknown>()
+  blueprintsGates = [deferred<ChapterBlueprint[]>()]
+  recoveryGates = [deferred<unknown>()]
   stateFindingsGate = deferred<unknown[]>()
   latestContinuityGate = deferred<unknown>()
   useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
@@ -98,12 +99,20 @@ beforeEach(async () => {
   useStageStore.setState({ writeRequest: null, work: null })
   setActiveProjectSessionContext(SESSION)
 
+  let blueprintCall = 0
+  let recoveryCall = 0
   invoke = vi.fn(async (channel: string) => {
-    if (channel === 'db:blueprint-get-all') return blueprintsGate.promise
+    if (channel === 'db:blueprint-get-all') {
+      const gate = blueprintsGates[Math.min(blueprintCall++, blueprintsGates.length - 1)]!
+      return gate.promise
+    }
     if (channel === 'db:draft-authority-sequence') {
       return { status: 'continuous', lastChapterNumber: 0, nextChapterNumber: 1, gaps: [], duplicateChapterNumbers: [], authorityFingerprint: 'a'.repeat(64) }
     }
-    if (channel === 'generation:find-blueprint-recovery') return recoveryGate.promise
+    if (channel === 'generation:find-blueprint-recovery') {
+      const gate = recoveryGates[Math.min(recoveryCall++, recoveryGates.length - 1)]!
+      return gate.promise
+    }
     if (channel === 'graph-generation:state-findings') return stateFindingsGate.promise
     if (channel === 'graph-generation:latest-continuity') return latestContinuityGate.promise
     if (channel === 'db:character-continuity-preflight-nodes') return []
@@ -159,7 +168,7 @@ describe('蓝图页挂载期三路重 IPC 解耦（#1402）', () => {
     expect(calls('graph-generation:latest-continuity')).toHaveLength(0)
 
     const items = [makeBlueprint(1, '旧港'), makeBlueprint(2, '北堤')]
-    await act(async () => { blueprintsGate.resolve(items) })
+    await act(async () => { blueprintsGates[0]!.resolve(items) })
 
     await expect.element(page.getByRole('complementary', { name: '章节规划' })).toBeVisible()
     await vi.waitFor(() => {
@@ -177,11 +186,77 @@ describe('蓝图页挂载期三路重 IPC 解耦（#1402）', () => {
     expect(launchMock).not.toHaveBeenCalled()
 
     await act(async () => {
-      recoveryGate.resolve(null)
+      recoveryGates[0]!.resolve(null)
       stateFindingsGate.resolve([])
       latestContinuityGate.resolve(null)
     })
 
+    await vi.waitFor(() => expect(dialog.getByRole('button', { name: '开始生成' }).element().hasAttribute('disabled')).toBe(false))
+    await act(async () => dialog.getByRole('button', { name: '开始生成' }).click())
+    await vi.waitFor(() => expect(launchMock).toHaveBeenCalledTimes(1))
+  })
+
+  it('loadBlueprints 未返回前卸载再重挂同一本书，晚到响应不污染状态且仍须完成首帧后才发三路重 IPC', async () => {
+    const secondLoad = deferred<ChapterBlueprint[]>()
+    blueprintsGates.push(secondLoad)
+
+    await act(async () => root!.render(<div className="paper-ink"><StageBlueprint projectKey={PROJECT_PATH} /></div>))
+    await vi.waitFor(() => expect(calls('db:blueprint-get-all')).toHaveLength(1))
+
+    await act(async () => root!.render(<div className="paper-ink" />))
+    await act(async () => {
+      blueprintsGates[0]!.resolve([makeBlueprint(1, '旧港')])
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(calls('generation:find-blueprint-recovery')).toHaveLength(0)
+    expect(calls('graph-generation:state-findings')).toHaveLength(0)
+    expect(calls('graph-generation:latest-continuity')).toHaveLength(0)
+
+    await act(async () => root!.render(<div className="paper-ink"><StageBlueprint projectKey={PROJECT_PATH} /></div>))
+    await vi.waitFor(() => expect(calls('db:blueprint-get-all')).toHaveLength(2))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+
+    expect(calls('generation:find-blueprint-recovery')).toHaveLength(0)
+    expect(calls('graph-generation:state-findings')).toHaveLength(0)
+    expect(calls('graph-generation:latest-continuity')).toHaveLength(0)
+
+    await act(async () => { secondLoad.resolve([makeBlueprint(1, '旧港'), makeBlueprint(2, '北堤')]) })
+    await expect.element(page.getByRole('complementary', { name: '章节规划' })).toBeVisible()
+    await vi.waitFor(() => {
+      expect(calls('generation:find-blueprint-recovery')).toHaveLength(1)
+      expect(calls('graph-generation:state-findings')).toHaveLength(1)
+      expect(calls('graph-generation:latest-continuity')).toHaveLength(1)
+    })
+  })
+
+  it('同会话因恢复事件重查期间重置校验门禁，重查返回前阻断开始生成', async () => {
+    const secondRecovery = deferred<unknown>()
+    recoveryGates.push(secondRecovery)
+
+    await act(async () => root!.render(<div className="paper-ink"><StageBlueprint projectKey={PROJECT_PATH} /></div>))
+    await vi.waitFor(() => expect(calls('db:blueprint-get-all')).toHaveLength(1))
+    await act(async () => {
+      blueprintsGates[0]!.resolve([makeBlueprint(1, '旧港')])
+      recoveryGates[0]!.resolve(null)
+      stateFindingsGate.resolve([])
+      latestContinuityGate.resolve(null)
+    })
+    await vi.waitFor(() => expect(calls('generation:find-blueprint-recovery')).toHaveLength(1))
+
+    await act(async () => {
+      globalEventBus.emit('PLANNING_RECOVERY_CHANGED', { projectSession: SESSION })
+    })
+    await vi.waitFor(() => expect(calls('generation:find-blueprint-recovery')).toHaveLength(2))
+
+    await act(async () => page.getByRole('button', { name: 'AI 生成蓝图' }).click())
+    const dialog = page.getByRole('dialog', { name: 'AI 生成蓝图' })
+    await expect.element(dialog).toBeVisible()
+    await vi.waitFor(() => expect(dialog.getByRole('button', { name: '开始生成' }).element().hasAttribute('disabled')).toBe(false))
+    await act(async () => dialog.getByRole('button', { name: '开始生成' }).click())
+    await vi.waitFor(() => expect(dialog.getByRole('alert').query()?.textContent).toContain('正在检查蓝图恢复记录'))
+    expect(launchMock).not.toHaveBeenCalled()
+
+    await act(async () => { secondRecovery.resolve(null) })
     await vi.waitFor(() => expect(dialog.getByRole('button', { name: '开始生成' }).element().hasAttribute('disabled')).toBe(false))
     await act(async () => dialog.getByRole('button', { name: '开始生成' }).click())
     await vi.waitFor(() => expect(launchMock).toHaveBeenCalledTimes(1))

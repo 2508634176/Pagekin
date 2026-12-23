@@ -384,4 +384,147 @@ describe('generation-run-index runsOfRoot 与 714-attempt 零全表扫描（#140
     expect(afterDiscard).toEqual([])
     expect(db.pragma('user_version', { simple: true })).toBe(schemaVersionBefore)
   })
+
+  it('暂停或取消的根仍留存 dispatch-marked 尝试且内存 pending 为空时，projectGenerationInFlight 仍判定为在途且零全表扫描', () => {
+    const { db, owner, model } = createLedgerFixture()
+    const repo = new GenerationRunRepository(() => db)
+
+    const blueprintRun = owner.begin({
+      operation: 'chapter-blueprint-directory',
+      uiActionNonce: 'bp-inflight-check',
+      modelId: model.id,
+      selectedDraftIds: [],
+      selectedFinalizedDraftIds: [],
+      selectedBlueprintChapterNumbers: [1, 2, 3],
+      promptKeys: ['generate_directory'],
+      skillStages: [],
+      output: 'structured-data',
+      authorInputs: [
+        { id: 'directory:requested-range', text: JSON.stringify({ mode: 'append', startChapter: 1, endChapter: 3 }) },
+        { id: 'directory:author-config', text: JSON.stringify({ totalChapters: 100 }) },
+      ],
+    })
+    const bpAttempt = repo.reserve(blueprintRun.handle.runId, 'bp-0', textHash('bp-req'), 200, 100)
+    repo.markDispatched(bpAttempt.attempt.attemptId)
+    repo.snapshot(bpAttempt.attempt.attemptId, 0, JSON.stringify([{ chapterNumber: 2, title: '第二章' }]))
+    repo.settle(bpAttempt.attempt.attemptId, null, 'stop')
+
+    expect(owner.findBlueprintRecovery()?.planningContinuation?.state).toBe('ready')
+
+    const pausedDraft = owner.begin({
+      operation: 'chapter-draft',
+      uiActionNonce: 'paused-dispatched-draft',
+      modelId: model.id,
+      chapterNumber: 2,
+      selectedDraftIds: [],
+      selectedFinalizedDraftIds: [],
+      promptKeys: ['first_chapter_draft'],
+      skillStages: [],
+      output: 'visible-text',
+    })
+    const pausedAttempt = repo.reserve(pausedDraft.handle.runId, 'call-0', textHash('paused-req'), 200, 100)
+    repo.markDispatched(pausedAttempt.attempt.attemptId)
+    repo.pause(pausedDraft.handle.rootActionId, false)
+
+    const pausedRootRow = db.prepare("SELECT json_extract(action_json,'$.status') AS status, active_since_ms FROM generation_roots WHERE root_action_id=?")
+      .get(pausedDraft.handle.rootActionId) as { status: string; active_since_ms: number | null }
+    expect(pausedRootRow).toEqual({ status: 'paused', active_since_ms: null })
+
+    const recordedPaused = recordExecutions(db, () => owner.findBlueprintRecovery())
+    expect(recordedPaused.result?.planningContinuation?.state).toBe('in-flight')
+    expect(scanHitsForTable(db, recordedPaused.executions, 'generation_attempts')).toEqual([])
+
+    repo.settle(pausedAttempt.attempt.attemptId, null, 'error', 'GENERATION_CANCELLED')
+    expect(owner.findBlueprintRecovery()?.planningContinuation?.state).toBe('ready')
+
+    const cancelledDraft = owner.begin({
+      operation: 'chapter-draft',
+      uiActionNonce: 'cancelled-dispatched-draft',
+      modelId: model.id,
+      chapterNumber: 2,
+      selectedDraftIds: [],
+      selectedFinalizedDraftIds: [],
+      promptKeys: ['first_chapter_draft'],
+      skillStages: [],
+      output: 'visible-text',
+    })
+    const cancelledAttempt = repo.reserve(cancelledDraft.handle.runId, 'call-0', textHash('cancelled-req'), 200, 100)
+    repo.markDispatched(cancelledAttempt.attempt.attemptId)
+    repo.pause(cancelledDraft.handle.rootActionId, true)
+
+    const cancelledRootRow = db.prepare("SELECT json_extract(action_json,'$.status') AS status, active_since_ms FROM generation_roots WHERE root_action_id=?")
+      .get(cancelledDraft.handle.rootActionId) as { status: string; active_since_ms: number | null }
+    expect(cancelledRootRow).toEqual({ status: 'cancelled', active_since_ms: null })
+
+    const recordedCancelled = recordExecutions(db, () => owner.findBlueprintRecovery())
+    expect(recordedCancelled.result?.planningContinuation?.state).toBe('in-flight')
+    expect(scanHitsForTable(db, recordedCancelled.executions, 'generation_attempts')).toEqual([])
+
+    repo.settle(cancelledAttempt.attempt.attemptId, null, 'error', 'GENERATION_CANCELLED')
+    expect(owner.findBlueprintRecovery()?.planningContinuation?.state).toBe('ready')
+  })
+
+  it('bindDirectoryContinuation 跨根调用抛出 GENERATION_DIRECTORY_PROGRESS_INVALID 且同根绑定零全表扫描', () => {
+    const { db, owner, model } = createLedgerFixture()
+    const repo = new GenerationRunRepository(() => db)
+    const range = { startChapter: 1, endChapter: 3 }
+    const directorySelection: BeginGenerationRequest = {
+      operation: 'chapter-blueprint-directory',
+      uiActionNonce: 'bp-bind-root',
+      modelId: model.id,
+      selectedDraftIds: [],
+      selectedFinalizedDraftIds: [],
+      selectedBlueprintChapterNumbers: [1, 2, 3],
+      promptKeys: ['generate_directory'],
+      skillStages: [],
+      output: 'structured-data',
+      authorInputs: [
+        { id: 'directory:requested-range', text: JSON.stringify({ mode: 'full', startChapter: 1, endChapter: 3 }) },
+        { id: 'directory:author-config', text: JSON.stringify({ totalChapters: 100 }) },
+      ],
+    }
+    const sourceRun = owner.begin(directorySelection)
+    const sourceAttempt = repo.reserve(sourceRun.handle.runId, 'dir-0', textHash('dir-req'), 200, 100)
+    repo.markDispatched(sourceAttempt.attempt.attemptId)
+    repo.snapshot(sourceAttempt.attempt.attemptId, 0, JSON.stringify([{ chapterNumber: 1, title: '第一章' }]))
+    repo.settle(sourceAttempt.attempt.attemptId, null, 'stop')
+
+    const operationId = 'op-dir-cross-root'
+    db.transaction(() => {
+      const receipt = BlueprintRepository.commitRange({
+        operationId,
+        mode: 'replace-range',
+        startChapter: 1,
+        endChapter: 2,
+        blueprints: [
+          { chapterNumber: 1, title: '第一章', role: '起', purpose: '开篇', keyEvents: '林岚中箭', characters: ['林岚'], suspenseHook: '', userGuidance: '', notes: '', notesUpdatedAt: '' },
+          { chapterNumber: 2, title: '第二章', role: '承', purpose: '推进', keyEvents: '林岚探水', characters: ['林岚'], suspenseHook: '', userGuidance: '', notes: '', notesUpdatedAt: '' },
+        ],
+      }, () => owner.assertSourcesCurrent(sourceRun.handle, range))
+      owner.recordDirectoryCommit(sourceRun.handle, range, receipt)
+    }).immediate()
+
+    const unrelatedRun = owner.begin({
+      ...directorySelection,
+      uiActionNonce: 'bp-unrelated-root',
+    })
+
+    expect(() => db.transaction(() => {
+      repo.bindDirectoryContinuation(operationId, unrelatedRun.handle)
+    }).immediate()).toThrow('GENERATION_DIRECTORY_PROGRESS_INVALID')
+    expect(repo.readDirectoryProgress(operationId)?.continuationHandle).toBeUndefined()
+
+    const sameRootChild = repo.open(openReq('chapter-blueprint-directory', 'bp-bind-child', sourceRun.handle.rootActionId))
+    const childHandle = {
+      projectId: sameRootChild.binding.projectId,
+      epoch: sameRootChild.binding.epoch,
+      rootActionId: sameRootChild.rootActionId,
+      runId: sameRootChild.runId,
+    }
+    const recorded = recordExecutions(db, () => db.transaction(() => {
+      repo.bindDirectoryContinuation(operationId, childHandle)
+    }).immediate())
+    expect(scanHitsForTable(db, recorded.executions, 'generation_attempts')).toEqual([])
+    expect(repo.readDirectoryProgress(operationId)?.continuationHandle?.runId).toBe(childHandle.runId)
+  })
 })

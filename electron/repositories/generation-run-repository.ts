@@ -960,10 +960,13 @@ export class GenerationRunRepository {
         const progress = this.readDirectoryProgress(operationId);
         if (!progress) fail('GENERATION_DIRECTORY_PROGRESS_INVALID');
         if (progress.continuationHandle) fail('GENERATION_DIRECTORY_CONTINUATION_EXISTS');
-        const row = this.db().prepare("SELECT attempt_id,usage_receipt_json FROM generation_attempts WHERE run_id IN (SELECT value FROM json_each(?)) AND json_extract(usage_receipt_json,'$.directoryProgress.operationId')=?").get(encode(this.rootRunIds(handle.rootActionId)), operationId) as { attempt_id: string; usage_receipt_json: string };
+        if (handle.rootActionId !== progress.sourceHandle.rootActionId) fail('GENERATION_DIRECTORY_PROGRESS_INVALID');
+        const row = this.db().prepare("SELECT attempt_id,usage_receipt_json FROM generation_attempts WHERE run_id=? AND json_extract(usage_receipt_json,'$.directoryProgress.operationId')=?").get(progress.sourceHandle.runId, operationId) as { attempt_id: string; usage_receipt_json: string } | undefined;
+        if (!row) fail('GENERATION_DIRECTORY_PROGRESS_INVALID');
         const receipt = JSON.parse(row.usage_receipt_json);
         receipt.directoryProgress.continuationHandle = handle;
         this.db().prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(encode(receipt), row.attempt_id);
+        this.assertBlueprintRecoveryWritable(progress.sourceHandle.runId);
         this.assertBlueprintRecoveryWritable(handle.runId);
     }
     readVisibleComposition(runId: string): VisibleCompositionReceipt | null {
