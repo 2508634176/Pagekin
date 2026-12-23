@@ -91,6 +91,8 @@ function clampBubbleTop(bottom: number, height: number): number {
 }
 
 const FIND_GAP = 8
+const LARGE_DOC_CHAR_COUNT_THRESHOLD = 20_000
+const LARGE_DOC_CHAR_COUNT_DEBOUNCE_MS = 150
 interface BubbleObstacle { top: number; bottom: number; panelBottom: number }
 interface BubblePosition { top: number; left: number; inView: boolean; beside?: BubbleObstacle }
 
@@ -193,10 +195,37 @@ export default function CodeMirrorEditor({
   const pendingExternalContentRef = useRef<string | null>(null)
   const latestContentPropRef = useRef(content)
   const charCountHandlerRef = useRef(onCharCountChange)
+  const charCountRevisionRef = useRef(0)
+  const charCountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useLayoutEffect(() => {
     latestContentPropRef.current = content
     charCountHandlerRef.current = onCharCountChange
   }, [content, onCharCountChange])
+
+  const cancelScheduledCharCount = useCallback(() => {
+    if (charCountTimerRef.current !== null) {
+      clearTimeout(charCountTimerRef.current)
+      charCountTimerRef.current = null
+    }
+    charCountRevisionRef.current += 1
+  }, [])
+
+  const scheduleCharCount = useCallback((text: string) => {
+    cancelScheduledCharCount()
+    if (!charCountHandlerRef.current) return
+    const revision = charCountRevisionRef.current
+    if (text.length <= LARGE_DOC_CHAR_COUNT_THRESHOLD) {
+      charCountHandlerRef.current(countDraftUnits(text))
+      return
+    }
+    charCountTimerRef.current = setTimeout(() => {
+      charCountTimerRef.current = null
+      if (revision !== charCountRevisionRef.current) return
+      charCountHandlerRef.current?.(countDraftUnits(text))
+    }, LARGE_DOC_CHAR_COUNT_DEBOUNCE_MS)
+  }, [cancelScheduledCharCount])
+
+  useEffect(() => cancelScheduledCharCount, [filePath, chapterNumber, cancelScheduledCharCount])
 
   const handleCompositionStart = useCallback(() => {
     composingRef.current = true
@@ -212,13 +241,13 @@ export default function CodeMirrorEditor({
       setAnnotations([])
       setNoteDraft(null)
       setEditorContent(pending)
-      charCountHandlerRef.current?.(countDraftUnits(pending))
+      scheduleCharCount(pending)
     })
-  }, [])
+  }, [scheduleCharCount])
 
   useEffect(() => {
     if (!hasEmittedInitialCount.current) {
-      onCharCountChange?.(countDraftUnits(content))
+      scheduleCharCount(content)
       hasEmittedInitialCount.current = true
     }
 
@@ -232,9 +261,9 @@ export default function CodeMirrorEditor({
       setAnnotations([])
       setNoteDraft(null)
       setEditorContent(content)
-      onCharCountChange?.(countDraftUnits(content))
+      scheduleCharCount(content)
     }
-  }, [content, onCharCountChange])
+  }, [content, scheduleCharCount])
 
   const [bubbleOpen, setBubbleOpen] = useState(false)
   const [bubblePos, setBubblePos] = useState<BubblePosition>({ top: 0, left: 0, inView: false })
@@ -390,15 +419,15 @@ export default function CodeMirrorEditor({
       const newText = v.state.doc.toString()
       const changedByAuthor = newText !== lastEmittedContentRef.current
       lastEmittedContentRef.current = newText
-      if (changedByAuthor) setAnnotations(current => current.flatMap(annotation => {
-        const from = v.changes.mapPos(annotation.from, 1)
-        const to = v.changes.mapPos(annotation.to, -1)
-        return to > from ? [{ ...annotation, from, to, selectedText: newText.slice(from, to) }] : []
-      }))
-      if (changedByAuthor) onChange?.(newText)
-
-      const cnt = countDraftUnits(newText)
-      onCharCountChange?.(cnt)
+      if (changedByAuthor) {
+        setAnnotations(current => current.length === 0 ? current : current.flatMap(annotation => {
+          const from = v.changes.mapPos(annotation.from, 1)
+          const to = v.changes.mapPos(annotation.to, -1)
+          return to > from ? [{ ...annotation, from, to, selectedText: newText.slice(from, to) }] : []
+        }))
+        onChange?.(newText)
+        scheduleCharCount(newText)
+      }
     }
 
     if (v.selectionSet || v.docChanged || v.geometryChanged) {
@@ -412,7 +441,7 @@ export default function CodeMirrorEditor({
         }
       }
     }
-  }, [onChange, onCharCountChange, aiResult])
+  }, [onChange, scheduleCharCount, aiResult])
 
   useEffect(() => {
     if (!bubbleOpen || !selectionRange || !editorRef.current?.view) return;
@@ -493,7 +522,9 @@ export default function CodeMirrorEditor({
     "&.cm-focused": { outline: "none" },
     ".cm-cursor": { borderLeftColor: "var(--accent)", borderLeftWidth: "2px" },
     ".cm-activeLine": { backgroundColor: "transparent" },
-    ".cm-selectionBackground, .cm-focused .cm-selectionBackground": { backgroundColor: "var(--sunken) !important" },
+    ".cm-selectionBackground": { backgroundColor: "var(--accent-soft) !important" },
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-focused .cm-selectionBackground": { backgroundColor: "var(--accent-track) !important" },
+    "::selection": { backgroundColor: "var(--accent-track)" },
     ".cm-editor-annotation": { backgroundColor: "var(--sunken)", borderBottom: "2px solid var(--accent)" },
     ".cm-line": { padding: "0" },
     ".cm-placeholder": { color: "var(--ink-3)" },

@@ -45,16 +45,24 @@ function comparisonHint(reading: boolean, missingPicked: boolean, text: Localize
 
 function DiffView({ older, current }: { older: string; current: string }) {
   const text = useLocaleStore(s => s.text)
+  const locale = useLocaleStore(s => s.locale)
+  const draftUnits = useDraftUnits()
   const diff = useMemo(() => diffProse(older, current), [older, current])
+  const changedParagraphs = diff.changedParagraphCount.toLocaleString(locale)
+  const addedText = draftUnits.amount(diff.addedUnits)
+  const removedText = draftUnits.amount(diff.removedUnits)
   return (
     <>
       <p className="stage-hist-stats">
         {diff.added + diff.removed === 0
           ? <span>{text('与当前稿相同', 'Same as the current draft', '現在の原稿と同じです')}</span>
-          : <>
-            <span data-kind="added">{text(`新增 ${diff.added} 处`, `${diff.added} added`, `追加${diff.added}か所`)}</span>
-            <span data-kind="removed">{text(`删去 ${diff.removed} 处`, `${diff.removed} removed`, `削除${diff.removed}か所`)}</span>
-          </>}
+          : <span className="stage-hist-summary">
+            <span data-kind="changed">{text(`改动 ${changedParagraphs} 段`, `${changedParagraphs} ${pluralEn(diff.changedParagraphCount, 'paragraph')} changed`, `${changedParagraphs}段落を変更`)}</span>
+            {' · '}
+            <span data-kind="added">{text(`新增 ${addedText}`, `${addedText} added`, `${addedText}追加`)}</span>
+            {' · '}
+            <span data-kind="removed">{text(`删去 ${removedText}`, `${removedText} removed`, `${removedText}削除`)}</span>
+          </span>}
         <span className="stage-hist-readonly"><Lock size={12} aria-hidden="true" />{text('只读对比，不能在这里编辑', 'Read-only comparison. Nothing here can be edited.', '比較は読み取り専用です。ここでは編集できません。')}</span>
       </p>
       <article className="stage-hist-page" aria-label={text('与当前稿的差异', 'Differences from the current draft', '現在の原稿との差分')} aria-readonly="true">
