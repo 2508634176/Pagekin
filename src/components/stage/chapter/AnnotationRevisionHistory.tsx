@@ -7,11 +7,14 @@ import { captureProjectSession, isProjectSessionCurrent, isProjectSessionPath } 
 import type { EditorInlineAnnotation } from '../../../shared/editor-inline-generation'
 import { diffProse } from '../history/version-diff'
 import { sqliteTime } from '../../../shared/sqlite-time'
+import { pluralEn } from '../../../shared/plural-en'
+import { useDraftUnits } from '../../../hooks/useDraftUnits'
 
 type Entry = { id: number; version: number; annotations: EditorInlineAnnotation[]; createdAt: string; diff: ReturnType<typeof diffProse> }
 export default function AnnotationRevisionHistory({ draftId, projectKey, refresh }: { draftId: number; projectKey: string; refresh: number }) {
   const text = useLocaleStore(s => s.text)
   const locale = useLocaleStore(s => s.locale)
+  const draftUnits = useDraftUnits()
   const lease = useProjectStore(s => s.currentProject?.sessionLease)
   const [loaded, setLoaded] = useState<{ key: string } & ({ entries: Entry[] } | { failed: true }) | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -33,7 +36,10 @@ export default function AnnotationRevisionHistory({ draftId, projectKey, refresh
   if (loaded.entries.length === 0) return null
   return <details className="stage-ch-passed annotation-revision-history"><summary>{text(`批注历史版本（${loaded.entries.length}）`, `Annotation history (${loaded.entries.length})`, `注釈のバージョン履歴（${loaded.entries.length}件）`)}</summary>
     {loaded.entries.map(({ diff, ...entry }) => {
-      return <details key={entry.id} className="stage-ch-passed"><summary>{text(`草稿 v${entry.version}`, `Draft v${entry.version}`, `草稿 v${entry.version}`)} · {sqliteTime(entry.createdAt).toLocaleString(locale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} · {text(`新增 ${diff.added} 处，删除 ${diff.removed} 处`, `${diff.added} added, ${diff.removed} removed`, `${diff.added}か所追加、${diff.removed}か所削除`)}</summary>
+      const changedParagraphs = diff.changedParagraphCount.toLocaleString(locale)
+      const addedText = draftUnits.amount(diff.addedUnits)
+      const removedText = draftUnits.amount(diff.removedUnits)
+      return <details key={entry.id} className="stage-ch-passed"><summary>{text(`草稿 v${entry.version}`, `Draft v${entry.version}`, `草稿 v${entry.version}`)} · {sqliteTime(entry.createdAt).toLocaleString(locale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} · {text(`改动 ${changedParagraphs} 段 · 新增 ${addedText} · 删去 ${removedText}`, `${changedParagraphs} ${pluralEn(diff.changedParagraphCount, 'paragraph')} changed · ${addedText} added · ${removedText} removed`, `${changedParagraphs}段落を変更 · ${addedText}追加 · ${removedText}削除`)}</summary>
         {entry.annotations.map(note => <div key={note.id} className="cm-annotation"><span className="cm-annotation-quote">{note.selectedText}</span><p>{note.instruction}</p></div>)}
         <div className="inline-annotation-prose">{diff.paragraphs.map((paragraph, i) => <p key={i}>{paragraph.map((part, j) => part.kind === 'added' ? <ins key={j}>{part.text}</ins> : part.kind === 'removed' ? <del key={j}>{part.text}</del> : <span key={j}>{part.text}</span>)}</p>)}</div>
       </details>

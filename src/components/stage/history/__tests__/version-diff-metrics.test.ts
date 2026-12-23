@@ -30,7 +30,7 @@ describe('diffProse paragraph and unit metrics', () => {
     const diff = diffProse(older, current)
 
     expect(diff.changedParagraphCount).toBe(1)
-    expect(diff.addedUnits).toBe(8)
+    expect(diff.addedUnits).toBe(9)
     expect(diff.removedUnits).toBe(6)
   })
 

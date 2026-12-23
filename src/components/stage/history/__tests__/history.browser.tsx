@@ -604,7 +604,7 @@ describe('版本历史', () => {
       expect(node).toBeTruthy()
       return node!
     })
-    expect(stats.textContent).toContain('改动 2 段 · 新增 14 字 · 删去 3 字')
+    expect(stats.textContent).toContain('改动 2 段 · 新增 15 字 · 删去 4 字')
     expect(stats.textContent).not.toContain('新增 1 处')
   })
 

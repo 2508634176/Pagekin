@@ -546,8 +546,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
     }
   })()
 
-  const unitCount = countDraftUnits(tab.content ?? '')
-  const units = draftUnits.amount(unitCount)
+  const units = ask === 'finalize' ? draftUnits.amount(countDraftUnits(tab.content ?? '')) : ''
 
   return (
     <>

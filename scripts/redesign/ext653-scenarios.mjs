@@ -229,7 +229,7 @@ export const EXT653_SCENARIOS = {
       notes: await history.locator('details .cm-annotation p').allInnerTexts(),
     }
     assert.equal(measured.title, '批注历史版本（2）')
-    assert.deepEqual(measured.entries, ['草稿 v2 · <时间> · 新增 1 处，删除 1 处', '草稿 v1 · <时间> · 新增 1 处，删除 1 处'])
+    assert.deepEqual(measured.entries, ['草稿 v2 · <时间> · 改动 1 段 · 新增 1 字 · 删去 2 字', '草稿 v1 · <时间> · 改动 1 段 · 新增 6 字 · 删去 4 字'])
     assert.deepEqual(measured.notes, ['第二版的批注', '第一版的批注'])
     await history.scrollIntoViewIfNeeded()
     await shoot('ext653-5-history-versions')
