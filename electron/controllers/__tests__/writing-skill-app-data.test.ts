@@ -555,4 +555,34 @@ Keep concrete action.`)))
     expect(masterVisibleFields(skill?.writingSkill)).toEqual(master)
     expect(skill?.content).toBe(master.content)
   })
+
+  it('lists and uninstalls a user skill by its disk directory name even when frontmatter differs or directory name is invalid', async () => {
+    const legacyDir = path.join(velaHome, 'skills', 'legacy-foo')
+    fs.mkdirSync(legacyDir, { recursive: true })
+    fs.writeFileSync(path.join(legacyDir, 'SKILL.md'), '---\nname: foo-alt\ndescription: Legacy mismatch\nstage: drafting\n---\nUse concrete beats.', 'utf8')
+
+    const invalidDir = path.join(velaHome, 'skills', 'my skill')
+    fs.mkdirSync(invalidDir, { recursive: true })
+    fs.writeFileSync(path.join(invalidDir, 'SKILL.md'), '---\nname: valid-name\ndescription: Invalid dir\nstage: drafting\n---\nUse concrete beats.', 'utf8')
+
+    const { skillRegistry } = await import('../../../src/services/agent/skill-registry')
+    await skillRegistry.loadAll()
+
+    const legacy = skillRegistry.getById('user:legacy-foo')
+    expect(legacy).toMatchObject({ directoryName: 'legacy-foo', metadata: { name: 'foo-alt' } })
+    expect(skillRegistry.getById('user:foo-alt')).toBeUndefined()
+
+    const invalid = skillRegistry.listBySource('user').find(entry => entry.directoryName === 'my skill')
+    expect(invalid?.writingSkill).toMatchObject({
+      compatible: false,
+      reasons: expect.arrayContaining(['invalid-directory-name']),
+    })
+
+    await expect(handler('skills:uninstall-user')({}, legacy!.directoryName)).resolves.toEqual({ success: true })
+    expect(fs.existsSync(legacyDir)).toBe(false)
+
+    await expect(handler('skills:uninstall-user')({}, invalid!.directoryName)).resolves.toEqual({ success: true })
+    expect(fs.existsSync(invalidDir)).toBe(false)
+    await expect(handler('skills:uninstall-user')({}, '../prompts')).resolves.toMatchObject({ success: false })
+  })
 })

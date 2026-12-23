@@ -564,7 +564,7 @@ it('rejects a source edit made while asset callbacks are being read', () => {
     expect(() => f.build()).toThrow('GENERATION_SOURCE_CHANGED_DURING_SNAPSHOT');
 });
 
-it('hashes the actual bundled Skill body without reclassifying its established tool capability',()=>{
+it('hashes the actual bundled Skill body and enforces compatibility checks on builtin skills',()=>{
  const f=fixture();put(f.deps.projectStorageRoot,'writing-skills.json',JSON.stringify({version:1,bindings:{drafting:'builtin:writing-coach'}}));
  const deps={...f.deps,readBuiltinSkill:readBuiltinWritingSkill};
  const actual=readBuiltinWritingSkill('writing-coach','zh-CN');expect(actual).toBeDefined();
@@ -573,6 +573,18 @@ it('hashes the actual bundled Skill body without reclassifying its established t
  expect(after.binding.fingerprint.skillSnapshotHash).not.toBe(before.binding.fingerprint.skillSnapshotHash);
  expect(readBuiltinWritingSkill('missing','zh-CN')).toBeUndefined();
  expect(()=>buildGenerationSourceBinding({...deps,readBuiltinSkill:()=>undefined},f.input)).toThrow('GENERATION_SKILL_MISSING');
+ expect(()=>buildGenerationSourceBinding({...deps,readBuiltinSkill:()=>'---\nname: writing-coach\nlanguage: bilingual\n---\nUse the read_file tool before writing.'},f.input)).toThrow('GENERATION_SKILL_INCOMPATIBLE');
+});
+it('resolves legacy frontmatter-name bindings only when uniquely matched to one valid directory', () => {
+    const f = fixture();
+    put(f.deps.projectStorageRoot, 'writing-skills.json', JSON.stringify({ version: 1, bindings: { drafting: 'user:foo-alt' } }));
+    const skillText = '---\nname: foo-alt\nlanguage: zh-CN\n---\n保持叙述具体。';
+    put(f.deps.globalDataRoot, 'skills/legacy-foo/SKILL.md', skillText);
+    const resolved = f.build();
+    expect(resolved.binding.fingerprint.skillSnapshotHash).toBe(hash(JSON.stringify([{ hash: hash(skillText), identity: 'user:legacy-foo', stage: 'drafting' }])));
+
+    put(f.deps.globalDataRoot, 'skills/legacy-bar/SKILL.md', skillText);
+    expect(() => f.build()).toThrow('GENERATION_SKILL_MISSING');
 });
 it('rejects an empty prompt selection before reading assets', () => {
     const f = fixture(); f.input.promptKeys = [];

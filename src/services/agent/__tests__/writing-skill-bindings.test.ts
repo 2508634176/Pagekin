@@ -157,4 +157,94 @@ describe('writing skill project bindings', () => {
       bindings: { planning: 'builtin:long-form-continuity' },
     })
   })
+
+  it('resolves a legacy frontmatter-name binding only when it uniquely matches one valid directory', async () => {
+    invoke.mockResolvedValue([{
+      name: 'legacy-dir',
+      baseDir: 'managed://skills/legacy-dir',
+      filePath: 'managed://skills/legacy-dir/SKILL.md',
+      content: '---\nname: foo-alt\ndescription: Legacy\nlanguage: bilingual\nstage: drafting\n---\nKeep action concrete.',
+    }])
+    invokeWithProjectSession
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce({
+        success: true,
+        content: JSON.stringify({ version: 1, bindings: { drafting: 'user:foo-alt' } }),
+      })
+
+    const { freezeWritingSkillsSnapshot } = await import('../writing-skill-bindings')
+    const snapshot = await freezeWritingSkillsSnapshot(session, 'zh-CN', ['drafting'])
+    expect(snapshot.drafting).toMatchObject({
+      skillId: 'user:legacy-dir',
+      source: 'user',
+      content: 'Keep action concrete.',
+    })
+  })
+
+  it('rejects an ambiguous legacy frontmatter-name binding when multiple valid directories share the name', async () => {
+    invoke.mockResolvedValue([
+      {
+        name: 'legacy-dir-a',
+        baseDir: 'managed://skills/legacy-dir-a',
+        filePath: 'managed://skills/legacy-dir-a/SKILL.md',
+        content: '---\nname: foo-alt\ndescription: Legacy A\nlanguage: bilingual\nstage: drafting\n---\nRule A.',
+      },
+      {
+        name: 'legacy-dir-b',
+        baseDir: 'managed://skills/legacy-dir-b',
+        filePath: 'managed://skills/legacy-dir-b/SKILL.md',
+        content: '---\nname: foo-alt\ndescription: Legacy B\nlanguage: bilingual\nstage: drafting\n---\nRule B.',
+      },
+    ])
+    invokeWithProjectSession
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce({
+        success: true,
+        content: JSON.stringify({ version: 1, bindings: { drafting: 'user:foo-alt' } }),
+      })
+
+    const { freezeWritingSkillsSnapshot } = await import('../writing-skill-bindings')
+    await expect(freezeWritingSkillsSnapshot(session, 'zh-CN', ['drafting'])).rejects.toThrow(/foo-alt/)
+  })
+
+  it.each([
+    ['zh-CN', 'en-US'],
+    ['en-US', 'zh-CN'],
+  ] as const)('rejects saving and freezing a %s skill for a %s book', async (skillLanguage, bookLanguage) => {
+    invoke.mockResolvedValue([{
+      name: 'single-lang-skill',
+      baseDir: 'managed://skills/single-lang-skill',
+      filePath: 'managed://skills/single-lang-skill/SKILL.md',
+      content: `---\nname: single-lang-skill\ndescription: Single language\nlanguage: ${skillLanguage}\nstage: drafting\n---\nKeep prose grounded.`,
+    }])
+    const { skillRegistry } = await import('../skill-registry')
+    const bindingsModule = await import('../writing-skill-bindings')
+    await skillRegistry.loadAll()
+
+    const evaluate = (bindingsModule as { evaluateWritingSkillBinding?: (id: string, lang: 'zh-CN' | 'en-US') => unknown }).evaluateWritingSkillBinding
+    expect(evaluate).toBeTypeOf('function')
+    expect(evaluate!('user:single-lang-skill', bookLanguage)).toMatchObject({
+      status: 'incompatible',
+      reasons: expect.arrayContaining(['language-mismatch']),
+    })
+
+    await expect(
+      (bindingsModule.saveWritingSkillBinding as (...args: unknown[]) => Promise<void>)(
+        session,
+        'drafting',
+        'user:single-lang-skill',
+        undefined,
+        undefined,
+        bookLanguage,
+      ),
+    ).rejects.toThrow()
+
+    invokeWithProjectSession
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce({
+        success: true,
+        content: JSON.stringify({ version: 1, bindings: { drafting: 'user:single-lang-skill' } }),
+      })
+    await expect(bindingsModule.freezeWritingSkillsSnapshot(session, bookLanguage, ['drafting'])).rejects.toThrow()
+  })
 })

@@ -151,23 +151,100 @@ describe('writing skill registry identity and tool exposure', () => {
     expect(prompt).not.toMatch(/[\u3400-\u9fff]/u)
   })
 
+  it('uses directory names as unique external skill ids even when frontmatter names differ or collide', async () => {
+    invoke.mockResolvedValue([
+      {
+        name: 'legacy-foo',
+        baseDir: 'managed://skills/legacy-foo',
+        filePath: 'managed://skills/legacy-foo/SKILL.md',
+        content: '---\nname: foo-alt\ndescription: First alt\nstage: drafting\n---\nUse concrete beats.',
+      },
+      {
+        name: 'legacy-bar',
+        baseDir: 'managed://skills/legacy-bar',
+        filePath: 'managed://skills/legacy-bar/SKILL.md',
+        content: '---\nname: foo-alt\ndescription: Second alt\nstage: drafting\n---\nKeep pacing tight.',
+      },
+    ])
+
+    const { skillRegistry } = await import('../skill-registry')
+    await skillRegistry.loadAll()
+
+    expect(skillRegistry.getById('user:legacy-foo')).toMatchObject({
+      directoryName: 'legacy-foo',
+      skillId: 'user:legacy-foo',
+      metadata: { name: 'foo-alt', description: 'First alt' },
+    })
+    expect(skillRegistry.getById('user:legacy-bar')).toMatchObject({
+      directoryName: 'legacy-bar',
+      skillId: 'user:legacy-bar',
+      metadata: { name: 'foo-alt', description: 'Second alt' },
+    })
+    expect(skillRegistry.getById('user:foo-alt')).toBeUndefined()
+  })
+
+  it('marks external skills with invalid directory names incompatible without forming bindable ids', async () => {
+    invoke.mockResolvedValue([
+      {
+        name: '中文技能',
+        baseDir: 'managed://skills/中文技能',
+        filePath: 'managed://skills/中文技能/SKILL.md',
+        content: '---\nname: valid-frontmatter\ndescription: Non-ASCII folder\nstage: drafting\n---\nKeep action concrete.',
+      },
+      {
+        name: 'my skill',
+        baseDir: 'managed://skills/my skill',
+        filePath: 'managed://skills/my skill/SKILL.md',
+        content: '---\nname: space-folder\ndescription: Spaced folder\nstage: drafting\n---\nKeep action concrete.',
+      },
+    ])
+
+    const { skillRegistry } = await import('../skill-registry')
+    await skillRegistry.loadAll()
+
+    const userSkills = skillRegistry.listBySource('user')
+    expect(userSkills).toHaveLength(2)
+    for (const dir of ['中文技能', 'my skill']) {
+      const skill = userSkills.find(entry => entry.directoryName === dir)
+      expect(skill, dir).toBeDefined()
+      expect(skill?.writingSkill.compatible).toBe(false)
+      expect(skill?.writingSkill.reasons).toContain('invalid-directory-name')
+      expect(skill?.skillId).not.toMatch(/^(?:builtin|user|project):/u)
+    }
+    expect(skillRegistry.getById('user:valid-frontmatter')).toBeUndefined()
+    expect(skillRegistry.getById('user:space-folder')).toBeUndefined()
+  })
+
 })
 
 
-it('pure builtin data preserves all registry metadata, inspections and localized bodies', async () => {
+it('pure builtin data keeps all seven skills bilingual, self-contained, and under 8192 bytes', async () => {
   invoke.mockResolvedValue([])
   const { skillRegistry } = await import('../skill-registry')
   await skillRegistry.loadAll()
   const data = getBuiltinWritingSkills()
   expect(data).toHaveLength(7)
-  expect(createHash('sha256').update(JSON.stringify(data)).digest('hex')).toMatchInlineSnapshot(`"c43b4c0d77da3518c850c00ca15b9b96f317c0a951389578d2780f10046ccd51"`)
+  const legacyToolPattern = /\b(?:read_drafts|read_architecture|read_project_state|read_characters|list_chapters)\b/u
   for (const entry of data) {
-    expect(skillRegistry.getById(`builtin:${entry.metadata.name}`)).toMatchObject(entry)
+    expect(entry.writingSkill?.compatible, entry.metadata.name).toBe(true)
+    expect(entry.writingSkill?.reasons, entry.metadata.name).toEqual([])
+    expect(skillRegistry.getById(`builtin:${entry.metadata.name}`)).toMatchObject({
+      directoryName: entry.metadata.name,
+      skillId: `builtin:${entry.metadata.name}`,
+    })
     for (const language of ['zh-CN', 'en-US'] as const) {
-      const inspected = inspectWritingSkillMarkdown(readBuiltinWritingSkill(entry.metadata.name, language)!)
+      const raw = readBuiltinWritingSkill(entry.metadata.name, language)
+      expect(raw, `${entry.metadata.name}:${language}`).toBeDefined()
+      const inspected = inspectWritingSkillMarkdown(raw!)
       expect(inspected.metadata).toEqual(entry.writingSkill!.metadata)
       expect(inspected.content).toBe(entry.localizedContent?.[language] ?? entry.content)
-      expect(inspected.reasons).toEqual(entry.metadata.name === 'review-chapter' && language === 'zh-CN' ? ['tool-dependency'] : [])
+      expect(inspected.compatible, `${entry.metadata.name}:${language}`).toBe(true)
+      expect(inspected.reasons, `${entry.metadata.name}:${language}`).toEqual([])
+      expect(inspected.utf8Bytes, `${entry.metadata.name}:${language}`).toBeLessThan(8192)
+      expect(inspected.content, `${entry.metadata.name}:${language}`).not.toMatch(legacyToolPattern)
+      if (language === 'en-US') {
+        expect(inspected.content, entry.metadata.name).not.toMatch(/[\u3400-\u9fff]/u)
+      }
     }
   }
   data[0].content = '被修改的副本'
