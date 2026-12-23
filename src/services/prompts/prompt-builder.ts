@@ -1,10 +1,5 @@
 import type { PromptTemplate } from '../prompt-templates'
-import {
-  appendRequiredPromptContext,
-  composePromptSystemRole,
-  getBuiltinPromptTemplate,
-  pruneEmptyOptionalPromptSections,
-} from '../prompt-templates'
+import { composePromptSystemRole, renderPrompt } from '../prompt-templates'
 import type { WritingLanguage } from '../../shared/writing-language'
 
 export class BasePromptBuilder {
@@ -20,42 +15,7 @@ export class BasePromptBuilder {
   }
 
   public build(): string {
-    let result = this.template.content
-    for (const [key, value] of Object.entries(this.variables)) {
-      const safeValue = value || ''
-      result = result.replaceAll(`{{${key}}}`, safeValue)
-    }
-
-    if (this.template.taskGuidance?.trim()) {
-      let taskGuidance = this.template.taskGuidance
-      for (const [key, value] of Object.entries(this.variables)) {
-        taskGuidance = taskGuidance.replaceAll(`{{${key}}}`, value || '')
-      }
-      const heading = this.writingLanguage === 'en-US'
-        ? '[User-defined creative guidance]'
-        : '【用户自定义创作指导】'
-      result += `\n\n${heading}\n${taskGuidance.trim()}`
-    }
-
-    const builtinTemplate = getBuiltinPromptTemplate(this.template.key, this.writingLanguage)
-    const suffix = builtinTemplate?.systemSuffix
-    if (suffix) {
-      let renderedSuffix = suffix
-      for (const [key, value] of Object.entries(this.variables)) {
-        renderedSuffix = renderedSuffix.replaceAll(`{{${key}}}`, value)
-      }
-      result = result + '\n\n' + renderedSuffix
-    }
-
-    result = appendRequiredPromptContext(result, this.template, this.variables, this.writingLanguage)
-
-    result = pruneEmptyOptionalPromptSections(result)
-
-    const missing = result.match(/\{\{.*?\}\}/g)
-    if (missing) {
-      console.warn(`[PromptBuilder] 警告：模板 "${this.template.name}" 中有未赋值的变量残留:`, missing)
-    }
-    return result
+    return renderPrompt(this.template, this.variables, this.writingLanguage)
   }
 }
 

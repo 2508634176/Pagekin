@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { getBuiltinPromptTemplate, renderPrompt, type PromptTemplate } from '../../prompt-templates'
+import { substituteTemplateVariables } from '../../../shared/render-prompt'
 import { ChapterPromptBuilder, ReviewPromptBuilder } from '../prompt-builder'
 import { isValidPromptTemplate } from '../../../shared/prompt-template-validity'
 import { planPromptNormalization } from '../../../shared/prompt-file-normalization'
@@ -10,6 +11,19 @@ import type { ProjectSessionContext } from '../../../shared/ipc-channels'
 
 describe('prompt template boundary contracts (#1412)', () => {
   describe('single-pass safe interpolation on raw template segments only', () => {
+    it('substitutes declared placeholders in one pass, normalizes undefined to empty, and keeps prose braces intact', () => {
+      const rendered = substituteTemplateVariables(
+        'A={{a}} B={{b}} C={{c}} D={{missing}}',
+        {
+          a: '{{b}} {{宿主已绑定}} {{HP: 100}}',
+          b: 'VALUE_B',
+          c: undefined,
+        },
+      )
+
+      expect(rendered).toBe('A={{b}} {{宿主已绑定}} {{HP: 100}} B=VALUE_B C= D={{missing}}')
+    })
+
     it('preserves author prose braces and emits no residual-variable warning on system-lit prose', () => {
       const template = getBuiltinPromptTemplate('refine_chapter', 'zh-CN')!
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

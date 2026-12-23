@@ -42,6 +42,25 @@ type PromptEdits = {
 
 const sameDraft = (a: PromptDraft, b: PromptDraft) => a.systemRole === b.systemRole && a.taskGuidance === b.taskGuidance
 
+function findUnknownPlaceholders(content: string, knownVariables: Readonly<Record<string, string>>): string[] {
+  const unknown = new Set<string>()
+  for (const match of content.matchAll(/\{\{([A-Za-z0-9_]+)\}\}/g)) {
+    const key = match[1]
+    if (key && !Object.hasOwn(knownVariables, key)) {
+      unknown.add(`{{${key}}}`)
+    }
+  }
+  return [...unknown]
+}
+
+function findSystemRolePlaceholders(role: string): string[] {
+  const found = new Set<string>()
+  for (const match of role.matchAll(/\{\{[^{}\r\n]+\}\}/g)) {
+    found.add(match[0])
+  }
+  return [...found]
+}
+
 const PROMPT_META: Record<string, { name: readonly [string, string]; description: readonly [string, string] }> = {
   planning_material_character_extraction: { name: ['Planning material character extraction', '創作資料から人物を抽出'], description: ['Extract character candidates from explicit author material', '作者が示した元資料から、確認が必要な人物候補を抽出します。'] },
   edit_selected_text: { name: ['Selected-text editing', '選択した本文の編集'], description: ['Refine, expand, or rewrite selected story prose', '作者の指示に従い、選択した本文を推敲したり、書き足したり、書き直したりします。'] },
@@ -151,12 +170,15 @@ export default function PromptSettings() {
   const rows = editableTemplates.map((builtinTemplate) => {
     const resolved = prompts?.get(builtinTemplate.key)
     const source = resolved?.source
+    const isLegacyContentOverride = resolved !== undefined
+      && resolved.source !== 'builtin'
+      && resolved.template.taskGuidance === undefined
     const currentTemplate = resolved && resolved.source !== 'builtin' ? resolved.template : builtinTemplate
     const effective: PromptDraft = {
       systemRole: currentTemplate.systemRole ?? '',
       taskGuidance: currentTemplate.taskGuidance ?? (source === 'builtin' ? '' : currentTemplate.content),
     }
-    return { builtinTemplate, source, effective, draft: edits.drafts.get(builtinTemplate.key) ?? null }
+    return { builtinTemplate, source, isLegacyContentOverride, effective, draft: edits.drafts.get(builtinTemplate.key) ?? null }
   })
 
   useUnsavedSettings(rows.some(({ draft, effective }) => draft !== null && !sameDraft(draft, effective)))
@@ -219,7 +241,7 @@ export default function PromptSettings() {
         </select>
       </label>
 
-      {rows.map(({ builtinTemplate, source, effective, draft }) => {
+      {rows.map(({ builtinTemplate, source, isLegacyContentOverride, effective, draft }) => {
         const key = builtinTemplate.key
         const isExpanded = edits.expanded === key
         const notify = (notice: SaveNotice | null) => {
@@ -232,6 +254,7 @@ export default function PromptSettings() {
             key={`${scope}:${key}`}
             builtinTemplate={builtinTemplate}
             source={source}
+            isLegacyContentOverride={isLegacyContentOverride}
             effective={effective}
             draft={draft}
             isExpanded={isExpanded}
@@ -254,6 +277,7 @@ export default function PromptSettings() {
 function TemplateItem({
   builtinTemplate,
   source,
+  isLegacyContentOverride,
   effective,
   draft,
   isExpanded,
@@ -267,6 +291,7 @@ function TemplateItem({
 }: {
   builtinTemplate: PromptTemplate
   source: PromptSource | undefined
+  isLegacyContentOverride: boolean
   effective: PromptDraft
   draft: PromptDraft | null
   isExpanded: boolean
@@ -301,18 +326,62 @@ function TemplateItem({
     })
   }
 
+  const validateBeforeSave = (): string | null => {
+    const errors: string[] = []
+    const rolePlaceholders = findSystemRolePlaceholders(editRole)
+    if (rolePlaceholders.length > 0) {
+      const zhList = rolePlaceholders.join('、')
+      const enList = rolePlaceholders.join(', ')
+      errors.push(text(
+        `创作角色定位不支持变量占位符，请移除：${zhList}`,
+        `Creative role does not support variable placeholders. Remove: ${enList}`,
+        `執筆時のAIの役割では変数プレースホルダーを使えません。削除してください：${zhList}`,
+      ))
+    }
+    const unknownPlaceholders = findUnknownPlaceholders(editGuidance, builtinTemplate.variables)
+    if (unknownPlaceholders.length > 0) {
+      const zhList = unknownPlaceholders.join('、')
+      const enList = unknownPlaceholders.join(', ')
+      errors.push(text(
+        `包含未知占位符，请仅使用上方可用变量：${zhList}`,
+        `Unknown placeholders found. Use only the available variables above: ${enList}`,
+        `不明なプレースホルダーが含まれています。上に表示されている変数のみを使ってください：${zhList}`,
+      ))
+    }
+    return errors.length > 0 ? errors.join(' ') : null
+  }
+
+  const buildTemplateToSave = (): PromptTemplate => {
+    const template: PromptTemplate = isLegacyContentOverride
+      ? {
+          ...builtinTemplate,
+          writingLanguage,
+          systemRole: editRole,
+          content: editGuidance,
+        }
+      : {
+          ...builtinTemplate,
+          writingLanguage,
+          systemRole: editRole,
+          taskGuidance: editGuidance,
+        }
+    delete (template as Partial<PromptTemplate>).systemSuffix
+    if (isLegacyContentOverride) {
+      delete (template as Partial<PromptTemplate>).taskGuidance
+    }
+    return template
+  }
+
   const handleSaveGlobal = async () => {
+    const validationError = validateBeforeSave()
+    if (validationError) {
+      setSaveResult({ type: 'error', msg: validationError })
+      return
+    }
     const submitted = draft
     setSaving(true)
     setSaveResult(null)
-    const template: PromptTemplate = {
-      ...builtinTemplate,
-      writingLanguage,
-      systemRole: editRole,
-      taskGuidance: editGuidance,
-    }
-    delete (template as Partial<PromptTemplate>).systemSuffix
-    const ok = await saveCustomPrompt(template)
+    const ok = await saveCustomPrompt(buildTemplateToSave())
     setSaving(false)
     setSaveResult(ok ? { type: 'success', msg: text('已保存到全局配置', 'Saved to global settings', '全体設定に保存しました。') } : { type: 'error', msg: text('保存失败', 'Save failed', '保存できませんでした。') })
     if (ok) onSaved(submitted)
@@ -320,18 +389,16 @@ function TemplateItem({
 
   const handleSaveProject = async () => {
     if (!projectSession || !isProjectSessionCurrent(projectSession)) return
+    const validationError = validateBeforeSave()
+    if (validationError) {
+      setSaveResult({ type: 'error', msg: validationError })
+      return
+    }
     const operationSession = projectSession
     const submitted = draft
     setSaving(true)
     setSaveResult(null)
-    const template: PromptTemplate = {
-      ...builtinTemplate,
-      writingLanguage,
-      systemRole: editRole,
-      taskGuidance: editGuidance,
-    }
-    delete (template as Partial<PromptTemplate>).systemSuffix
-    const ok = await saveProjectCustomPrompt(operationSession, template)
+    const ok = await saveProjectCustomPrompt(operationSession, buildTemplateToSave())
     if (!isProjectSessionCurrent(operationSession)) return
     setSaving(false)
     setSaveResult(ok ? { type: 'success', msg: text('已保存到当前项目', 'Saved to this project', 'このプロジェクトに保存しました。') } : { type: 'error', msg: text('保存失败', 'Save failed', '保存できませんでした。') })

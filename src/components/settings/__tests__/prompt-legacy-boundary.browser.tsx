@@ -25,7 +25,7 @@ afterEach(async () => {
 })
 
 function mountSettings(invoke: ReturnType<typeof vi.fn>) {
-  ;(window as unknown as { aiNovelAPI: { invoke: typeof invoke } }).aiNovelAPI = { invoke }
+  (window as unknown as { aiNovelAPI: { invoke: typeof invoke } }).aiNovelAPI = { invoke }
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -187,7 +187,7 @@ describe('PromptSettings legacy content-only override and placeholder guards (#1
       await guidanceBox.fill('请参考 {{nonexistent_var}} 构思')
       await page.getByRole('button', { name: '保存到全局' }).click()
     })
-    await expect.element(page.getByText(/nonexistent_var/)).toBeVisible()
+    await expect.element(page.getByText(/包含未知占位符.*\{\{nonexistent_var\}\}/)).toBeVisible()
     expect(invoke.mock.calls.filter(([channel]) => channel === 'prompt:save-global')).toHaveLength(0)
 
     await act(async () => {
@@ -195,7 +195,7 @@ describe('PromptSettings legacy content-only override and placeholder guards (#1
       await roleBox.fill('你是策划编辑 {{topic}}')
       await page.getByRole('button', { name: '保存到全局' }).click()
     })
-    await expect.element(page.getByText(/topic/)).toBeVisible()
+    await expect.element(page.getByText(/创作角色定位不支持变量占位符.*\{\{topic\}\}/)).toBeVisible()
     expect(invoke.mock.calls.filter(([channel]) => channel === 'prompt:save-global')).toHaveLength(0)
 
     await act(async () => {
