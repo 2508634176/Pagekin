@@ -1256,4 +1256,70 @@ describe('章内选区生成带本章材料', () => {
     await act(async () => page.getByRole('button', { name: '插入' }).click())
     expect(view.state.doc.toString()).toBe('甲乙\n\n丙丁。')
   })
+
+  it('#1428：无可用生成模型时点击润色前置提示缺模型、不发 editor-inline:begin 且停止加载点定时器', async () => {
+    useLLMStore.setState({
+      models: [{ id: 'embed-only', name: 'Embed', purposes: ['embedding'] } as never],
+      defaultModelId: null,
+      stageModelIds: {},
+      loaded: true,
+    })
+    const setIntervalSpy = vi.spyOn(window, 'setInterval')
+    const clearIntervalSpy = vi.spyOn(window, 'clearInterval')
+    await act(async () => root.render(<CodeMirrorEditor content="原文段落" mode="prose" />))
+    await selectLine('原文段落')
+    const beforeTimers = setIntervalSpy.mock.calls.length
+    await act(async () => page.getByRole('button', { name: '润色' }).click())
+
+    await expect.element(page.getByText('没有可用模型，请到「设置 → AI 模型」添加或设为默认。')).toBeVisible()
+    expect(invoke.mock.calls.some(([channel]) => channel === 'editor-inline:begin')).toBe(false)
+    const openedTimers = setIntervalSpy.mock.calls.length - beforeTimers
+    expect(clearIntervalSpy.mock.calls.length).toBeGreaterThanOrEqual(openedTimers)
+    setIntervalSpy.mockRestore()
+    clearIntervalSpy.mockRestore()
+  })
+
+  it('#1428：行内 AI 抛出 ROOT_BUDGET_EXHAUSTED 时展示真实错误说明而非通用生成失败', async () => {
+    useLLMStore.setState({
+      models: [{ id: 'editor-model', name: 'Editor', purposes: ['generation'] } as never],
+      defaultModelId: 'editor-model',
+      stageModelIds: {},
+      loaded: true,
+    })
+    const answer = invoke.getMockImplementation() as (channel: string, ...args: unknown[]) => Promise<unknown>
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'editor-inline:execute') throw new Error("Error invoking remote method 'editor-inline:execute': Error: ROOT_BUDGET_EXHAUSTED")
+      return answer(channel, ...args)
+    })
+    await act(async () => root.render(<CodeMirrorEditor content="原文段落" mode="prose" />))
+    await selectLine('原文段落')
+    await act(async () => page.getByRole('button', { name: '润色' }).click())
+
+    await expect.element(page.getByText('这项生成已停止或用完额度。需要时请重新生成。')).toBeVisible()
+    expect(page.getByText('生成失败，结果不可应用').elements()).toHaveLength(0)
+  })
+
+  it('#1428：批注审阅重新生成时无可用模型前置提示缺模型且不发 editor-inline:begin', async () => {
+    deferStream = true
+    useLLMStore.setState({
+      models: [{ id: 'editor-model', name: 'Editor', purposes: ['generation'] } as never],
+      defaultModelId: 'editor-model',
+      stageModelIds: {},
+      loaded: true,
+    })
+    await act(async () => root.render(<CodeMirrorEditor content="林岚走进北塔" mode="prose" onCommitAnnotations={vi.fn(async () => {})} />))
+    await selectLine('林岚走进北塔')
+    await act(async () => page.getByRole('button', { name: '添加批注' }).click())
+    await act(async () => page.getByRole('textbox', { name: '批注意见' }).fill('改成第一人称'))
+    await act(async () => page.getByRole('button', { name: '添加批注' }).click())
+    await act(async () => page.getByRole('button', { name: '统一修改（1）' }).click())
+    await act(async () => listeners.get('llm:stream-done')?.({ requestId: pendingRequestId!, fullText: '我走进北塔', finishReason: 'stop' } as never))
+    await act(async () => page.getByRole('button', { name: '查看修改 1' }).click())
+
+    useLLMStore.setState({ models: [], defaultModelId: null, stageModelIds: {} })
+    await act(async () => page.getByRole('button', { name: '重新生成' }).click())
+
+    await expect.element(page.getByText('没有可用模型，请到「设置 → AI 模型」添加或设为默认。')).toBeVisible()
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'editor-inline:begin')).toHaveLength(1)
+  })
 })
