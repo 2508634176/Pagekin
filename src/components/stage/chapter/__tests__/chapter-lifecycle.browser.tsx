@@ -1888,6 +1888,44 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     await openReport()
   })
 
+  it('合并过、重开作品后还没复查：动作条直接摆「重新复查」，不打开审稿侧页即可点击启动，进行中禁用并随后消失', async () => {
+    const { review } = await openFollowUpPending(false)
+    const bar = page.getByRole('button', { name: '重新复查', exact: true })
+    await expect.element(bar).toBeVisible()
+    expect(bar.element().closest('.stage-ch-actions')).not.toBeNull()
+    expect(document.querySelector('[role="complementary"]')).toBeNull()
+
+    let releaseStart = () => {}
+    const gate = new Promise<void>(resolve => { releaseStart = resolve })
+    startWorkflow.mockImplementation(async (definition: { followUpCycleId?: string }) => {
+      await gate
+      followUpRunning('follow-up-bar-retry', definition.followUpCycleId!)
+      return new Promise(() => {})
+    })
+    await click('重新复查')
+    await expect.element(bar).toBeDisabled()
+    await act(async () => { releaseStart() })
+    await vi.waitFor(() => expect(workflows.createReviewOnlyWorkflow).toHaveBeenCalledOnce())
+    const [params] = workflows.createReviewOnlyWorkflow.mock.calls[0]
+    expect({ followUp: params.followUpCycleId, content: params.draftContent })
+      .toEqual({ followUp: `cycle-${review.id}`, content: ORIGINAL })
+    await expect.element(page.getByText('正在复查这次改动…', { exact: true }).first()).toBeVisible()
+    expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
+  })
+
+  it('审稿侧页收起时在动作条点「重新复查」启动失败：正文上方就地展示清晰失败反馈', async () => {
+    await openFollowUpPending(false)
+    expect(document.querySelector('[role="complementary"]')).toBeNull()
+    const reply = backend.invoke.getMockImplementation()!
+    backend.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'db:draft-get-full') return null
+      return reply(channel, ...args)
+    })
+
+    await click('重新复查')
+    await expect.element(page.getByText('读不到合并后的正文，没能复查。', { exact: true })).toBeVisible()
+  })
+
   it('刷新的读还没回来就重新打开了作品：旧会话读回的循环被丢弃，按新会话读到的摆', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     const review = restoredReview(draft)
