@@ -16,6 +16,7 @@ import {
 } from '../../services/prompt-templates'
 import type { PromptSource, ResolvedPrompt } from '../../services/prompt-catalog'
 import { resolveWritingLanguage, type WritingLanguage } from '../../shared/writing-language'
+import { extractTemplatePlaceholderKeys } from '../../shared/render-prompt'
 import { useProjectStore } from '../../stores/project-store'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import { captureProjectSession, isProjectSessionCurrent } from '../project-session-gate'
@@ -41,6 +42,20 @@ type PromptEdits = {
 }
 
 const sameDraft = (a: PromptDraft, b: PromptDraft) => a.systemRole === b.systemRole && a.taskGuidance === b.taskGuidance
+
+function findUnknownPlaceholders(content: string, knownVariables: Readonly<Record<string, string>>): string[] {
+  return extractTemplatePlaceholderKeys(content)
+    .filter((key) => !Object.hasOwn(knownVariables, key))
+    .map((key) => `{{${key}}}`)
+}
+
+function findSystemRolePlaceholders(role: string): string[] {
+  const found = new Set<string>()
+  for (const match of role.matchAll(/\{\{[^{}\r\n]+\}\}/g)) {
+    found.add(match[0])
+  }
+  return [...found]
+}
 
 const PROMPT_META: Record<string, { name: readonly [string, string]; description: readonly [string, string] }> = {
   planning_material_character_extraction: { name: ['Planning material character extraction', '創作資料から人物を抽出'], description: ['Extract character candidates from explicit author material', '作者が示した元資料から、確認が必要な人物候補を抽出します。'] },
@@ -151,12 +166,15 @@ export default function PromptSettings() {
   const rows = editableTemplates.map((builtinTemplate) => {
     const resolved = prompts?.get(builtinTemplate.key)
     const source = resolved?.source
+    const isLegacyContentOverride = resolved !== undefined
+      && resolved.source !== 'builtin'
+      && resolved.template.taskGuidance === undefined
     const currentTemplate = resolved && resolved.source !== 'builtin' ? resolved.template : builtinTemplate
     const effective: PromptDraft = {
       systemRole: currentTemplate.systemRole ?? '',
       taskGuidance: currentTemplate.taskGuidance ?? (source === 'builtin' ? '' : currentTemplate.content),
     }
-    return { builtinTemplate, source, effective, draft: edits.drafts.get(builtinTemplate.key) ?? null }
+    return { builtinTemplate, source, isLegacyContentOverride, effective, draft: edits.drafts.get(builtinTemplate.key) ?? null }
   })
 
   useUnsavedSettings(rows.some(({ draft, effective }) => draft !== null && !sameDraft(draft, effective)))
@@ -219,7 +237,7 @@ export default function PromptSettings() {
         </select>
       </label>
 
-      {rows.map(({ builtinTemplate, source, effective, draft }) => {
+      {rows.map(({ builtinTemplate, source, isLegacyContentOverride, effective, draft }) => {
         const key = builtinTemplate.key
         const isExpanded = edits.expanded === key
         const notify = (notice: SaveNotice | null) => {
@@ -232,6 +250,7 @@ export default function PromptSettings() {
             key={`${scope}:${key}`}
             builtinTemplate={builtinTemplate}
             source={source}
+            isLegacyContentOverride={isLegacyContentOverride}
             effective={effective}
             draft={draft}
             isExpanded={isExpanded}
@@ -254,6 +273,7 @@ export default function PromptSettings() {
 function TemplateItem({
   builtinTemplate,
   source,
+  isLegacyContentOverride,
   effective,
   draft,
   isExpanded,
@@ -267,6 +287,7 @@ function TemplateItem({
 }: {
   builtinTemplate: PromptTemplate
   source: PromptSource | undefined
+  isLegacyContentOverride: boolean
   effective: PromptDraft
   draft: PromptDraft | null
   isExpanded: boolean
@@ -301,18 +322,69 @@ function TemplateItem({
     })
   }
 
-  const handleSaveGlobal = async () => {
-    const submitted = draft
-    setSaving(true)
-    setSaveResult(null)
-    const template: PromptTemplate = {
-      ...builtinTemplate,
+  const rolePlaceholders = findSystemRolePlaceholders(editRole)
+  const unknownPlaceholders = findUnknownPlaceholders(editGuidance, builtinTemplate.variables)
+  const placeholderWarnings: string[] = []
+  if (rolePlaceholders.length > 0) {
+    const zhList = rolePlaceholders.join('、')
+    const enList = rolePlaceholders.join(', ')
+    placeholderWarnings.push(text(
+      `创作角色定位不支持变量替换，以下标记将按字面文本发送：${zhList}`,
+      `Creative role does not interpolate variables; these markers will be sent literally: ${enList}`,
+      `執筆時のAIの役割では変数が展開されないため、次の表記はそのまま送信されます：${zhList}`,
+    ))
+  }
+  if (unknownPlaceholders.length > 0) {
+    const zhList = unknownPlaceholders.join('、')
+    const enList = unknownPlaceholders.join(', ')
+    placeholderWarnings.push(text(
+      `包含未识别占位符，渲染时将按字面保留（可用变量见上方）：${zhList}`,
+      `Unrecognized placeholders will be kept literally during rendering (see available variables above): ${enList}`,
+      `未定義のプレースホルダーは展開されずそのまま残ります（上の利用可能な変数を参照）：${zhList}`,
+    ))
+  }
+
+  const validateBeforeSave = (): string | null => {
+    if (isLegacyContentOverride && !editGuidance.trim()) {
+      return text(
+        '旧版完整提示词正文不能为空；如需改回内置模板，请点击「恢复默认」。',
+        'Legacy full prompt content cannot be empty. Click "Restore default" to switch back to the built-in template.',
+        '旧形式の全文プロンプトは空にできません。組み込みテンプレートに戻すには「デフォルトに戻す」をクリックしてください。',
+      )
+    }
+    return null
+  }
+
+  const buildTemplateToSave = (): PromptTemplate => {
+    const { systemSuffix, taskGuidance, ...base } = builtinTemplate
+    void systemSuffix
+    void taskGuidance
+    if (isLegacyContentOverride) {
+      return {
+        ...base,
+        writingLanguage,
+        systemRole: editRole,
+        content: editGuidance,
+      }
+    }
+    return {
+      ...base,
       writingLanguage,
       systemRole: editRole,
       taskGuidance: editGuidance,
     }
-    delete (template as Partial<PromptTemplate>).systemSuffix
-    const ok = await saveCustomPrompt(template)
+  }
+
+  const handleSaveGlobal = async () => {
+    const validationError = validateBeforeSave()
+    if (validationError) {
+      setSaveResult({ type: 'error', msg: validationError })
+      return
+    }
+    const submitted = draft
+    setSaving(true)
+    setSaveResult(null)
+    const ok = await saveCustomPrompt(buildTemplateToSave())
     setSaving(false)
     setSaveResult(ok ? { type: 'success', msg: text('已保存到全局配置', 'Saved to global settings', '全体設定に保存しました。') } : { type: 'error', msg: text('保存失败', 'Save failed', '保存できませんでした。') })
     if (ok) onSaved(submitted)
@@ -320,18 +392,16 @@ function TemplateItem({
 
   const handleSaveProject = async () => {
     if (!projectSession || !isProjectSessionCurrent(projectSession)) return
+    const validationError = validateBeforeSave()
+    if (validationError) {
+      setSaveResult({ type: 'error', msg: validationError })
+      return
+    }
     const operationSession = projectSession
     const submitted = draft
     setSaving(true)
     setSaveResult(null)
-    const template: PromptTemplate = {
-      ...builtinTemplate,
-      writingLanguage,
-      systemRole: editRole,
-      taskGuidance: editGuidance,
-    }
-    delete (template as Partial<PromptTemplate>).systemSuffix
-    const ok = await saveProjectCustomPrompt(operationSession, template)
+    const ok = await saveProjectCustomPrompt(operationSession, buildTemplateToSave())
     if (!isProjectSessionCurrent(operationSession)) return
     setSaving(false)
     setSaveResult(ok ? { type: 'success', msg: text('已保存到当前项目', 'Saved to this project', 'このプロジェクトに保存しました。') } : { type: 'error', msg: text('保存失败', 'Save failed', '保存できませんでした。') })
@@ -476,7 +546,35 @@ function TemplateItem({
               onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--rule)' }}
               spellCheck={false}
             />
+            {isLegacyContentOverride && (
+              <p className="text-[0.68rem] mt-1.5 text-[var(--ink-3)]">
+                {text(
+                  '当前正在编辑旧版完整提示词正文（不能为空）；如需切换为新版补充指导模式，请点击「恢复默认」。',
+                  'Editing legacy full prompt content (cannot be empty). Click "Restore default" to switch to the newer guidance mode.',
+                  '旧形式の全文プロンプトを編集中です（空にはできません）。新しい追加指示モードへ切り替えるには「デフォルトに戻す」をクリックしてください。',
+                )}
+              </p>
+            )}
           </div>
+
+          {placeholderWarnings.length > 0 && (
+            <div
+              role="status"
+              className="flex items-start gap-1.5 text-xs px-3 py-2 rounded-lg"
+              style={{
+                backgroundColor: 'var(--warn-soft)',
+                color: 'var(--warn)',
+                border: '1px solid color-mix(in srgb, var(--warn) 28%, transparent)',
+              }}
+            >
+              <AlertTriangle size={13} className="flex-shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                {placeholderWarnings.map((warning) => (
+                  <p key={warning}>{warning}</p>
+                ))}
+              </div>
+            </div>
+          )}
 
 
           <div className="flex items-center gap-2 pt-1">

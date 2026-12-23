@@ -1,3 +1,5 @@
+import { isValidPromptTemplate } from './prompt-template-validity'
+
 type Step =
   | { kind: 'write'; name: string; value: Record<string, unknown> }
   | { kind: 'backup'; name: string }
@@ -23,9 +25,11 @@ export function planPromptNormalization(files: readonly { name: string; content:
     } catch {
       continue
     }
-    if (!value || typeof value !== 'object' || !('key' in value) || value.key !== key) continue
+    if (!value || typeof value !== 'object' || Array.isArray(value) || !('key' in value) || value.key !== key) continue
     if ('writingLanguage' in value && (suffix || value.writingLanguage !== language)) continue
-    const steps: Step[] = [{ kind: 'write', name: localized, value: { ...value, writingLanguage: language } }]
+    const normalized = { ...value, writingLanguage: language }
+    if (!isValidPromptTemplate(normalized)) continue
+    const steps: Step[] = [{ kind: 'write', name: localized, value: normalized }]
     if (!suffix) steps.push({ kind: 'backup', name })
     groups.push(steps)
   }
