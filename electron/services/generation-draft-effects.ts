@@ -45,11 +45,24 @@ export class GenerationDraftEffects {
   private attempts(runId: string): AttemptRow[] {
     return this.db.prepare('SELECT attempt_id,run_id,usage_receipt_json FROM generation_attempts WHERE run_id=? ORDER BY rowid').all(runId) as AttemptRow[]
   }
-  batchCommits(batchId?: string): ReadonlyMap<string, AttemptRow[]> {
+  batchCommitsForRoots(batchIds: readonly string[]): ReadonlyMap<string, AttemptRow[]> {
+    if (!batchIds.length) return new Map()
+    const rootStmt = this.db.prepare('SELECT root_action_id FROM generation_runs WHERE run_id=?').pluck()
+    const rootIds: string[] = []
+    for (const batchId of batchIds) {
+      const rootActionId = rootStmt.get(batchId)
+      if (typeof rootActionId === 'string') rootIds.push(rootActionId)
+    }
+    if (!rootIds.length) return new Map()
+    const runIds = new Set<string>()
+    for (const entries of runIndexOf(this.db).runsOfRoots(rootIds).values()) {
+      for (const entry of entries) runIds.add(entry.runId)
+    }
+    if (!runIds.size) return new Map()
     const batchOf = "json_extract(usage_receipt_json,'$.draftCommit.batchId')"
     const rows = this.db.prepare(`SELECT attempt_id,run_id,usage_receipt_json,${batchOf} AS batch_id
-      FROM generation_attempts WHERE ${batchOf} ${batchId === undefined ? 'IS NOT NULL' : '= ?'} ORDER BY rowid`)
-      .all(...(batchId === undefined ? [] : [batchId])) as (AttemptRow & { batch_id: string })[]
+      FROM generation_attempts WHERE run_id IN (SELECT value FROM json_each(?)) AND ${batchOf} IS NOT NULL ORDER BY rowid`)
+      .all(JSON.stringify([...runIds])) as (AttemptRow & { batch_id: string })[]
     return groupByBatch(rows)
   }
   resumableBatchIds(projectId: string, unreadable?: () => void): string[] {
@@ -67,8 +80,10 @@ export class GenerationDraftEffects {
     return new Set(this.unfinishedBatches(projectId, settledChapter).flatMap(batch => batch.completedChapters.map(chapter => chapter.chapterNumber)))
   }
   unfinishedBatches(projectId: string, settledChapter?: number): GenerationBatchHistory[] {
-    const commits = this.batchCommits()
-    return this.resumableBatchIds(projectId).flatMap(batchId => {
+    const batchIds = this.resumableBatchIds(projectId)
+    if (!batchIds.length) return []
+    const commits = this.batchCommitsForRoots(batchIds)
+    return batchIds.flatMap(batchId => {
       try {
         const history = this.readBatchHistory(batchId, projectId, commits, settledChapter)
         return history.sourceCurrent && history.nextChapterNumber !== null ? [history] : []
@@ -135,11 +150,11 @@ export class GenerationDraftEffects {
     if (snapshot.sourceConflict) throw new Error(snapshot.sourceConflict)
     return snapshot.progress
   }
-  readBatchHistory(batchId: string, projectId: string, commits = this.batchCommits(batchId), settledChapter?: number): GenerationBatchHistory {
+  readBatchHistory(batchId: string, projectId: string, commits = this.batchCommitsForRoots([batchId]), settledChapter?: number): GenerationBatchHistory {
     const snapshot = this.readBatchSnapshot(batchId, projectId, commits, settledChapter)
     return { ...snapshot.progress, sourceCurrent: snapshot.sourceConflict === null }
   }
-  private readBatchSnapshot(batchId: string, projectId: string, commits = this.batchCommits(batchId), settledChapter?: number): VerifiedBatchSnapshot {
+  private readBatchSnapshot(batchId: string, projectId: string, commits = this.batchCommitsForRoots([batchId]), settledChapter?: number): VerifiedBatchSnapshot {
     const root = this.runs.get(batchId)
     const intent = root.binding.sourceManifest.batchIntent as GenerationBatchIntent
     assertGenerationBatchIntent(intent)
@@ -180,8 +195,8 @@ export class GenerationDraftEffects {
     const chapterFinalized = this.db.prepare('SELECT 1 FROM finalization_outbox WHERE chapter_number=? LIMIT 1').pluck()
     if (intent.mode === 'draft_review' && nextChapterNumber !== null
       && completedChapters.some(chapter => chapterFinalized.get(chapter.chapterNumber))) sourceConflict ??= 'GENERATION_BATCH_FINALIZATION_CONFLICT'
-    const pending = (this.db.prepare('SELECT run_id FROM generation_runs WHERE root_action_id=?').all(root.rootActionId) as { run_id: string }[])
-      .map(row => this.runs.get(row.run_id)).filter(run => run.binding.sourceManifest.batchId === batchId
+    const pending = runIndexOf(this.db).runsOfRoot(root.rootActionId)
+      .map(entry => this.runs.get(entry.runId)).filter(run => run.binding.sourceManifest.batchId === batchId
         && run.binding.sourceManifest.chapterNumber === nextChapterNumber && !this.readSaveState(run.runId) && !this.runs.batchChapterSuperseded(run.runId))
     if (pending.length > 1) throw new Error('GENERATION_BATCH_PROGRESS_INVALID')
     const previous = completedChapters.at(-1)

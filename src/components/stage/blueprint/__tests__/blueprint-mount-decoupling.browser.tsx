@@ -116,7 +116,12 @@ beforeEach(async () => {
     if (channel === 'config:set') return { success: true }
     if (channel === 'generation:list-directory-progress') return { progress: [], diagnostics: [] }
     if (channel === 'db:blueprint-character-sync-list-pending') return []
-    if (channel === 'db:project-core-get') return { premise: '足够长的故事前提用于通过前置校验，讲述一段关于渡口与灯塔的悬疑长篇故事，包含冲突、伏笔与主角目标。', charactersArch: '足够长的角色架构说明，用于通过蓝图生成前置检查，完整描述主角与对手的目标与矛盾。', worldbuilding: '足够长的世界观设定说明，用于通过蓝图生成前置检查，交代时代背景与规则。', synopsis: '足够长的情节大纲说明，用于通过蓝图生成前置检查，交代三幕推进。' }
+    if (channel === 'db:project-core-get') return {
+      premise: '足够长的故事前提用于通过前置校验，讲述一段关于渡口与灯塔的悬疑长篇故事，包含冲突、伏笔与主角目标。'.repeat(2),
+      charactersArch: '足够长的角色架构说明，用于通过蓝图生成前置检查，完整描述主角与对手的目标与矛盾。'.repeat(2),
+      worldbuilding: '足够长的世界观设定说明，用于通过蓝图生成前置检查，交代时代背景与规则。'.repeat(2),
+      synopsis: '足够长的情节大纲说明，用于通过蓝图生成前置检查，交代三幕推进与高潮。'.repeat(2),
+    }
     if (channel === 'db:character-get-all') return [{ id: 1 }]
     throw new Error(`unexpected IPC ${channel}`)
   })
@@ -168,7 +173,7 @@ describe('蓝图页挂载期三路重 IPC 解耦（#1402）', () => {
     await expect.element(dialog).toBeVisible()
     await vi.waitFor(() => expect(dialog.getByRole('button', { name: '开始生成' }).element().hasAttribute('disabled')).toBe(false))
     await act(async () => dialog.getByRole('button', { name: '开始生成' }).click())
-    await vi.waitFor(() => expect(dialog.getByRole('alert').query()).not.toBeNull())
+    await vi.waitFor(() => expect(dialog.getByRole('alert').query()?.textContent).toContain('正在检查蓝图恢复记录'))
     expect(launchMock).not.toHaveBeenCalled()
 
     await act(async () => {
@@ -177,6 +182,7 @@ describe('蓝图页挂载期三路重 IPC 解耦（#1402）', () => {
       latestContinuityGate.resolve(null)
     })
 
+    await vi.waitFor(() => expect(dialog.getByRole('button', { name: '开始生成' }).element().hasAttribute('disabled')).toBe(false))
     await act(async () => dialog.getByRole('button', { name: '开始生成' }).click())
     await vi.waitFor(() => expect(launchMock).toHaveBeenCalledTimes(1))
   })

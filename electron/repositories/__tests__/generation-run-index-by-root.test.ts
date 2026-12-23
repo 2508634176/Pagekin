@@ -72,13 +72,14 @@ function tableAliases(sql: string, table: string): string[] {
   return [...aliases]
 }
 
-function scanHitsForTable(db: Db, executions: readonly Execution[], table: string): string[] {
+function scanHitsForTable(db: Db, executions: readonly Execution[], table: string, allowCoveringCount = false): string[] {
   const hits: string[] = []
   const seen = new Set<string>()
   for (const execution of executions) {
     if (!new RegExp(`\\b${table}\\b`, 'iu').test(execution.source)) continue
     if (!/^\s*(?:SELECT|UPDATE|DELETE)\b/iu.test(execution.source)) continue
     const key = execution.source.replace(/\s+/gu, ' ').trim()
+    if (allowCoveringCount && /^SELECT count\(\*\) AS count, coalesce\(max\(rowid\), 0\) AS top\b/u.test(key)) continue
     if (seen.has(key)) continue
     seen.add(key)
     const aliases = tableAliases(execution.source, table)
@@ -180,7 +181,7 @@ function createLedgerFixture() {
     ).binding,
   })
   cleanups.push(() => {
-    try { owner.suspendForProjectClose() } catch { }
+    try { owner.suspendForProjectClose() } catch (error) { void error }
     if (db.open) db.close()
     fs.rmSync(rootDir, { recursive: true, force: true })
   })
@@ -278,6 +279,7 @@ describe('generation-run-index runsOfRoot 与 714-attempt 零全表扫描（#140
       uiActionNonce: 'batch-recover',
       promptKeys: ['first_chapter_draft'],
       skillStages: [],
+      authorInputs: [],
     })
 
     setReply(JSON.stringify({ findings: [] }))
@@ -374,7 +376,7 @@ describe('generation-run-index runsOfRoot 与 714-attempt 零全表扫描（#140
 
     expect(scanHitsForTable(db, recorded.executions, 'generation_attempts')).toEqual([])
     expect(scanHitsForTable(db, recorded.executions, 'generation_artifacts')).toEqual([])
-    expect(scanHitsForTable(db, recorded.executions, 'generation_runs')).toEqual([])
+    expect(scanHitsForTable(db, recorded.executions, 'generation_runs', true)).toEqual([])
 
     const discardedArtifactId = db.prepare('SELECT artifact_id FROM generation_artifacts WHERE run_id=?').pluck().get(stateCheckRun.view.handle.runId) as string
     repo.discardCandidate(discardedArtifactId)

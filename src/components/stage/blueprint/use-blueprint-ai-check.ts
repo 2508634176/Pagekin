@@ -24,6 +24,7 @@ import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-s
 import { useProjectStore } from '../../../stores/project-store'
 import { toast } from '../../ui/Toast'
 import { captureProjectSession, isProjectSessionCurrent, isProjectSessionPath } from '../../project-session-gate'
+import { afterBlueprintFirstFrame } from '../../editor/use-chapter-blueprints'
 
 type CheckStatus =
   | { kind: 'idle' | 'running' | 'done' | 'changed' | 'unreadable' | 'no-timeline' }
@@ -136,16 +137,19 @@ export function useBlueprintAiCheck(
     if (!session) return
     let active = true
     const applies = () => active && isProjectSessionCurrent(session)
-    void ignoreFailure('continuity timeline nodes unavailable', () =>
-      ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath)
-        .then(nodes => { if (applies()) { setHasTimeline(nodes.length > 0); setTimeline(nodes) } }))
-    void ignoreFailure('continuity exemptions unavailable', () =>
-      ipc.invokeWithProjectSession(session, 'db:consistency-exemption-list', session.projectPath)
-        .then(list => { if (applies()) setExemptions(list) }))
     const pending = pendingContinuityCheck(session)
     if (pending) void follow(session, pending)
-    recoverLatest(session, applies, false)
-    return () => { active = false }
+    const cancelDeferred = afterBlueprintFirstFrame(session, () => {
+      if (!applies()) return
+      void ignoreFailure('continuity timeline nodes unavailable', () =>
+        ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath)
+          .then(nodes => { if (applies()) { setHasTimeline(nodes.length > 0); setTimeline(nodes) } }))
+      void ignoreFailure('continuity exemptions unavailable', () =>
+        ipc.invokeWithProjectSession(session, 'db:consistency-exemption-list', session.projectPath)
+          .then(list => { if (applies()) setExemptions(list) }))
+      recoverLatest(session, applies, false)
+    })
+    return () => { active = false; cancelDeferred() }
   }, [currentSession, sessionLease, follow, recoverLatest])
 
   const run = async () => {
