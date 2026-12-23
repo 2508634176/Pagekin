@@ -16,6 +16,7 @@ import {
 } from '../../services/prompt-templates'
 import type { PromptSource, ResolvedPrompt } from '../../services/prompt-catalog'
 import { resolveWritingLanguage, type WritingLanguage } from '../../shared/writing-language'
+import { extractTemplatePlaceholderKeys } from '../../shared/render-prompt'
 import { useProjectStore } from '../../stores/project-store'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import { captureProjectSession, isProjectSessionCurrent } from '../project-session-gate'
@@ -43,14 +44,9 @@ type PromptEdits = {
 const sameDraft = (a: PromptDraft, b: PromptDraft) => a.systemRole === b.systemRole && a.taskGuidance === b.taskGuidance
 
 function findUnknownPlaceholders(content: string, knownVariables: Readonly<Record<string, string>>): string[] {
-  const unknown = new Set<string>()
-  for (const match of content.matchAll(/\{\{([A-Za-z0-9_]+)\}\}/g)) {
-    const key = match[1]
-    if (key && !Object.hasOwn(knownVariables, key)) {
-      unknown.add(`{{${key}}}`)
-    }
-  }
-  return [...unknown]
+  return extractTemplatePlaceholderKeys(content)
+    .filter((key) => !Object.hasOwn(knownVariables, key))
+    .map((key) => `{{${key}}}`)
 }
 
 function findSystemRolePlaceholders(role: string): string[] {
@@ -326,50 +322,57 @@ function TemplateItem({
     })
   }
 
+  const rolePlaceholders = findSystemRolePlaceholders(editRole)
+  const unknownPlaceholders = findUnknownPlaceholders(editGuidance, builtinTemplate.variables)
+  const placeholderWarnings: string[] = []
+  if (rolePlaceholders.length > 0) {
+    const zhList = rolePlaceholders.join('、')
+    const enList = rolePlaceholders.join(', ')
+    placeholderWarnings.push(text(
+      `创作角色定位不支持变量替换，以下标记将按字面文本发送：${zhList}`,
+      `Creative role does not interpolate variables; these markers will be sent literally: ${enList}`,
+      `執筆時のAIの役割では変数が展開されないため、次の表記はそのまま送信されます：${zhList}`,
+    ))
+  }
+  if (unknownPlaceholders.length > 0) {
+    const zhList = unknownPlaceholders.join('、')
+    const enList = unknownPlaceholders.join(', ')
+    placeholderWarnings.push(text(
+      `包含未识别占位符，渲染时将按字面保留（可用变量见上方）：${zhList}`,
+      `Unrecognized placeholders will be kept literally during rendering (see available variables above): ${enList}`,
+      `未定義のプレースホルダーは展開されずそのまま残ります（上の利用可能な変数を参照）：${zhList}`,
+    ))
+  }
+
   const validateBeforeSave = (): string | null => {
-    const errors: string[] = []
-    const rolePlaceholders = findSystemRolePlaceholders(editRole)
-    if (rolePlaceholders.length > 0) {
-      const zhList = rolePlaceholders.join('、')
-      const enList = rolePlaceholders.join(', ')
-      errors.push(text(
-        `创作角色定位不支持变量占位符，请移除：${zhList}`,
-        `Creative role does not support variable placeholders. Remove: ${enList}`,
-        `執筆時のAIの役割では変数プレースホルダーを使えません。削除してください：${zhList}`,
-      ))
+    if (isLegacyContentOverride && !editGuidance.trim()) {
+      return text(
+        '旧版完整提示词正文不能为空；如需改回内置模板，请点击「恢复默认」。',
+        'Legacy full prompt content cannot be empty. Click "Restore default" to switch back to the built-in template.',
+        '旧形式の全文プロンプトは空にできません。組み込みテンプレートに戻すには「デフォルトに戻す」をクリックしてください。',
+      )
     }
-    const unknownPlaceholders = findUnknownPlaceholders(editGuidance, builtinTemplate.variables)
-    if (unknownPlaceholders.length > 0) {
-      const zhList = unknownPlaceholders.join('、')
-      const enList = unknownPlaceholders.join(', ')
-      errors.push(text(
-        `包含未知占位符，请仅使用上方可用变量：${zhList}`,
-        `Unknown placeholders found. Use only the available variables above: ${enList}`,
-        `不明なプレースホルダーが含まれています。上に表示されている変数のみを使ってください：${zhList}`,
-      ))
-    }
-    return errors.length > 0 ? errors.join(' ') : null
+    return null
   }
 
   const buildTemplateToSave = (): PromptTemplate => {
-    const template: PromptTemplate = isLegacyContentOverride
-      ? {
-          ...builtinTemplate,
-          writingLanguage,
-          systemRole: editRole,
-          content: editGuidance,
-        }
-      : {
-          ...builtinTemplate,
-          writingLanguage,
-          systemRole: editRole,
-          taskGuidance: editGuidance,
-        }
-    delete (template as Partial<PromptTemplate>).systemSuffix
+    const { systemSuffix, taskGuidance, ...base } = builtinTemplate
+    void systemSuffix
+    void taskGuidance
     if (isLegacyContentOverride) {
-      delete (template as Partial<PromptTemplate>).taskGuidance
+      return {
+        ...base,
+        writingLanguage,
+        systemRole: editRole,
+        content: editGuidance,
+      }
     }
-    return template
+    return {
+      ...base,
+      writingLanguage,
+      systemRole: editRole,
+      taskGuidance: editGuidance,
+    }
   }
 
   const handleSaveGlobal = async () => {
@@ -543,7 +546,35 @@ function TemplateItem({
               onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--rule)' }}
               spellCheck={false}
             />
+            {isLegacyContentOverride && (
+              <p className="text-[0.68rem] mt-1.5 text-[var(--ink-3)]">
+                {text(
+                  '当前正在编辑旧版完整提示词正文（不能为空）；如需切换为新版补充指导模式，请点击「恢复默认」。',
+                  'Editing legacy full prompt content (cannot be empty). Click "Restore default" to switch to the newer guidance mode.',
+                  '旧形式の全文プロンプトを編集中です（空にはできません）。新しい追加指示モードへ切り替えるには「デフォルトに戻す」をクリックしてください。',
+                )}
+              </p>
+            )}
           </div>
+
+          {placeholderWarnings.length > 0 && (
+            <div
+              role="status"
+              className="flex items-start gap-1.5 text-xs px-3 py-2 rounded-lg"
+              style={{
+                backgroundColor: 'var(--warn-soft)',
+                color: 'var(--warn)',
+                border: '1px solid color-mix(in srgb, var(--warn) 28%, transparent)',
+              }}
+            >
+              <AlertTriangle size={13} className="flex-shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                {placeholderWarnings.map((warning) => (
+                  <p key={warning}>{warning}</p>
+                ))}
+              </div>
+            </div>
+          )}
 
 
           <div className="flex items-center gap-2 pt-1">

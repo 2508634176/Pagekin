@@ -71,6 +71,7 @@ describe('PromptSettings legacy content-only override and placeholder guards (#1
     })
     const guidanceBox = page.getByRole('textbox', { name: '补充创作指导' })
     await expect.element(guidanceBox).toHaveValue(legacyContent)
+    await expect.element(page.getByText(/当前正在编辑旧版完整提示词正文/)).toBeVisible()
 
     await act(async () => {
       await guidanceBox.fill(editedLegacyContent)
@@ -139,6 +140,7 @@ describe('PromptSettings legacy content-only override and placeholder guards (#1
     })
     const guidanceBox = page.getByRole('textbox', { name: '补充创作指导' })
     await expect.element(guidanceBox).toHaveValue(legacyContent)
+    await expect.element(page.getByText(/当前正在编辑旧版完整提示词正文/)).toBeVisible()
 
     await act(async () => {
       await guidanceBox.fill(editedLegacyContent)
@@ -162,7 +164,84 @@ describe('PromptSettings legacy content-only override and placeholder guards (#1
     expect(rendered.split(sentinel)).toHaveLength(2)
   })
 
-  it('blocks saving on unknown taskGuidance placeholder or systemRole placeholder and allows valid guidance', async () => {
+  it('blocks saving empty or whitespace-only legacy content-only overrides while allowing restore default', async () => {
+    const builtin = BUILTIN_PROMPTS.find((template) => template.key === 'refine_from_review')!
+    const projectRoot = 'C:/novels/legacy-empty-1412'
+    const promptPath = `${projectRoot}/.ai-novel/prompts/refine_from_review.zh-CN.json`
+    const legacyContent = '旧版完整提示词正文：{{draft_content}}'
+    let projectContent = JSON.stringify({
+      key: builtin.key,
+      writingLanguage: 'zh-CN',
+      name: builtin.name,
+      description: builtin.description,
+      systemRole: '旧版编辑',
+      content: legacyContent,
+      variables: builtin.variables,
+    })
+
+    const invoke = vi.fn(async (channel: string, target?: string, content?: string) => {
+      if (channel === 'prompt:load-global') return { templates: [], diagnostics: [] }
+      if (channel === 'fs:check-exists') {
+        return target?.endsWith('/prompts') || (target === promptPath && projectContent !== '')
+      }
+      if (channel === 'fs:list-dir') {
+        return projectContent ? [{ name: 'refine_from_review.zh-CN.json', path: promptPath, isDir: false }] : []
+      }
+      if (channel === 'fs:read-file' && target === promptPath) {
+        return { success: true, content: projectContent }
+      }
+      if (channel === 'fs:write-file' && target === promptPath) {
+        projectContent = content ?? ''
+        return { success: true }
+      }
+      if (channel === 'fs:retire-legacy-prompt') return { success: true }
+      if (channel === 'prompt:save-global') return { success: true }
+      if (channel === 'prompt:delete-global') return { success: true }
+      throw new Error(`Unexpected IPC channel: ${channel}`)
+    })
+
+    useLocaleStore.setState({ locale: 'zh-CN' })
+    useProjectStore.setState({
+      currentProject: {
+        id: 'legacy-empty-1412',
+        name: 'Legacy Empty',
+        path: projectRoot,
+        sessionLease: 'lease-legacy-empty-1412',
+        novelConfig: { writingLanguage: 'zh-CN' },
+      } as never,
+    })
+    await mountSettings(invoke)
+
+    await act(async () => {
+      await page.getByRole('button', { name: new RegExp(builtin.name) }).click()
+    })
+
+    const guidanceBox = page.getByRole('textbox', { name: '补充创作指导' })
+    await expect.element(guidanceBox).toHaveValue(legacyContent)
+    await expect.element(page.getByText(/当前正在编辑旧版完整提示词正文/)).toBeVisible()
+
+    await act(async () => {
+      await guidanceBox.fill('')
+      await page.getByRole('button', { name: '保存到全局' }).click()
+    })
+    await expect.element(page.getByText(/旧版完整提示词正文不能为空.*恢复默认/)).toBeVisible()
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'prompt:save-global')).toHaveLength(0)
+
+    await act(async () => {
+      await guidanceBox.fill('   \n\t  ')
+      await page.getByRole('button', { name: '保存到项目' }).click()
+    })
+    await expect.element(page.getByText(/旧版完整提示词正文不能为空.*恢复默认/)).toBeVisible()
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'fs:write-file')).toHaveLength(0)
+
+    await act(async () => {
+      await page.getByRole('button', { name: '恢复默认' }).click()
+    })
+    await expect.element(page.getByText('已恢复为内置默认')).toBeVisible()
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'prompt:delete-global')).toHaveLength(1)
+  })
+
+  it('shows non-blocking inline warnings for unknown placeholders and systemRole braces without blocking save', async () => {
     let savedTemplate: PromptTemplate | undefined
     const invoke = vi.fn(async (channel: string, payload?: unknown) => {
       if (channel === 'prompt:load-global') return { templates: [], diagnostics: [] }
@@ -184,26 +263,29 @@ describe('PromptSettings legacy content-only override and placeholder guards (#1
     const roleBox = page.getByRole('textbox', { name: '创作角色定位' })
 
     await act(async () => {
-      await guidanceBox.fill('请参考 {{nonexistent_var}} 构思')
-      await page.getByRole('button', { name: '保存到全局' }).click()
+      await guidanceBox.fill('请参考 {{nonexistent_var}} 与面板示例 {{HP}} 构思，并保留 {{宿主已绑定}}')
     })
-    await expect.element(page.getByText(/包含未知占位符.*\{\{nonexistent_var\}\}/)).toBeVisible()
-    expect(invoke.mock.calls.filter(([channel]) => channel === 'prompt:save-global')).toHaveLength(0)
+    const warningBanner = page.getByRole('status')
+    await expect.element(warningBanner).toBeVisible()
+    await expect.element(page.getByText(/未识别占位符.*\{\{nonexistent_var\}\}.*\{\{HP\}\}/)).toBeVisible()
 
     await act(async () => {
-      await guidanceBox.fill('请聚焦 {{topic}}，系统消息可采用 {{宿主已绑定}} 样式')
-      await roleBox.fill('你是策划编辑 {{topic}}')
-      await page.getByRole('button', { name: '保存到全局' }).click()
+      await roleBox.fill('你是策划编辑 {{draft_content}}')
     })
-    await expect.element(page.getByText(/创作角色定位不支持变量占位符.*\{\{topic\}\}/)).toBeVisible()
-    expect(invoke.mock.calls.filter(([channel]) => channel === 'prompt:save-global')).toHaveLength(0)
+    await expect.element(page.getByText(/创作角色定位不支持变量替换.*\{\{draft_content\}\}/)).toBeVisible()
 
     await act(async () => {
-      await roleBox.fill('你是一位严谨的故事策划编辑。')
       await page.getByRole('button', { name: '保存到全局' }).click()
     })
     await expect.element(page.getByText('已保存到全局配置')).toBeVisible()
     expect(invoke.mock.calls.filter(([channel]) => channel === 'prompt:save-global')).toHaveLength(1)
-    expect(savedTemplate?.taskGuidance).toBe('请聚焦 {{topic}}，系统消息可采用 {{宿主已绑定}} 样式')
+    expect(savedTemplate?.taskGuidance).toBe('请参考 {{nonexistent_var}} 与面板示例 {{HP}} 构思，并保留 {{宿主已绑定}}')
+    expect(savedTemplate?.systemRole).toBe('你是策划编辑 {{draft_content}}')
+
+    await act(async () => {
+      await roleBox.fill('你是一位严谨的故事策划编辑。')
+      await guidanceBox.fill('请聚焦 {{topic}}，系统消息可采用 {{宿主已绑定}} 样式')
+    })
+    await expect.element(warningBanner).not.toBeInTheDocument()
   })
 })

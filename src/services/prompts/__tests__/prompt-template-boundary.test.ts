@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { getBuiltinPromptTemplate, renderPrompt, type PromptTemplate } from '../../prompt-templates'
-import { substituteTemplateVariables } from '../../../shared/render-prompt'
+import { extractTemplatePlaceholderKeys, substituteTemplateVariables } from '../../../shared/render-prompt'
 import { ChapterPromptBuilder, ReviewPromptBuilder } from '../prompt-builder'
 import { isValidPromptTemplate } from '../../../shared/prompt-template-validity'
 import { planPromptNormalization } from '../../../shared/prompt-file-normalization'
@@ -22,6 +22,12 @@ describe('prompt template boundary contracts (#1412)', () => {
       )
 
       expect(rendered).toBe('A={{b}} {{宿主已绑定}} {{HP: 100}} B=VALUE_B C= D={{missing}}')
+    })
+
+    it('extracts deduplicated ASCII placeholder keys deterministically without mutating shared regex state', () => {
+      const sample = '{{topic}} {{HP}} {{topic}} {{宿主已绑定}} {{HP: 100}} {{word_number}}'
+      expect(extractTemplatePlaceholderKeys(sample)).toEqual(['topic', 'HP', 'word_number'])
+      expect(extractTemplatePlaceholderKeys(sample)).toEqual(['topic', 'HP', 'word_number'])
     })
 
     it('preserves author prose braces and emits no residual-variable warning on system-lit prose', () => {

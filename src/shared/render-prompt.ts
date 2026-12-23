@@ -3,6 +3,14 @@ import type { WritingLanguage } from './writing-language'
 
 const TEMPLATE_PLACEHOLDER_PATTERN = /\{\{([A-Za-z0-9_]+)\}\}/g
 
+export function extractTemplatePlaceholderKeys(templateSegment: string): string[] {
+  const keys = new Set<string>()
+  for (const match of templateSegment.matchAll(new RegExp(TEMPLATE_PLACEHOLDER_PATTERN.source, 'g'))) {
+    if (match[1]) keys.add(match[1])
+  }
+  return [...keys]
+}
+
 export function appendRequiredPromptContext(
   content: string,
   template: PromptTemplate,
