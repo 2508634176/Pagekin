@@ -4,12 +4,17 @@ import { ArrowRight, Lock, RotateCcw } from 'lucide-react'
 import { DRAFT_STATUS_INFO } from '../../../shared/draft-status'
 import { LatestRequestGate } from '../../../shared/latest-request-gate'
 import { useDraftStore } from '../../../stores/draft-store'
+import { useEditorStore } from '../../../stores/editor-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
-import { displayedErrorMessage } from '../../../i18n/app-errors'
+import { caughtFailure, displayedErrorMessage, failureText, reasonOf, titledFailure } from '../../../i18n/app-errors'
+import { note } from '../../../shared/failure'
+import { draftResourceUri } from '../../../shared/project-paths'
 import { navigate } from '../../../stores/navigation/navigation-intents'
 import { useProjectStore } from '../../../stores/project-store'
-import { sameProjectSessionContext, projectSessionContextFromProject } from '../../../shared/project-session-context'
+import { sameProjectPathKey, sameProjectSessionContext, projectSessionContextFromProject } from '../../../shared/project-session-context'
 import { sqliteTime } from '../../../shared/sqlite-time'
+import { captureProjectSession, isProjectSessionCurrent, isProjectSessionPath } from '../../project-session-gate'
+import { openDraftInChapterView } from '../chapter/chapter-tab-routing'
 import { Button } from '../../ui/Button'
 import { EmptyState } from '../../ui/EmptyState'
 import { Notice } from '../../ui/Notice'
@@ -82,13 +87,15 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
   const project = useProjectStore(s => s.currentProject)
   const draftsByChapter = useDraftStore(s => s.draftsByChapter)
   const draftSession = useDraftStore(s => s.dataProjectSession)
-  const { chapters, loading, selectedChapter, selectChapter, versions, versionsLoading, versionsFailed, reloadVersions, readComparison, createRollbackDraft } = useVersionHistory(projectKey)
+  const { chapters, loading, selectedChapter, selectChapter, versions, openReopenDraft, versionsLoading, versionsFailed, reloadVersions, readComparison, createRollbackDraft } = useVersionHistory(projectKey)
   const [selectedVersionId, setSelectedVersionId] = useState<number | null>(null)
   const [comparison, setComparison] = useState<VersionComparison | null>(null)
   const [missingPicked, setMissingPicked] = useState(false)
   const [reverting, setReverting] = useState(false)
   const [revertOpen, setRevertOpen] = useState(false)
   const comparisonReads = useRef(new LatestRequestGate())
+  const revertGate = useRef(new LatestRequestGate())
+  const selectionGeneration = useRef(0)
 
   const draftCounts = sameProjectSessionContext(draftSession, projectSessionContextFromProject(project)) ? draftsByChapter : null
   const ordered = useMemo(() => [...versions].sort((left, right) => right.version - left.version), [versions])
@@ -106,10 +113,16 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
     setSelectedVersionId(null)
     setComparison(null)
     setMissingPicked(false)
+    setRevertOpen(false)
+    setReverting(false)
   }
 
   const pickChapter = (chapterNumber: number) => {
+    selectionGeneration.current += 1
+    revertGate.current.begin()
     comparisonReads.current.begin()
+    setRevertOpen(false)
+    setReverting(false)
     setSelectedVersionId(null)
     setComparison(null)
     setMissingPicked(false)
@@ -121,18 +134,22 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
     if (session) void useDraftStore.getState().loadAllDrafts(session.projectPath, session)
   }
 
-  const pickVersion = async (versionId: number) => {
+  const pickVersion = async (versionId: number, openReopenId: number | null = openReopenDraft?.id ?? null) => {
+    selectionGeneration.current += 1
+    revertGate.current.begin()
+    setRevertOpen(false)
+    setReverting(false)
     const request = comparisonReads.current.begin()
     setSelectedVersionId(versionId)
     setComparison(null)
     setMissingPicked(false)
     try {
-      const next = await readComparison(versionId)
+      const next = await readComparison(versionId, openReopenId)
       if (!comparisonReads.current.isLatest(request)) return
       if (next === 'missing') {
         setSelectedVersionId(null)
         setMissingPicked(true)
-        reloadVersions()
+        void reloadVersions()
         reloadDraftCounts()
       } else if (next === null) {
         setSelectedVersionId(null)
@@ -145,28 +162,87 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
     }
   }
 
+  const openReopenDraftTab = async () => {
+    if (!openReopenDraft) return
+    const session = captureProjectSession(useProjectStore.getState().currentProject)
+    if (!session || !isProjectSessionPath(session, projectKey)) return
+    const filePath = draftResourceUri(openReopenDraft.id)
+    const editor = useEditorStore.getState()
+    const existing = editor.tabs.find(
+      tab => tab.type === 'chapter' && sameProjectPathKey(tab.projectKey, session.projectPath) && tab.filePath === filePath,
+    )
+    if (existing) {
+      editor.setActiveTab(existing.id)
+      return
+    }
+    try {
+      await openDraftInChapterView(openReopenDraft, chapter?.title ?? '', session)
+    } catch (error) {
+      if (!isProjectSessionCurrent(session)) return
+      toast.error(failureText(currentInterfaceLocale(), titledFailure(
+        note('打开当前重开稿失败', 'Could not open the reopened draft.', '現在の開き直し原稿を開けませんでした。'),
+        caughtFailure(error),
+      )))
+    }
+  }
+
+  const handleRevertOpenChange = (open: boolean) => {
+    revertGate.current.begin()
+    if (!open) setReverting(false)
+    setRevertOpen(open)
+  }
+
   const revert = async () => {
     if (!selected || selectedChapter === null) return
+    const session = captureProjectSession(useProjectStore.getState().currentProject)
+    if (!session || !isProjectSessionPath(session, projectKey)) return
+    const targetVersionId = selected.id
+    const capturedSelection = selectionGeneration.current
+    const revertRequest = revertGate.current.begin()
+    const isSameSelection = () => selectionGeneration.current === capturedSelection && isProjectSessionCurrent(session)
+    const isActiveRevert = () => revertGate.current.isLatest(revertRequest) && isSameSelection()
     setReverting(true)
     try {
-      const created = await createRollbackDraft(selected.id, finalized)
+      const created = await createRollbackDraft(targetVersionId, finalized, isActiveRevert)
       if (created === null) return
-      setRevertOpen(false)
+      if (isActiveRevert()) setRevertOpen(false)
+      if (!isProjectSessionCurrent(session)) return
       if (!created.created) toast.info(text(`这一章已有一份内容相同的重开稿（草稿 v${created.version}），没有再新建。`, `This chapter already has a reopened draft with the same text (draft v${created.version}), so nothing new was created.`, `この章には同じ内容で開き直した原稿（草稿 v${created.version}）があるため、新しい草稿は作成していません。`))
       else toast.success(created.version === null
         ? text('已新建回滚草稿，原有各稿都保留', 'Rollback draft created. Every earlier version is kept.', '巻き戻し用の草稿を作成しました。以前の原稿はすべて保持されています。')
         : text(`已新建草稿 v${created.version}，原有各稿都保留`, `Draft v${created.version} created. Every earlier version is kept.`, `草稿 v${created.version}を作成しました。以前の原稿はすべて保持されています。`))
       reloadDraftCounts()
-      comparisonReads.current.begin()
-      setSelectedVersionId(null)
-      setComparison(null)
+      if (isActiveRevert()) {
+        comparisonReads.current.begin()
+        setSelectedVersionId(null)
+        setComparison(null)
+      }
     } catch (error) {
+      if (isActiveRevert()) setRevertOpen(false)
+      if (!isProjectSessionCurrent(session)) return
       const reason = displayedErrorMessage(currentInterfaceLocale(), error)
       toast.error(text(`回退失败：${reason}`, `Could not revert: ${reason}`, `元に戻せませんでした：${reason}`))
+      if (reasonOf(error)?.code === 'CHAPTER_REOPEN_ALREADY_OPEN') {
+        reloadDraftCounts()
+        if (!isActiveRevert()) return
+        const refreshed = await reloadVersions()
+        if (refreshed && isActiveRevert() && refreshed.openReopenDraft && refreshed.versions.some(version => version.id === targetVersionId)) {
+          await pickVersion(targetVersionId, refreshed.openReopenDraft.id)
+        }
+      }
     } finally {
-      setReverting(false)
+      if (isActiveRevert()) setReverting(false)
     }
   }
+
+  const revertBlocked = Boolean(
+    finalized
+    && openReopenDraft
+    && selected
+    && selected !== latest
+    && comparison?.openReopenDraftId === openReopenDraft.id
+    && comparison.openReopenMatchesSelected === false,
+  )
 
   if (!loading && chapters.length === 0) {
     return (
@@ -219,7 +295,7 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
               : versionsFailed
               ? (
                 <Notice tone="warn" title={text('没能读出这一章的各稿', 'Could not read the versions of this chapter', 'この章の原稿を読み込めませんでした。')}
-                  actions={<Button variant="secondary" size="sm" onClick={reloadVersions}>{text('重新读取', 'Read again', '再読み込み')}</Button>}>
+                  actions={<Button variant="secondary" size="sm" onClick={() => void reloadVersions()}>{text('重新读取', 'Read again', '再読み込み')}</Button>}>
                   {text('这次没读出来，可以重新读取。', 'This read did not go through. You can read again.', '今回は読み込めませんでした。再読み込みできます。')}
                 </Notice>
               )
@@ -273,11 +349,28 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
                 <span className="stage-hist-tag">{text('当前', 'Current', '現在')} · {versionName(latest, text)}</span>
               </div>
               {selected !== latest && (
-                <Button variant="secondary" onClick={() => setRevertOpen(true)}>
+                <Button variant="secondary" disabled={revertBlocked} onClick={() => handleRevertOpenChange(true)}>
                   <RotateCcw size={14} aria-hidden="true" />{text('回退到此版本…', 'Revert to this version…', 'このバージョンに戻す…')}
                 </Button>
               )}
             </header>
+            {revertBlocked && openReopenDraft && (
+              <Notice
+                tone="warn"
+                title={text('已有正在修改的重开稿', 'A reopened draft is already open', '開き直した原稿を編集中です')}
+                actions={(
+                  <Button variant="secondary" size="sm" onClick={() => void openReopenDraftTab()}>
+                    {text('打开当前重开稿', 'Open reopened draft', '現在の開き直し原稿を開く')}
+                  </Button>
+                )}
+              >
+                {text(
+                  `请先定稿或放弃草稿 v${openReopenDraft.version}，再回退到此版本。`,
+                  `Finalize or discard draft v${openReopenDraft.version} before reverting to this version.`,
+                  `草稿 v${openReopenDraft.version}を定稿または破棄してから、このバージョンに戻してください。`,
+                )}
+              </Notice>
+            )}
             {comparison.current === null
               ? <p className="stage-hist-help">{text('这一章还没有当前稿。', 'This chapter has no current draft.', 'この章にはまだ現在の原稿がありません。')}</p>
               : <DiffView older={comparison.older} current={comparison.current} />}
@@ -289,7 +382,7 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
         {selected && latest && selectedChapter !== null && (
           <RevertDialog
             open={revertOpen}
-            onOpenChange={setRevertOpen}
+            onOpenChange={handleRevertOpenChange}
             chapterNumber={selectedChapter}
             source={versionName(selected, text)}
             nextVersion={latest.version + 1}

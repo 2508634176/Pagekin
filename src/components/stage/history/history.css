@@ -253,6 +253,10 @@
   gap: var(--s-2) var(--s-4);
 }
 
+.stage-hist-diff > .pi-notice {
+  margin-top: var(--s-3);
+}
+
 .stage-hist-pair {
   display: flex;
   flex-wrap: wrap;

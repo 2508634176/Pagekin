@@ -54,10 +54,10 @@ export default function VersionSwitcher({ tab, current, label, title, disabled, 
     if (open) layerRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus()
   }, [open, layerRef])
 
-  const swapTo = (draft: DraftMeta) => whileSwitching(async () => {
+  const swapTo = (draft: DraftMeta, allowDiscardDirty = false) => whileSwitching(async () => {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession) return
-    await swapChapterTab(tab.id, () => openDraftInChapterView(draft, title, projectSession))
+    await swapChapterTab(tab.id, () => openDraftInChapterView(draft, title, projectSession), { allowDiscardDirty })
   })
 
   const choose = (draft: DraftMeta) => {
@@ -85,7 +85,7 @@ export default function VersionSwitcher({ tab, current, label, title, disabled, 
         if (useEditorStore.getState().tabs.find(candidate => candidate.id === tab.id)?.dirty) return
       }
       setPending(null)
-      await swapTo(draft)
+      await swapTo(draft, !save)
     })
     setBusy(false)
   }

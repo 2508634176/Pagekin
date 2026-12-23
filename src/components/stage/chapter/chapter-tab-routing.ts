@@ -43,17 +43,29 @@ export function renameChapterTabs(projectKey: string, titles: ReadonlyMap<number
   })
 }
 
-export async function swapChapterTab(tabId: string, open: () => Promise<boolean> | boolean, before?: string): Promise<void> {
+export interface SwapChapterTabOptions {
+  before?: string
+  allowDiscardDirty?: boolean
+}
+
+export async function swapChapterTab(
+  tabId: string,
+  open: () => Promise<boolean> | boolean,
+  options: SwapChapterTabOptions = {},
+): Promise<void> {
   const tabs = useEditorStore.getState().tabs
   const index = tabs.findIndex(tab => tab.id === tabId)
-  before ??= tabs[index]?.content
+  const before = options.before ?? tabs[index]?.content
   if (!(await open())) return
   const opened = useEditorStore.getState().activeTabId
   if (!opened || opened === tabId) return
   const old = useEditorStore.getState().tabs.find(tab => tab.id === tabId)
-  if (old?.dirty && old.content !== before) {
-    const text = useLocaleStore.getState().text
-    toast.warning(text('原来那一稿在切换时又有了修改，它的标签留着，请保存后再关闭。', 'The previous draft changed while switching, so its tab stays open. Save it before closing.', '切り替え中に元の原稿が変更されたため、タブを開いたままにしました。保存してから閉じてください。'))
+  const changedWhileSwitching = Boolean(old?.dirty && old.content !== before)
+  if (old?.finalizationConflict || (old?.dirty && (!options.allowDiscardDirty || changedWhileSwitching))) {
+    if (changedWhileSwitching) {
+      const text = useLocaleStore.getState().text
+      toast.warning(text('原来那一稿在切换时又有了修改，它的标签留着，请保存后再关闭。', 'The previous draft changed while switching, so its tab stays open. Save it before closing.', '切り替え中に元の原稿が変更されたため、タブを開いたままにしました。保存してから閉じてください。'))
+    }
     return
   }
   useEditorStore.getState().closeTab(tabId)
@@ -106,6 +118,31 @@ async function showDraft(filePath: string, chapterNumber: number, session: Proje
   }
 }
 
+function chapterNumberOfTab(tab: EditorTab): number | undefined {
+  if (tab.chapterNumber !== undefined) return tab.chapterNumber
+  if (!tab.filePath) return undefined
+  return Object.values(useDraftStore.getState().draftsByChapter).flat().find(draft => draftResourceUri(draft.id) === tab.filePath)?.chapterNumber
+}
+
+export function convergeChapterPlanTab(activeId: string, chapterNumber: number, projectPath: string): void {
+  const state = useEditorStore.getState()
+  const active = state.tabs.find(tab => tab.id === activeId)
+  if (!active) return
+  const planId = chapterPlanTabId(chapterNumber, projectPath)
+  const planIndex = state.tabs.findIndex(tab => tab.id === planId)
+  if (planIndex < 0) return
+  const oldTab = state.tabs[planIndex]
+  if (oldTab.id === activeId || oldTab.dirty || oldTab.finalizationConflict || oldTab.pinned) return
+  useEditorStore.getState().closeTab(planId)
+  useEditorStore.setState(current => {
+    const tab = current.tabs.find(candidate => candidate.id === activeId)
+    if (!tab) return current
+    const rest = current.tabs.filter(candidate => candidate !== tab)
+    rest.splice(Math.min(planIndex, rest.length), 0, tab)
+    return { tabs: rest, activeTabId: activeId }
+  })
+}
+
 export function installChapterTabRouting(): () => void {
   let handling = false
   return useEditorStore.subscribe((state, previous) => {
@@ -138,13 +175,11 @@ export function installChapterTabRouting(): () => void {
 
     const isNewDraft = active.type === 'chapter' && target?.kind === 'draft' && !previous.tabs.some(tab => tab.id === active.id)
     if (!isNewDraft) return
-    const chapterNumber = active.chapterNumber ?? Object.values(useDraftStore.getState().draftsByChapter).flat().find(draft => draftResourceUri(draft.id) === active.filePath)?.chapterNumber
+    const chapterNumber = chapterNumberOfTab(active)
     if (chapterNumber === undefined) return
-    const planId = chapterPlanTabId(chapterNumber, session.projectPath)
-    if (!state.tabs.some(tab => tab.id === planId)) return
     handling = true
     try {
-      void swapChapterTab(planId, () => true)
+      convergeChapterPlanTab(active.id, chapterNumber, session.projectPath)
     } finally {
       handling = false
     }
