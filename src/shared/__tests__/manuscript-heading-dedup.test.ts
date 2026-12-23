@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { exportNovel, type ExportFormat } from '../../services/export-service'
 import { ipc } from '../../services/ipc-client'
 import type { ProjectSessionContext } from '../ipc-channels'
+import { stripLeadingDuplicateChapterHeading } from '../manuscript-heading-dedup'
 import { setActiveProjectSessionContext } from '../project-session-context'
 import type { WritingLanguage } from '../writing-language'
 import { useLocaleStore } from '../../stores/locale-store'
@@ -198,5 +199,49 @@ describe('导出首行重复章头去重（#1401）', () => {
     expect(result).toMatchObject({ success: true })
     const expectedHeading = title ? `# 第${chapterNumber}章 ${title}` : `# 第${chapterNumber}章`
     expect(writtenPayload()).toBe(`${expectedHeading}\n\n${content}`)
+  })
+})
+
+describe('stripLeadingDuplicateChapterHeading 边界矩阵', () => {
+  it.each([
+    ['中文数字与空行', 1, '陈阿婆的渡票', '第一章 陈阿婆的渡票\n\n\n正文。', '正文。'],
+    ['全角空格与全角冒号', 2, '纸扎铺的封套', '\n\n　　第二章：纸扎铺的封套\n\n　　段落。', '　　段落。'],
+    ['全角数字与破折号', 5, '灯影里的第七夜', '第５章——灯影里的第七夜\r\n\r\n正文。', '正文。'],
+    ['大中文数字', 108, '渡口', '第一百零八章 渡口\n\n正文。', '正文。'],
+    ['零简写〇与两', 202, '归帆', '第两百〇二章 归帆\n\n正文。', '正文。'],
+    ['一万以上中文数字', 12005, '尾声', '第一万二千零五章：尾声\n\n正文。', '正文。'],
+    ['ATX 标题与末尾井号', 1, 'C#', '## 第1章 C# ##\n\n正文。', '正文。'],
+    ['仅独立本章章号', 3, '', '  ### 第三章：\n\n正文。', '正文。'],
+    ['有章名但首行仅独立本章章号', 3, '雾钟', '第3章\n\n正文。', '正文。'],
+    ['章名本身为章号时剥离独立章号', 3, '第3章', '第三章\n\n正文。', '正文。'],
+    ['英文阿拉伯数字', 1, 'Departure', 'Chapter 1 Departure\n\nBody.', 'Body.'],
+    ['英文单词与连字符', 42, 'The Answer', 'Chapter Forty-Two — The Answer\n\nBody.', 'Body.'],
+    ['英文百位数与 and', 105, 'Harbor', 'Chapter One Hundred and Five: Harbor\n\nBody.', 'Body.'],
+    ['英文罗马数字', 49, 'Crossing', '# CHAPTER XLIX - Crossing\n\n\nBody.', 'Body.'],
+    ['英文标题以数词开头不吞标题', 1, 'Hundred Years', 'Chapter One Hundred Years\n\nBody.', 'Body.'],
+    ['英文错章号精确匹配非空章名', 6, 'Night Ferry', 'Chapter 7: Night Ferry\n\nBody.', 'Body.'],
+    ['中文错章号精确匹配非空章名', 6, '第一百零八号', '第七章 第一百零八号\n\n正文。', '正文。'],
+    ['标题本身为破折号时不被分隔符吞掉', 3, '——', '第4章 ——\n\n正文。', '正文。'],
+    ['首行仅有重复章头无正文时返回空串', 1, '起航', '第一章 起航\r\n\r\n', ''],
+  ])('剥离：%s', (_name, chapterNumber, chapterTitle, content, expected) => {
+    expect(stripLeadingDuplicateChapterHeading({ chapterNumber, chapterTitle, content })).toBe(expected)
+  })
+
+  it.each([
+    ['错章号标题后接正文文字', 4, '归来', '第七章 归来的人已经不在了。\n\n正文。'],
+    ['错章号标题后接句号', 4, '归来', '第七章 归来。\n\n正文。'],
+    ['错章号标题与章号间用了非允许符号', 4, '归来', '第七章，归来\n\n正文。'],
+    ['错章号且无标题时绝不剥离', 1, '', '第二章\n\n正文。'],
+    ['错章号且章名就是本章章号时绝不剥离', 3, '第3章', '第四章 第3章\n\n正文。'],
+    ['无标题章首句「第一章结束。」', 1, '', '第一章结束。\n\n正文。'],
+    ['本章章号后接句号', 1, '', '第一章。\n\n正文。'],
+    ['非法中文数字「第万章」', 3, '雾钟', '第万章 雾钟\n\n正文。'],
+    ['非章头 Markdown 小节标题', 1, '雾钟', '# 场景一\n\n正文。'],
+    ['普通正文首行恰与章名相同但无章号前缀', 1, '归来', '归来\n\n正文。'],
+    ['英文伪罗马数字 Chapter civil', 3, 'Harbor', 'Chapter civil Harbor\n\nBody.'],
+    ['英文错章号后接正文', 6, 'Return', 'Chapter 7: Return of the tide.\n\nBody.'],
+    ['无重复章头时保留原有前导空行', 1, '起航', '\n\n风从海上来。'],
+  ])('保留不误删：%s', (_name, chapterNumber, chapterTitle, content) => {
+    expect(stripLeadingDuplicateChapterHeading({ chapterNumber, chapterTitle, content })).toBe(content)
   })
 })

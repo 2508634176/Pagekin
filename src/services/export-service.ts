@@ -19,6 +19,7 @@ import {
 import type { WritingLanguage } from '../shared/writing-language'
 import { randomUUID } from '../utils/id'
 import { pluralEn } from '../shared/plural-en'
+import { stripLeadingDuplicateChapterHeading } from '../shared/manuscript-heading-dedup'
 
 
 export type ExportFormat = 'merged-md' | 'split-md' | 'txt'
@@ -212,16 +213,12 @@ function renderMarkdownChapter(
     ? `Chapter ${chapterNumber}${title ? ` ${title}` : ''}`
     : `第${chapterNumber}章${title ? ` ${title}` : ''}`
   const heading = `# ${chapterTitle}`
-  const firstLineEnd = content.indexOf('\n')
-  const firstLine = content
-    .slice(0, firstLineEnd === -1 ? content.length : firstLineEnd)
-    .replace(/\r$/u, '')
-  const firstAtxHeading = firstLine.match(/^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/u)
-
-  if (firstAtxHeading?.[1]?.trim() === chapterTitle) {
-    return `${heading}${firstLineEnd === -1 ? '' : content.slice(firstLineEnd)}`
-  }
-  return `${heading}\n\n${content}`
+  const body = stripLeadingDuplicateChapterHeading({
+    chapterNumber,
+    chapterTitle: title,
+    content,
+  })
+  return body ? `${heading}\n\n${body}` : heading
 }
 
 export async function exportNovel(
