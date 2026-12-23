@@ -347,6 +347,11 @@ export class CharacterProposalService {
         fields: Partial<CharacterStaticFields>
         aliases: string[]
       }>()
+      const detailFallbackApplies = batch.source.kind === 'generation'
+        && batch.source.inputKind === 'architecture'
+        && envelope.architectureDerivationVersion === 2
+      const isIgnoredDetailFallback = (key: string, value: unknown): boolean =>
+        detailFallbackApplies && key !== 'name' && key !== 'role' && isEmptyDetailFallback(value)
       for (const selection of request.selections) {
         const item = byKey.get(selection.selectionKey)
         if (!item || !['create', 'map', 'keep-unresolved'].includes(selection.action)
@@ -366,7 +371,7 @@ export class CharacterProposalService {
           const adopted = Object.fromEntries(Object.entries(item.fields).filter(([key, value]) => {
             if (batch.source.kind === 'import' && key === 'name' && existing.fields.name.trim()) return false
             const current = existing.fields[key as keyof CharacterStaticFields] ?? ''
-            if (current.trim() && isEmptyDetailFallback(value)) return false
+            if (current.trim() && isIgnoredDetailFallback(key, value)) return false
             const origin = provenance.fields?.[key]?.kind ?? provenance.kind
             return current !== value && (!current.trim() || origin !== 'author' && origin !== 'legacy')
           })) as Partial<CharacterStaticFields>
@@ -377,7 +382,7 @@ export class CharacterProposalService {
             if (typeof value !== 'string') continue
             const currentMerged = mergedFields[key]
             if (typeof currentMerged === 'string' && currentMerged.trim()
-              && (!isEmptyDetailFallback(currentMerged) || isEmptyDetailFallback(value))) continue
+              && (!isIgnoredDetailFallback(key, currentMerged) || isIgnoredDetailFallback(key, value))) continue
             mergedFields[key] = value
           }
           const itemAliases = batch.source.kind === 'import'

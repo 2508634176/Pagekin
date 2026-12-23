@@ -463,6 +463,7 @@ describe('#1399 character identity manifest empty placeholder tolerance and erro
           writingLanguage: 'zh-CN',
           uiLocale: 'zh-CN',
           interfaceLocale: shown('zh-CN'),
+          writingSkills: {},
           data: {},
           cancelled: false,
         },
@@ -550,6 +551,7 @@ describe('#1399 character identity manifest empty placeholder tolerance and erro
         writingLanguage: 'en-US',
         uiLocale: 'en-US',
         interfaceLocale: shown('en-US'),
+        writingSkills: {},
         data: {},
         cancelled: false,
       },
@@ -841,6 +843,209 @@ describe('#1399 bilingual v2 empty detail normalization and main-process proof a
         .toBe('Keeps the harbor archive ledger')
     },
   )
+
+  it('allows architecture v2 renames to fallback tokens while still ignoring omitted non-anchor detail fields', () => {
+    const initialSlots = baseSlots()
+    const authorConfig = {
+      genre: 'Mystery',
+      totalChapters: 20,
+      wordsPerChapter: 2500,
+      writingLanguage: 'zh-CN',
+    }
+    const f = openArchitectureProofDb({
+      writingLanguage: 'zh-CN',
+      manifestText: JSON.stringify({ slots: initialSlots }),
+      detailText: JSON.stringify({ entries: initialSlots.map(baseDetail) }),
+      authorConfig,
+    })
+    const service = new CharacterProposalService(
+      f.db,
+      'project-1',
+      (source, forWrite, version) => proveCharacterProposal(f.db, f.runs, 'project-1', source, forWrite, () => {}, version),
+    )
+
+    const initialBatch = service.stage(f.source)
+    const initialApproved = service.approve({
+      proposalBatchId: initialBatch.proposalBatchId,
+      expectedRevision: initialBatch.revision,
+      operationId: 'adopt-initial-anchor-rename',
+      selections: initialBatch.items.map(item => ({ selectionKey: item.selectionKey, action: 'create' as const })),
+    })
+    const linZhouId = initialApproved.created.find(item => item.selectionKey === 'slot-1')!.characterId
+    const suWanId = initialApproved.created.find(item => item.selectionKey === 'slot-2')!.characterId
+    const guYanId = initialApproved.created.find(item => item.selectionKey === 'slot-3')!.characterId
+
+    const renamedSlots = initialSlots.map((slot, index) => (index === 0 ? { ...slot, name: '无' } : slot))
+    const renamedEntries = renamedSlots.map((slot, index) => {
+      if (index !== 0) return baseDetail(slot)
+      const detail = baseDetail(slot)
+      delete detail.background
+      return detail
+    })
+    const rerun = f.addRun({
+      nonce: 'nonce-rename-fallback-token',
+      manifestText: JSON.stringify({ slots: renamedSlots }),
+      detailText: JSON.stringify({ entries: renamedEntries }),
+      authorConfig,
+    })
+    const rerunBatch = service.stage(rerun.source)
+    expect(rerunBatch.items[0]!.fields.name).toBe('无')
+    expect(rerunBatch.items[0]!.fields.background).toBe('无')
+
+    service.approve({
+      proposalBatchId: rerunBatch.proposalBatchId,
+      expectedRevision: rerunBatch.revision,
+      operationId: 'adopt-rerun-anchor-rename',
+      selections: [
+        { selectionKey: 'slot-1', action: 'map', characterId: linZhouId },
+        { selectionKey: 'slot-2', action: 'map', characterId: suWanId },
+        { selectionKey: 'slot-3', action: 'map', characterId: guYanId },
+      ],
+    })
+
+    const linRow = f.db.prepare('SELECT name, background FROM characters WHERE character_id = ?').get(linZhouId) as {
+      name: string
+      background: string
+    }
+    expect(linRow.name).toBe('无')
+    expect(linRow.background).toBe('Former archivist')
+  })
+
+  it('does not ignore literal fallback tokens on non-architecture-v2 proposals', () => {
+    const slots = baseSlots()
+    const authorConfig = {
+      genre: 'Mystery',
+      totalChapters: 20,
+      wordsPerChapter: 2500,
+      writingLanguage: 'en-US',
+    }
+    const f = openArchitectureProofDb({
+      writingLanguage: 'en-US',
+      manifestText: JSON.stringify({ slots }),
+      detailText: JSON.stringify({ entries: slots.map(baseDetail) }),
+      authorConfig,
+    })
+    const service = new CharacterProposalService(
+      f.db,
+      'project-1',
+      (source, forWrite, version) => proveCharacterProposal(f.db, f.runs, 'project-1', source, forWrite, () => {}, version),
+    )
+
+    const initialBatch = service.stage(f.source)
+    const initialApproved = service.approve({
+      proposalBatchId: initialBatch.proposalBatchId,
+      expectedRevision: initialBatch.revision,
+      operationId: 'adopt-initial-before-material',
+      selections: initialBatch.items.map(item => ({ selectionKey: item.selectionKey, action: 'create' as const })),
+    })
+    const linZhouId = initialApproved.created.find(item => item.selectionKey === 'slot-1')!.characterId
+    const suWanId = initialApproved.created.find(item => item.selectionKey === 'slot-2')!.characterId
+
+    const modelRevision = textHash('model-revision')
+    const opened = f.runs.open({
+      projectId: 'project-1',
+      epoch: 'epoch-1',
+      operation: 'planning-material-character-extraction',
+      uiActionNonce: 'nonce-material-literal-none',
+      frozenInputHash: textHash('frozen:material'),
+      fingerprint: {
+        chapterBriefHash: textHash('brief'),
+        authorGuidanceHash: textHash('guidance'),
+        dependencyHash: textHash('deps'),
+        contextSnapshotHash: textHash('ctx'),
+        templateHash: textHash('tpl'),
+        skillSnapshotHash: textHash('skill'),
+        modelLeaseRevision: modelRevision,
+        policyHash: textHash('policy'),
+        outputContractHash: textHash('contract'),
+      },
+      contextSnapshotId: `context:${textHash('ctx')}`,
+      sourceManifest: {
+        version: 1,
+        operation: 'planning-material-character-extraction',
+        selectedDraftIds: [],
+        selectedFinalizedDraftIds: [],
+        promptKeys: ['character_dynamics'],
+        skillStages: ['planning'],
+        modelReceipt: { modelRevision },
+        policy: {},
+        outputContract: 'structured-data',
+        authorInputs: [{
+          id: 'planning-material:0',
+          text: JSON.stringify({ fileName: 'cast.md', text: 'Lin Zhou literal none update.' }),
+        }],
+      },
+      sourceRefs: [],
+      budget: {
+        maxPhysicalRequests: 10,
+        maxTokenLiability: 100_000,
+        maxOutputPerRequest: 4096,
+        maxActiveElapsedMs: 600_000,
+      },
+    })
+    const reserved = f.runs.reserve(opened.runId, 'nonce-material:0', textHash('nonce-material:0'), 2048, 2048, undefined, 'planning-material')
+    f.runs.markDispatched(reserved.attempt.attemptId)
+    f.runs.snapshot(reserved.attempt.attemptId, 0, JSON.stringify({
+      results: [{
+        sourceId: '1:1',
+        characterCards: [
+          {
+            name: 'Lin Zhou',
+            role: 'protagonist',
+            background: 'none',
+            notes: '无',
+          },
+          {
+            name: 'Su Wan',
+            role: 'supporting',
+            notes: 'none',
+          },
+          {
+            name: 'Su Wan',
+            role: 'supporting',
+            notes: 'Later note should not override first literal value',
+          },
+        ],
+      }],
+    }))
+    const artifact = f.runs.settle(reserved.attempt.attemptId, null, 'stop').artifact!
+    const materialSource: CharacterProposalSource = {
+      kind: 'generation',
+      inputKind: 'planning-material',
+      handle: {
+        projectId: 'project-1',
+        epoch: 'epoch-1',
+        rootActionId: opened.rootActionId,
+        runId: opened.runId,
+      },
+      artifacts: [{
+        artifactId: artifact.artifactId,
+        revision: artifact.revision,
+        textHash: artifact.textHash,
+      }],
+    }
+    const materialBatch = service.stage(materialSource)
+
+    service.approve({
+      proposalBatchId: materialBatch.proposalBatchId,
+      expectedRevision: materialBatch.revision,
+      operationId: 'adopt-material-literal-fallback',
+      selections: [
+        { selectionKey: materialBatch.items[0]!.selectionKey, action: 'map', characterId: linZhouId },
+        { selectionKey: materialBatch.items[1]!.selectionKey, action: 'map', characterId: suWanId },
+        { selectionKey: materialBatch.items[2]!.selectionKey, action: 'map', characterId: suWanId },
+      ],
+    })
+
+    const linRow = f.db.prepare('SELECT background, notes FROM characters WHERE character_id = ?').get(linZhouId) as {
+      background: string
+      notes: string
+    }
+    expect(linRow.background).toBe('none')
+    expect(linRow.notes).toBe('无')
+    expect(f.db.prepare('SELECT notes FROM characters WHERE character_id = ?').pluck().get(suWanId))
+      .toBe('none')
+  })
 
   it('forbids extra placeholder keys inside slots in both zh-CN and en-US manifest prompts', () => {
     const zhTask = characterArchitecturePrompts('zh-CN').manifestTask('context', 3)
