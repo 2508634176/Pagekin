@@ -104,6 +104,19 @@ ADR-0029 承诺一条记录坏了，只有读写它的操作报错。生成账�
 - **开书恢复保留，改成集合式**（`settleTrees`）。账本按 `root_action_id` 没有索引，原来逐根调 `budget`、`authorEditedRoot`、`portableFrozenRoot`、`pause`，每条都整表扫描，总量是根数乘行数。现在一次取出要收尾的根、它们的运行和尝试，作者已存按运行主键判断，写回也按主键。结果与原来逐根处理逐行相同。保存之后、收尾之前崩溃，或尝试还在进行中就退出，仍由它在下次开书时收掉。
 - **不加索引。** 加索引要新迁移、升库版本，旧版应用打不开升过的书。集合式已经把按根扫表的次数降成常数。保存时的判断先看根本身（状态、是否批量根），尝试表只按运行号查（走 `UNIQUE(run_id, invocation_nonce)` 的索引），运行表仍按根整表扫：先扫一次找这棵树的运行；只有树里有既没取消、也没存下结果的运行时（同一定稿步骤重试过），每条这样的运行再扫一次，看它是否被后开的运行取代。150 章夹具上，定稿保存的同步段前后是 77–80 ms 对 76–90 ms（各 4 次中位数）。
 
+## 已完成审修与选区候选的跨会话直提（#1406）
+
+2026-12-23。审稿、复查、修稿与编辑器选区生成在模型已返回完整 `stop` 候选、尚未落库前若遭遇渲染崩溃或重开会话，此前恢复与提交均强制校验 `currentModelReceipt` 与当前会话 `epoch`（并经 `transport.resume()` 续跑），导致改过或删过模型、或跨会话重启后已计费的完整候选无法落盘。
+
+- **已完成候选与未完成运行严格二分。**
+  - `readReviewRevisionRecovery` 仅在运行已具备无需再发任何物理模型请求即可解析落盘（或确认全跳过）的完整 `stop` 候选时，以冻结的 `modelReceipt(run.binding)` 重建并校验来源；`review-chapter`（普通审稿、合并后复查、定向复核）、`refine-from-review`（结构化按段修稿或全跳过）、`refine-draft` 及旧版 `visible-text` 修稿（完整非空且通过完整性与非空改动校验的 `visible-append-v1` 合成）均按各自提交合同判定。
+  - `readEditorInlineRecovery` 仅在运行已具备 `status === 'completed'`、`compositionEligible === true` 且非空的完整候选时改用冻结 `modelReceipt(run.binding)` 计算 `sourceStatus`。
+  - 一切未完成运行（0 次尝试、`length` 截断、JSON 损坏需 `-rebuild`、未通过完整性校验的可见合成）一律维持严格 `currentModelReceipt(run.binding)`，模型改动或删除时保持 `conflict` 且绝不误开 `canResume`。
+- **跨 `epoch` 直提通道。**
+  - 主进程仿照 `assertFinalizationSources` 新增 `assertFinishedReviewRevisionSources(handle)`，调用 `requireRun(handle, false)` 不卡当前 `epoch`，拒绝已取消运行或根（`GENERATION_ACTION_CANCELLED`），以冻结 `modelReceipt(run.binding)` 重建并对比绑定，统一接入 `commitReview`、`commitRevision`、`acknowledgeReviewRevisionNoop`。草稿正文、上下文章节、提示词、写作 Skill 与知识库来源任一变动仍严格失败封闭（`GENERATION_REVIEW_SOURCE_CHANGED` / `GENERATION_SOURCE_CHANGED` / `GENERATION_KNOWLEDGE_SOURCE_STALE`）。
+  - 渲染端 `ReviewChapterCommand`、`RefineFromReviewCommand`、`RefineDraftCommand` 恢复上述已完成候选时直接进入提交链路，跳过 `executeWithGenerationRuntime` 与 `transport.resume()`。
+- **不可逆边界与代价。** 已完整产出的审修或选区候选在模型参数修改或模型删除后仍可直接提交或应用，不再因模型变动拒绝保存；未完成运行需要新请求时仍按原规则要求当前模型匹配。
+
 ## 不采用的做法
 
 - **给 JSON 列加 `CHECK(json_valid(...))`。** 约束被违反时 `integrity_check` 报错，打开校验会把整本书判为损坏。一格的问题变成整本书打不开。

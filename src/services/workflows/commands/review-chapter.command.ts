@@ -58,6 +58,10 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     }, dependencies)
   }
 
+  protected override canCommitRecoveredDirectly(recovery: ReviewRevisionRecovery): boolean {
+    return canCommitRecoveredReview(recovery)
+  }
+
   protected override readonly receiptFailureNote = (receipt: BoundedCompletion['receipt']) =>
     this.tooSlowNote(receipt?.failureCode) ?? reviewTransportNote(receipt?.diagnostics)
 

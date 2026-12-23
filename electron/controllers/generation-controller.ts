@@ -39,8 +39,87 @@ import { recordWriting } from '../services/writing-stats-ledger'
 
 type Owner = ReturnType<typeof createMainGenerationOwner>
 type OwnerChannels = LegacyRosterGenerationChannels & GraphGenerationChannels & GenerationOwnerChannels & CharacterProposalChannels & FinalizedCharacterGenerationChannels & ReviewRevisionGenerationInvokeChannels & ImportGenerationChannels & EditorInlineGenerationChannels & FinalizationGenerationChannels
-const owners = new Map<Database.Database, { owner: Owner; session: ProjectSessionContext; subscribers: Set<WebContents> }>()
+interface OwnerEntry {
+  owner: Owner
+  session: ProjectSessionContext
+  subscribers: Set<WebContents>
+  subscriberDisposers: Map<WebContents, () => void>
+}
+export interface ActiveGenerationRunSummary {
+  projectId: string
+  epoch: string
+  runId: string
+  operation: string
+  status: string
+  inFlight: boolean
+}
+const owners = new Map<Database.Database, OwnerEntry>()
 const ownerSessions = new WeakMap<Owner, ProjectSessionContext>()
+
+function isSubscriberAlive(subscriber: WebContents): boolean {
+  if (subscriber.isDestroyed()) return false
+  if ('mainFrame' in subscriber) {
+    try {
+      const frame = subscriber.mainFrame as { isDestroyed?: () => boolean } | null | undefined
+      if (!frame || typeof frame.isDestroyed === 'function' && frame.isDestroyed()) return false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+function detachSubscriber(subscribers: Set<WebContents>, subscriberDisposers: Map<WebContents, () => void>, subscriber: WebContents): void {
+  const dispose = subscriberDisposers.get(subscriber)
+  if (dispose) {
+    dispose()
+  } else {
+    subscribers.delete(subscriber)
+  }
+}
+
+function subscribeRenderer(entry: OwnerEntry, sender: WebContents): void {
+  if (!isSubscriberAlive(sender) || entry.subscribers.has(sender)) return
+  entry.subscribers.add(sender)
+  const dispose = () => {
+    entry.subscribers.delete(sender)
+    entry.subscriberDisposers.delete(sender)
+    if (typeof sender.off === 'function') {
+      sender.off('destroyed', dispose)
+      sender.off('render-process-gone', dispose)
+    } else if (typeof sender.removeListener === 'function') {
+      sender.removeListener('destroyed', dispose)
+      sender.removeListener('render-process-gone', dispose)
+    }
+  }
+  entry.subscriberDisposers.set(sender, dispose)
+  if (typeof sender.once === 'function') {
+    sender.once('destroyed', dispose)
+    sender.once('render-process-gone', dispose)
+  } else if (typeof sender.on === 'function') {
+    sender.on('destroyed', dispose)
+    sender.on('render-process-gone', dispose)
+  }
+}
+
+function disposeEntrySubscribers(entry: OwnerEntry): void {
+  for (const dispose of [...entry.subscriberDisposers.values()]) dispose()
+  entry.subscribers.clear()
+}
+
+export function activeGenerationRunSummaries(): ActiveGenerationRunSummary[] {
+  const summaries: ActiveGenerationRunSummary[] = []
+  for (const entry of owners.values()) {
+    for (const run of entry.owner.activeRunSummaries()) {
+      summaries.push({
+        projectId: entry.session.projectId,
+        epoch: entry.session.leaseId,
+        ...run,
+      })
+    }
+  }
+  return summaries
+}
 export function hasActiveGenerationForModel(modelId: string): boolean {
   for (const entry of owners.values()) {
     if (entry.owner.hasActiveRunForModel(modelId)) return true
@@ -136,7 +215,7 @@ export function registerGenerationController(options: {
   }
   onProjectDatabaseBeforeClose(({ database }) => {
     const entry = owners.get(database)
-    if (entry) { entry.owner.suspendForProjectClose(); owners.delete(database); flushDeferred() }
+    if (entry) { disposeEntrySubscribers(entry); entry.owner.suspendForProjectClose(); owners.delete(database); flushDeferred() }
   })
   const sessionOwner = (session: ProjectSessionContext) => {
     projectAccess.assertCurrentProjectContext(session, getCurrentProjectPath())
@@ -144,6 +223,7 @@ export function registerGenerationController(options: {
     if (!database) throw new Error('GENERATION_DATABASE_NOT_READY')
     let entry = owners.get(database)
     if (entry && (entry.session.projectId !== session.projectId || entry.session.leaseId !== session.leaseId)) {
+      disposeEntrySubscribers(entry)
       entry.owner.suspendForProjectClose()
       owners.delete(database)
       entry = undefined
@@ -151,6 +231,20 @@ export function registerGenerationController(options: {
     if (!entry) {
       const captured = Object.freeze({ ...session })
       const subscribers = new Set<WebContents>()
+      const subscriberDisposers = new Map<WebContents, () => void>()
+      const broadcast = (channel: 'generation:snapshot' | 'generation:reasoning', payload: unknown) => {
+        for (const subscriber of [...subscribers]) {
+          if (!isSubscriberAlive(subscriber)) {
+            detachSubscriber(subscribers, subscriberDisposers, subscriber)
+            continue
+          }
+          try {
+            subscriber.send(channel, payload)
+          } catch {
+            detachSubscriber(subscribers, subscriberDisposers, subscriber)
+          }
+        }
+      }
       const sourceDependencies = { db: database, projectStorageRoot: getProjectDataRoot(captured.projectPath),
         globalDataRoot: getGlobalDataRoot(), readBuiltinSkill: readBuiltinWritingSkill,
         readBuiltinPrompt: (key: string, language: 'zh-CN' | 'en-US') => {
@@ -169,19 +263,13 @@ export function registerGenerationController(options: {
         rebuildBinding: (previous, modelReceipt) => rebuildGenerationSourceBinding(sourceDependencies, previous, captured.leaseId,
           modelReceipt, readMainGenerationPolicy(previous.sourceManifest.policy)).binding,
         onSnapshot: snapshot => {
-          for (const subscriber of subscribers) {
-            if (subscriber.isDestroyed()) subscribers.delete(subscriber)
-            else subscriber.send('generation:snapshot', snapshot)
-          }
+          broadcast('generation:snapshot', snapshot)
           if (snapshot.status !== 'running') flushDeferred()
         },
         onRunIdle: flushDeferred,
-        onReasoning: reasoning => { for (const subscriber of subscribers) {
-          if (subscriber.isDestroyed()) subscribers.delete(subscriber)
-          else subscriber.send('generation:reasoning', reasoning)
-        } },
+        onReasoning: reasoning => broadcast('generation:reasoning', reasoning),
       })
-      entry = { owner, session: captured, subscribers }
+      entry = { owner, session: captured, subscribers, subscriberDisposers }
       ownerSessions.set(owner, captured)
       owners.set(database, entry)
     }
@@ -189,7 +277,7 @@ export function registerGenerationController(options: {
   }
   const authorizedOwner = (session: ProjectSessionContext, event: IpcMainInvokeEvent) => {
     const entry = sessionOwner(session)
-    entry.subscribers.add(event.sender)
+    subscribeRenderer(entry, event.sender)
     return entry.owner
   }
   currentSessionOwner = () => {

@@ -1,7 +1,50 @@
-import { app, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import fs from 'node:fs'
+import path from 'node:path'
+import { app, BrowserWindow, type IpcMainInvokeEvent, type RenderProcessGoneDetails } from 'electron'
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import { handle } from '../ipc/handle'
+import { getGlobalDataRoot } from '../services/app-data-locator'
 import { holdSessionEnd } from '../services/session-end-hold'
 import { forgetUnsavedEditsClaims, settleUnsavedEditsOnClose } from '../services/unsaved-edits-store'
+import { activeGenerationRunSummaries, type ActiveGenerationRunSummary } from './generation-controller'
+
+interface RendererDiagnosticRecord {
+  timestamp: string
+  event: 'render-process-gone' | 'unresponsive'
+  windowId: number
+  reason: string
+  exitCode: number | null
+  activeRuns: ActiveGenerationRunSummary[]
+}
+
+function resolveRendererDiagnosticLogPath(): string | null {
+  try {
+    return path.join(getGlobalDataRoot(), 'logs', 'renderer-diagnostics.jsonl')
+  } catch {
+    return null
+  }
+}
+
+function persistRendererDiagnostic(windowId: number, diagnostic: Pick<RendererDiagnosticRecord, 'event' | 'reason' | 'exitCode'>): void {
+  const activeRuns = ignoreFailureSync('Failed to read active generation runs for renderer diagnostic', () => activeGenerationRunSummaries()) ?? []
+  const record: RendererDiagnosticRecord = {
+    timestamp: new Date().toISOString(),
+    event: diagnostic.event,
+    windowId,
+    reason: diagnostic.reason,
+    exitCode: diagnostic.exitCode,
+    activeRuns,
+  }
+  console.error('[window] renderer diagnostic', record)
+  const logPath = resolveRendererDiagnosticLogPath()
+  if (!logPath) return
+  try {
+    fs.mkdirSync(path.dirname(logPath), { recursive: true })
+    fs.appendFileSync(logPath, `${JSON.stringify(record)}\n`, 'utf8')
+  } catch (error) {
+    console.warn('[window] failed to persist renderer diagnostic', error)
+  }
+}
 
 interface WindowCloseGuardState {
   approved: boolean
@@ -27,14 +70,24 @@ export function installWindowCloseGuard(win: BrowserWindow): void {
   const noteQuitRequest = () => { state.quitRequested = true }
   app.on('before-quit', noteQuitRequest)
   win.on('closed', () => app.off('before-quit', noteQuitRequest))
-  const forgetRenderer = () => {
+  const forgetRenderer = (diagnostic?: Pick<RendererDiagnosticRecord, 'event' | 'reason' | 'exitCode'>) => {
     state.pendingRequestId = null
     state.quitRequested = false
     holdSessionEnd(null)
     forgetUnsavedEditsClaims(win.webContents)
+    if (diagnostic) persistRendererDiagnostic(win.id, diagnostic)
   }
-  win.webContents.on('did-navigate', forgetRenderer)
-  win.webContents.on('render-process-gone', forgetRenderer)
+  win.webContents.on('did-navigate', () => forgetRenderer())
+  win.webContents.on('render-process-gone', (_event, details?: RenderProcessGoneDetails) => {
+    forgetRenderer({
+      event: 'render-process-gone',
+      reason: typeof details?.reason === 'string' && details.reason ? details.reason : 'unknown',
+      exitCode: typeof details?.exitCode === 'number' ? details.exitCode : null,
+    })
+  })
+  win.on('unresponsive', () => {
+    persistRendererDiagnostic(win.id, { event: 'unresponsive', reason: 'unresponsive', exitCode: null })
+  })
   win.on('close', (event) => {
     if (
       state.approved

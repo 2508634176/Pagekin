@@ -42,11 +42,11 @@ afterEach(() => {
   useEditorStore.setState({ tabs: [], activeTabId: null, draftLedgers: {} })
 })
 
-const prose = '林岚走进北塔，灯火照亮了石阶。'.repeat(20)
+const prose = `林岚推开北塔铁门。${'石阶上的灯火照亮了积水。'.repeat(20)}`
 const revisedProse = prose.replace('灯火', '月光')
 const validReviewReport = JSON.stringify({
   summary: '检查完成',
-  items: [{ category: '表达', severity: 'warning', description: '补充动作细节', quote: '林岚走进北塔' }],
+  items: [{ category: '表达', severity: 'warning', description: '补充动作细节', quote: '林岚推开北塔铁门。' }],
 })
 const validPatchReply = JSON.stringify({
   edits: [{ p: 1, op: 'replace', text: revisedProse, for: [1] }],
@@ -303,7 +303,7 @@ describe('已完成审修与选区候选的跨会话零请求直提（#1406）',
       recoveryHandle: view.handle,
     })
     const output = await command.execute({ step: {}, context: ipcWire.context, callbacks: ipcWire.callbacks })
-    expect(JSON.parse(output)).toMatchObject({ summary: '检查完成' })
+    expect(JSON.parse(output).items).toEqual(expect.arrayContaining([expect.objectContaining({ description: '补充动作细节' })]))
     expect(ipcWire.resumeSpy).not.toHaveBeenCalled()
     expect(f.dispatchSpy).toHaveBeenCalledTimes(1)
     expect(f.db.prepare('SELECT COUNT(*) FROM reviews').pluck().get()).toBe(1)

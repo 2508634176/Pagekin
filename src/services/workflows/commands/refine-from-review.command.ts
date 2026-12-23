@@ -6,6 +6,7 @@ import {
   type ReviewRevisionRecovery,
 } from '../../../shared/review-revision-generation'
 import {
+  canCommitRecoveredVisibleRevision,
   ReviewRevisionCommand,
   type ReviewRevisionCommandSource,
   type ReviewRevisionExecutionOutcome,
@@ -184,6 +185,12 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
       reviewSourceId: params.reviewSourceId, confirmedReviewContent: params.confirmedReviewContent,
     }, dependencies)
     this.requested = params
+  }
+
+  protected override canCommitRecoveredDirectly(recovery: ReviewRevisionRecovery): boolean {
+    return this.isStructuredOutput
+      ? canCommitRecoveredParagraphRevision(recovery)
+      : canCommitRecoveredVisibleRevision(recovery)
   }
 
   override execute(params: CommandExecuteParams): Promise<string> {
