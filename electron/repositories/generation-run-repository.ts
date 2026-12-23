@@ -269,12 +269,26 @@ export class GenerationRunRepository {
         const rootId = this.db().prepare('SELECT root_action_id FROM generation_runs WHERE run_id=?').pluck().get(runId) as string | undefined;
         return rootId !== undefined && this.anyInTree(rootId, '$.sourceManifest.policy.planning.outlineProtocol', 'chapter-parts-v2');
     }
+    private rootRunIds(rootId: string): string[] {
+        return runIndexOf(this.db()).runsOfRoot(rootId).map(entry => entry.runId);
+    }
+    private directoryCandidateRunIds(): string[] {
+        const { hits, unidentified } = runIndexOf(this.db()).lookup(click => click.operation === 'chapter-blueprint-directory' || click.operation === 'directory');
+        return [...hits, ...unidentified].map(entry => entry.runId);
+    }
     private anyInTree(rootId: string, path: string, equals?: string): boolean {
-        const found = this.db().prepare(`SELECT max(CASE WHEN NOT ${readableLedgerJson('binding_json')} THEN 2
-            WHEN @equals IS NULL AND json_type(binding_json,@path) IS NOT NULL OR json_extract(binding_json,@path)=@equals THEN 1 ELSE 0 END)
-            FROM generation_runs WHERE root_action_id=@root`).pluck().get({ path, equals: equals ?? null, root: rootId }) as number | null;
-        if (found === 2) fail(GENERATION_LEDGER_UNREADABLE);
-        return found === 1;
+        const runIds = this.rootRunIds(rootId);
+        if (!runIds.length) return false;
+        const stmt = this.db().prepare(`SELECT CASE WHEN NOT ${readableLedgerJson('binding_json')} THEN 2
+            WHEN @equals IS NULL AND json_type(binding_json,@path) IS NOT NULL OR json_extract(binding_json,@path)=@equals THEN 1 ELSE 0 END
+            FROM generation_runs WHERE run_id=@run`).pluck();
+        let matched = false;
+        for (const run of runIds) {
+            const found = stmt.get({ path, equals: equals ?? null, run }) as number | undefined;
+            if (found === 2) fail(GENERATION_LEDGER_UNREADABLE);
+            if (found === 1) matched = true;
+        }
+        return matched;
     }
     plotOutlineAuthorEditReceipt(runId: string, operationId: string, committedRange: PlotOutlineRange, synopsisHash: string): PlotOutlineAuthorEditReceipt {
         const run = this.get(runId), policy = plotOutlinePolicy(run.binding.sourceManifest);
@@ -379,9 +393,16 @@ export class GenerationRunRepository {
         return budget === undefined ? fail('GENERATION_ROOT_MISSING') : JSON.parse(budget);
     }
     characterRosters(rootId: string): (CharacterRosterBudget & { runId: string })[] {
-        const rows = this.db().prepare(`SELECT run_id, json_extract(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,'$."$characterRoster"') AS roster
-            FROM generation_runs WHERE root_action_id=? ORDER BY rowid`).all(rootId) as { run_id: string; roster: string | null }[];
-        return rows.flatMap(row => row.roster === null ? [] : [{ runId: row.run_id, ...JSON.parse(row.roster) as CharacterRosterBudget }]);
+        const runIds = this.rootRunIds(rootId);
+        if (!runIds.length) return [];
+        const stmt = this.db().prepare(`SELECT json_extract(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,'$."$characterRoster"')
+            FROM generation_runs WHERE run_id=?`).pluck();
+        const rosters: (CharacterRosterBudget & { runId: string })[] = [];
+        for (const runId of runIds) {
+            const roster = stmt.get(runId) as string | null | undefined;
+            if (typeof roster === 'string') rosters.push({ runId, ...JSON.parse(roster) as CharacterRosterBudget });
+        }
+        return rosters;
     }
     recordCharacterRoster(runId: string, roster: CharacterRosterBudget): void {
         this.transaction(() => {
@@ -402,7 +423,8 @@ export class GenerationRunRepository {
             fail('GENERATION_ROOT_MISSING');
         if (row.blocked_code === GENERATION_LEDGER_UNREADABLE)
             fail(GENERATION_LEDGER_UNREADABLE);
-        const attempts = this.db().prepare('SELECT attempt_json FROM generation_attempts WHERE root_action_id=? ORDER BY rowid').all(rootId) as {
+        const runIds = this.rootRunIds(rootId);
+        const attempts = runIds.length === 0 ? [] : this.db().prepare('SELECT attempt_json FROM generation_attempts WHERE run_id IN (SELECT value FROM json_each(?)) AND root_action_id=? ORDER BY rowid').all(encode(runIds), rootId) as {
             attempt_json: string;
         }[];
         const frozen = JSON.parse(row.budget_json) as RootBudget;
@@ -553,7 +575,8 @@ export class GenerationRunRepository {
     }
     private readState(run: DurableGenerationRun): GenerationRead {
         const budget = this.budget(run.rootActionId);
-        const rows = this.db().prepare(`${receiptSelect} WHERE t.root_action_id=? ORDER BY t.rowid`).all(run.rootActionId) as ReceiptRow[];
+        const runIds = this.rootRunIds(run.rootActionId);
+        const rows = runIds.length === 0 ? [] : this.db().prepare(`${receiptSelect} WHERE t.run_id IN (SELECT value FROM json_each(?)) AND t.root_action_id=? ORDER BY t.rowid`).all(encode(runIds), run.rootActionId) as ReceiptRow[];
         const attempts = new Map(rows.map(row => [row.attempt_id, row]));
         const runs = new Map([[run.runId, run]]);
         const receipts = new Map<string, ReturnType<GenerationRead['receipt']>>();
@@ -742,8 +765,9 @@ export class GenerationRunRepository {
             const rows = this.db().prepare("SELECT run_id,usage_receipt_json FROM generation_attempts WHERE run_id=? AND json_type(usage_receipt_json,'$.directoryProgress') IS NOT NULL ORDER BY rowid").all(runId) as DirectoryProgressRow[];
             const progress = rows.map(row => this.readDirectoryProgressProof(row));
             const authorEdit = this.readBlueprintAuthorEdit(runId);
-            const parents = this.db().prepare(`SELECT DISTINCT t.run_id FROM generation_attempts t JOIN generation_runs r ON r.run_id=t.run_id
-                WHERE r.root_action_id=? AND json_extract(t.usage_receipt_json,'$.directoryProgress.continuationHandle.runId')=?`).all(run.rootActionId, runId) as { run_id: string }[];
+            const rootRunIds = this.rootRunIds(run.rootActionId);
+            const parents = rootRunIds.length === 0 ? [] : this.db().prepare(`SELECT DISTINCT run_id FROM generation_attempts
+                WHERE run_id IN (SELECT value FROM json_each(?)) AND json_extract(usage_receipt_json,'$.directoryProgress.continuationHandle.runId')=?`).all(encode(rootRunIds), runId) as { run_id: string }[];
             if (parents.length > 1) return invalid('GENERATION_DIRECTORY_PROGRESS_INVALID');
             let predecessor: DirectoryGenerationProgress | null = null;
             for (const parent of parents) {
@@ -769,7 +793,9 @@ export class GenerationRunRepository {
         return recovery;
     }
     readDirectoryProgress(operationId: string, forWrite = true): DirectoryGenerationProgress | null {
-        const rows = this.db().prepare("SELECT run_id,usage_receipt_json FROM generation_attempts WHERE json_extract(usage_receipt_json,'$.directoryProgress.operationId')=?").all(operationId) as DirectoryProgressRow[];
+        const candidates = this.directoryCandidateRunIds();
+        if (!candidates.length) return null;
+        const rows = this.db().prepare("SELECT run_id,usage_receipt_json FROM generation_attempts WHERE run_id IN (SELECT value FROM json_each(?)) AND json_extract(usage_receipt_json,'$.directoryProgress.operationId')=?").all(encode(candidates), operationId) as DirectoryProgressRow[];
         if (!rows.length) return null;
         if (rows.length !== 1) fail('GENERATION_DIRECTORY_PROGRESS_INVALID');
         if (!forWrite) return this.readDirectoryProgressProof(rows[0]);
@@ -780,10 +806,13 @@ export class GenerationRunRepository {
         return JSON.stringify(this.runsOfOperation('chapter-blueprint-directory'));
     }
     listDirectoryProgress(): DirectoryGenerationCatalog {
-        const rows = this.db().prepare(`SELECT r.run_id FROM generation_runs r WHERE r.root_action_id IN (SELECT root_action_id FROM generation_roots WHERE ${UNSEALED_ROOT})
+        const candidates = this.directoryCandidateRunIds();
+        if (!candidates.length) return { progress: [], diagnostics: [] };
+        const rows = this.db().prepare(`SELECT r.run_id FROM generation_runs r WHERE r.run_id IN (SELECT value FROM json_each(?))
+            AND r.root_action_id IN (SELECT root_action_id FROM generation_roots WHERE ${UNSEALED_ROOT})
             AND (r.run_id IN (SELECT value FROM json_each(?))
             OR EXISTS (SELECT 1 FROM generation_attempts t WHERE t.run_id=r.run_id AND json_type(t.usage_receipt_json,'$.directoryProgress') IS NOT NULL))
-            ORDER BY r.rowid`).all(this.blueprintDirectoryCandidates()) as { run_id: string }[];
+            ORDER BY r.rowid`).all(encode(candidates), this.blueprintDirectoryCandidates()) as { run_id: string }[];
         const catalog: DirectoryGenerationCatalog = { progress: [], diagnostics: [] };
         for (const row of rows) {
             const recovery = this.readableBlueprintRecovery(row.run_id);
@@ -917,9 +946,12 @@ export class GenerationRunRepository {
         if (rootBudgetExhausted(policy, attempts, 0)) fail('GENERATION_REVIEW_REQUESTS_EXHAUSTED');
         this.db().prepare('UPDATE generation_roots SET action_json=?,active_elapsed_ms=0,blocked_code=NULL WHERE root_action_id=?')
             .run(encode({ ...root, epoch: project.epoch, status: 'active' }), rootId);
-        this.db().prepare(`UPDATE generation_runs SET status='cancelled' WHERE root_action_id=? AND status<>'cancelled'
-            AND NOT EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=generation_runs.run_id
-                AND json_extract(a.usage_receipt_json,'$.reviewRevisionEffect') IS NOT NULL)`).run(rootId);
+        const runIds = this.rootRunIds(rootId);
+        if (runIds.length) {
+            this.db().prepare(`UPDATE generation_runs SET status='cancelled' WHERE run_id IN (SELECT value FROM json_each(?)) AND status<>'cancelled'
+                AND NOT EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=generation_runs.run_id
+                    AND json_extract(a.usage_receipt_json,'$.reviewRevisionEffect') IS NOT NULL)`).run(encode(runIds));
+        }
     }
     bindDirectoryContinuation(operationId: string, handle: DirectoryGenerationProgress['sourceHandle']): void {
         if (!this.db().inTransaction) fail('GENERATION_DIRECTORY_TRANSACTION_REQUIRED');
@@ -928,10 +960,13 @@ export class GenerationRunRepository {
         const progress = this.readDirectoryProgress(operationId);
         if (!progress) fail('GENERATION_DIRECTORY_PROGRESS_INVALID');
         if (progress.continuationHandle) fail('GENERATION_DIRECTORY_CONTINUATION_EXISTS');
-        const row = this.db().prepare("SELECT attempt_id,usage_receipt_json FROM generation_attempts WHERE json_extract(usage_receipt_json,'$.directoryProgress.operationId')=?").get(operationId) as { attempt_id: string; usage_receipt_json: string };
+        if (handle.rootActionId !== progress.sourceHandle.rootActionId) fail('GENERATION_DIRECTORY_PROGRESS_INVALID');
+        const row = this.db().prepare("SELECT attempt_id,usage_receipt_json FROM generation_attempts WHERE run_id=? AND json_extract(usage_receipt_json,'$.directoryProgress.operationId')=?").get(progress.sourceHandle.runId, operationId) as { attempt_id: string; usage_receipt_json: string } | undefined;
+        if (!row) fail('GENERATION_DIRECTORY_PROGRESS_INVALID');
         const receipt = JSON.parse(row.usage_receipt_json);
         receipt.directoryProgress.continuationHandle = handle;
         this.db().prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(encode(receipt), row.attempt_id);
+        this.assertBlueprintRecoveryWritable(progress.sourceHandle.runId);
         this.assertBlueprintRecoveryWritable(handle.runId);
     }
     readVisibleComposition(runId: string): VisibleCompositionReceipt | null {
@@ -1028,7 +1063,8 @@ export class GenerationRunRepository {
                 return;
             budget.root.status = cancel ? 'cancelled' : 'paused';
             this.db().prepare('UPDATE generation_roots SET action_json=?,active_elapsed_ms=?,active_since_ms=NULL WHERE root_action_id=?').run(encode(budget.root), budget.activeElapsedMs, rootId);
-            this.db().prepare("UPDATE generation_runs SET status=? WHERE root_action_id=? AND status<>'cancelled'").run(cancel ? 'cancelled' : 'paused', rootId);
+            const runIds = this.rootRunIds(rootId);
+            if (runIds.length) this.db().prepare("UPDATE generation_runs SET status=? WHERE run_id IN (SELECT value FROM json_each(?)) AND status<>'cancelled'").run(cancel ? 'cancelled' : 'paused', encode(runIds));
             for (const attempt of budget.attempts)
                 if (attempt.status === 'reserved') {
                     attempt.status = 'cancelled-before-dispatch';
@@ -1055,16 +1091,42 @@ export class GenerationRunRepository {
         this.transaction(() => this.settleTrees(this.db().prepare(UNSETTLED_ROOTS).pluck().all() as string[]));
     }
     settleCommittedRoot(rootId: string): void {
-        this.transaction(() => this.settleTrees(this.db().prepare(`SELECT root_action_id FROM generation_roots g WHERE root_action_id=? AND ${UNSEALED_ROOT}
-            AND json_extract(action_json,'$.status')='active' AND json_extract(action_json,'$.operation') IS NOT 'batch-chapters'
-            AND NOT EXISTS (SELECT 1 FROM generation_runs r WHERE r.root_action_id=g.root_action_id
-                AND (EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=r.run_id AND json_extract(a.attempt_json,'$.status') IN ('reserved','dispatch-marked'))
-                    OR (r.status<>'cancelled'
-                    AND NOT EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=r.run_id
-                        AND (json_type(a.usage_receipt_json,'$.draftCommit')='object' OR json_type(a.usage_receipt_json,'$.finalizationEffect')='object'))
-                    AND NOT EXISTS (SELECT 1 FROM generation_runs n WHERE n.root_action_id=? AND n.rowid>r.rowid
-                        AND CASE WHEN ${readableLedgerJson('n.binding_json')} AND ${readableLedgerJson('r.binding_json')}
-                            THEN json_extract(n.binding_json,'$.sourceManifest.finalizationGenerationSlotKey')=json_extract(r.binding_json,'$.sourceManifest.finalizationGenerationSlotKey') ELSE 0 END))))`).pluck().all(rootId, rootId) as string[]));
+        this.transaction(() => {
+            const entries = runIndexOf(this.db()).runsOfRoot(rootId);
+            const runScope = encode(entries.map(entry => entry.runId));
+            const direct = this.db().prepare(`SELECT root_action_id FROM generation_roots g WHERE root_action_id=? AND ${UNSEALED_ROOT}
+                AND json_extract(action_json,'$.status')='active' AND json_extract(action_json,'$.operation') IS NOT 'batch-chapters'
+                AND NOT EXISTS (SELECT 1 FROM generation_runs r WHERE r.run_id IN (SELECT value FROM json_each(?))
+                    AND (EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=r.run_id AND json_extract(a.attempt_json,'$.status') IN ('reserved','dispatch-marked'))
+                        OR (r.status<>'cancelled'
+                        AND NOT EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=r.run_id
+                            AND (json_type(a.usage_receipt_json,'$.draftCommit')='object' OR json_type(a.usage_receipt_json,'$.finalizationEffect')='object')))))`).pluck().all(rootId, runScope) as string[];
+            if (direct.length) {
+                this.settleTrees(direct);
+                return;
+            }
+            if (entries.length < 2) return;
+            const eligible = this.db().prepare(`SELECT 1 FROM generation_roots WHERE root_action_id=? AND ${UNSEALED_ROOT}
+                AND json_extract(action_json,'$.status')='active' AND json_extract(action_json,'$.operation') IS NOT 'batch-chapters'`).get(rootId);
+            if (!eligible) return;
+            const readRun = this.db().prepare(`SELECT status, ${readableLedgerJson('binding_json')} AS ok,
+                json_extract(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,'$.sourceManifest.finalizationGenerationSlotKey') AS slot_key
+                FROM generation_runs WHERE run_id=?`);
+            const hasInFlight = this.db().prepare("SELECT 1 FROM generation_attempts WHERE run_id=? AND json_extract(attempt_json,'$.status') IN ('reserved','dispatch-marked') LIMIT 1");
+            const hasCommitted = this.db().prepare("SELECT 1 FROM generation_attempts WHERE run_id=? AND (json_type(usage_receipt_json,'$.draftCommit')='object' OR json_type(usage_receipt_json,'$.finalizationEffect')='object') LIMIT 1");
+            const runs = entries.map(entry => {
+                const row = readRun.get(entry.runId) as { status: string; ok: number; slot_key: unknown } | undefined;
+                return { runId: entry.runId, order: entry.order, status: row?.status ?? 'cancelled', ok: row?.ok === 1, slotKey: row?.slot_key };
+            });
+            for (const run of runs) {
+                if (hasInFlight.get(run.runId)) return;
+                if (run.status === 'cancelled' || hasCommitted.get(run.runId)) continue;
+                const superseded = run.ok && run.slotKey !== null && run.slotKey !== undefined
+                    && runs.some(later => later.order > run.order && later.ok && later.slotKey === run.slotKey);
+                if (!superseded) return;
+            }
+            this.settleTrees([rootId]);
+        });
     }
     private settleTrees(rootIds: string[]): void {
         if (!rootIds.length) return;
@@ -1072,9 +1134,19 @@ export class GenerationRunRepository {
         const group = <T extends { root_action_id: string }>(rows: T[]) => rows.reduce((map, row) => { const bucket = map.get(row.root_action_id); if (bucket) bucket.push(row); else map.set(row.root_action_id, [row]); return map; }, new Map<string, T[]>());
         const roots = this.db().prepare(`SELECT root_action_id, action_json, active_elapsed_ms, active_since_ms FROM generation_roots WHERE ${inScope}`).all(scope) as
             { root_action_id: string; action_json: string; active_elapsed_ms: number; active_since_ms: number | null }[];
-        const runs = group(this.db().prepare(`SELECT run_id, root_action_id FROM generation_runs WHERE ${inScope}`).all(scope) as { run_id: string; root_action_id: string }[]);
-        const attempts = group(this.db().prepare(`SELECT attempt_id, root_action_id, attempt_json FROM generation_attempts WHERE ${inScope} ORDER BY rowid`).all(scope) as
-            { attempt_id: string; root_action_id: string; attempt_json: string }[]);
+        const byRoot = runIndexOf(this.db()).runsOfRoots(rootIds);
+        const runs = new Map<string, { run_id: string; root_action_id: string }[]>();
+        const allRunIds: string[] = [];
+        for (const [rootId, entries] of byRoot) {
+            const list = entries.map(entry => ({ run_id: entry.runId, root_action_id: rootId }));
+            if (list.length) {
+                runs.set(rootId, list);
+                for (const item of list) allRunIds.push(item.run_id);
+            }
+        }
+        const attempts = allRunIds.length === 0 ? new Map<string, { attempt_id: string; root_action_id: string; attempt_json: string }[]>()
+            : group(this.db().prepare('SELECT attempt_id, root_action_id, attempt_json FROM generation_attempts WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY rowid').all(encode(allRunIds)) as
+                { attempt_id: string; root_action_id: string; attempt_json: string }[]);
         const edited = this.db().prepare(`SELECT CASE WHEN NOT ${readableLedgerJson('binding_json')} THEN 'unreadable' WHEN json_type(binding_json,'${authorEffectPath}') IS NOT NULL THEN 'author-edited' ELSE 'plain' END
             FROM generation_runs WHERE run_id=?`).pluck();
         const writeAttempt = this.db().prepare('UPDATE generation_attempts SET attempt_json=? WHERE attempt_id=?');
@@ -1101,10 +1173,12 @@ export class GenerationRunRepository {
     }
     private portableFrozenRoot(rootId: string): boolean {
         if (this.isFrozen('generation_roots', rootId)) return true;
-        const runIds = this.db().prepare('SELECT run_id FROM generation_runs WHERE root_action_id=?').all(rootId) as { run_id: string }[];
-        if (runIds.some(row => this.isFrozen('generation_runs', row.run_id))) return true;
-        const attemptIds = this.db().prepare('SELECT attempt_id FROM generation_attempts WHERE root_action_id=?').all(rootId) as { attempt_id: string }[];
-        return attemptIds.some(row => this.isFrozen('generation_attempts', row.attempt_id));
+        const runIds = this.rootRunIds(rootId);
+        if (runIds.some(runId => this.isFrozen('generation_runs', runId))) return true;
+        if (!runIds.length) return false;
+        const attemptIds = this.db().prepare('SELECT attempt_id FROM generation_attempts WHERE run_id IN (SELECT value FROM json_each(?)) AND root_action_id=?')
+            .pluck().all(encode(runIds), rootId) as string[];
+        return attemptIds.some(attemptId => this.isFrozen('generation_attempts', attemptId));
     }
     discardCandidate(artifactId: string): void {
         const runId = this.db().prepare('SELECT run_id FROM generation_artifacts WHERE artifact_id=?').pluck().get(artifactId) as string | undefined;
@@ -1118,8 +1192,10 @@ export function readPatchRevisionProofSource(
     rootActionId: string,
     revisionId: number,
 ): { sourceManifest: unknown; rawOutput: string } | undefined {
-    const attempts = db.prepare('SELECT attempt_id, run_id, usage_receipt_json FROM generation_attempts WHERE root_action_id = ? ORDER BY rowid')
-        .all(rootActionId) as Array<{ attempt_id: string; run_id: string; usage_receipt_json: string | null }>;
+    const runIds = runIndexOf(db).runsOfRoot(rootActionId).map(entry => entry.runId);
+    if (!runIds.length) return undefined;
+    const attempts = db.prepare('SELECT attempt_id, run_id, usage_receipt_json FROM generation_attempts WHERE run_id IN (SELECT value FROM json_each(?)) AND root_action_id = ? ORDER BY rowid')
+        .all(encode(runIds), rootActionId) as Array<{ attempt_id: string; run_id: string; usage_receipt_json: string | null }>;
     for (const row of attempts) {
         if (!row.usage_receipt_json) continue;
         let usage: { reviewRevisionEffect?: { kind?: unknown; id?: unknown; patchVersion?: unknown; artifact?: { artifactId?: unknown } } };

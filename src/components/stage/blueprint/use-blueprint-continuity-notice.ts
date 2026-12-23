@@ -21,6 +21,7 @@ import { sameProjectSessionContext } from '../../../shared/project-session-conte
 import { useLocaleStore } from '../../../stores/locale-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { captureProjectSession, isProjectSessionCurrent, isProjectSessionPath } from '../../project-session-gate'
+import { afterBlueprintFirstFrame } from '../../editor/use-chapter-blueprints'
 import { toast } from '../../ui/Toast'
 
 interface Exempted { session: ProjectSessionContext; chapterNumber: number; finding: PreflightFinding; scope: ExemptionScope; savedKeys: string[] }
@@ -100,9 +101,9 @@ export function useBlueprintContinuityNotice(projectKey: string) {
   useEffect(() => {
     const session = sessionFor(projectKey)
     if (!session) return
-    let active = true
-    void Promise.resolve().then(() => { if (active) void loadStateFindings(session) })
-    return () => { active = false }
+    return afterBlueprintFirstFrame(session, () => {
+      if (isProjectSessionCurrent(session)) void loadStateFindings(session)
+    })
   }, [projectKey, sessionLease, loadStateFindings])
 
   useEffect(() => {

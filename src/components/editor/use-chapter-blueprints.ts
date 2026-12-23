@@ -59,6 +59,48 @@ const SAVE_ALL_FAILED = catalogNote('error.blueprintsSaveFailed')
 const DELETE_FAILED = note('删除失败', 'Could not delete the chapter blueprint.', '削除できませんでした。')
 const CLEAR_FAILED = note('清空失败', 'Could not clear the chapter blueprints.', '消去できませんでした。')
 
+type BlueprintFirstFrameListener = () => void
+const firstFrameReadyKeys = new Set<string>()
+const firstFrameListeners = new Map<string, Set<BlueprintFirstFrameListener>>()
+
+function firstFrameSessionKey(session: ProjectSessionContext): string {
+  return `${session.projectId}\0${session.leaseId}\0${session.projectPath}`
+}
+
+function markBlueprintFirstFrameReady(session: ProjectSessionContext): void {
+  const key = firstFrameSessionKey(session)
+  if (firstFrameReadyKeys.has(key)) return
+  firstFrameReadyKeys.add(key)
+  const listeners = firstFrameListeners.get(key)
+  if (!listeners) return
+  firstFrameListeners.delete(key)
+  for (const listener of [...listeners]) listener()
+}
+
+function resetBlueprintFirstFrame(session: ProjectSessionContext | null): void {
+  if (!session) return
+  firstFrameReadyKeys.delete(firstFrameSessionKey(session))
+}
+
+export function afterBlueprintFirstFrame(session: ProjectSessionContext, run: () => void): () => void {
+  const key = firstFrameSessionKey(session)
+  if (firstFrameReadyKeys.has(key)) {
+    let active = true
+    void Promise.resolve().then(() => { if (active) run() })
+    return () => { active = false }
+  }
+  let listeners = firstFrameListeners.get(key)
+  if (!listeners) {
+    listeners = new Set()
+    firstFrameListeners.set(key, listeners)
+  }
+  listeners.add(run)
+  return () => {
+    listeners?.delete(run)
+    if (listeners && listeners.size === 0) firstFrameListeners.delete(key)
+  }
+}
+
 function readDraftLedgerFromFixedTab() {
   return parseChapterCardDraftLedger(
     useEditorStore.getState().draftLedgers[CHAPTER_CARD_TAB_ID],
@@ -98,8 +140,14 @@ export function useChapterBlueprints({
   const locale = useLocaleStore(s => s.locale)
   const currentProject = useProjectStore(s => s.currentProject)
   const [planningRecovery, setPlanningRecovery] = useState<GenerationRecoveryContext | null>(null)
+  const [firstFrameSession, setFirstFrameSession] = useState<ProjectSessionContext | null>(null)
+  const [recoveryCheckedKey, setRecoveryCheckedKey] = useState<string | null>(null)
+  const recoveryCheckedSessionRef = useRef<ProjectSessionContext | null>(null)
   const latestDirectoryRun = useWorkflowStore(state => state.history.find(run => run.type === 'directory' && run.projectPath === projectKey)?.id)
   const [recoveryRevision, setRecoveryRevision] = useState(0)
+  const recoveryCheckKey = firstFrameSession
+    ? `${firstFrameSessionKey(firstFrameSession)}\0${latestDirectoryRun ?? ''}\0${recoveryRevision}`
+    : null
   useEffect(() => {
     const offDismiss = globalEventBus.on('PLANNING_RECOVERY_CHANGED', ({ projectSession }) => {
       if (isCurrentProjectSession(projectSession)) setRecoveryRevision(value => value + 1)
@@ -111,14 +159,29 @@ export function useChapterBlueprints({
   }, [])
   useEffect(() => {
     const session = currentProjectSessionForPath(projectKey)
-    if (!session) return
+    if (!session || !sameProjectSessionContext(session, firstFrameSession)) return
+    markBlueprintFirstFrameReady(session)
+    return () => {
+      resetBlueprintFirstFrame(session)
+    }
+  }, [projectKey, firstFrameSession])
+  useEffect(() => {
+    const session = currentProjectSessionForPath(projectKey)
+    if (!session || !sameProjectSessionContext(session, firstFrameSession) || !recoveryCheckKey) return
     let current = true
+    recoveryCheckedSessionRef.current = null
     void ignoreFailure('blueprint recovery checkpoint unavailable', () =>
       ipc.invokeWithProjectSession(session, 'generation:find-blueprint-recovery').then(recovery => {
         if (current && isCurrentProjectSession(session)) setPlanningRecovery(recovery)
       }))
+      .finally(() => {
+        if (current && isCurrentProjectSession(session)) {
+          recoveryCheckedSessionRef.current = session
+          setRecoveryCheckedKey(recoveryCheckKey)
+        }
+      })
     return () => { current = false }
-  }, [projectKey, currentProject?.sessionLease, latestDirectoryRun, recoveryRevision])
+  }, [projectKey, currentProject?.sessionLease, firstFrameSession, recoveryCheckKey])
   const openPlanningRecovery = useCallback(() => {
     const session = currentProjectSessionForPath(projectKey)
     if (!session) return
@@ -152,6 +215,12 @@ export function useChapterBlueprints({
   const renderedProjectLeaseId = currentProjectSession?.leaseId ?? null
   const renderedProjectPath = currentProjectSession?.projectPath ?? null
   const projectMatches = sameProjectPathKey(currentProjectSession?.projectPath, projectKey)
+  const planningRecoveryPending = Boolean(
+    projectMatches
+    && (!sameProjectSessionContext(currentProjectSession, firstFrameSession)
+      || !recoveryCheckKey
+      || recoveryCheckedKey !== recoveryCheckKey),
+  )
   const projectDataReady = Boolean(
     projectMatches
     && sameProjectSessionContext(currentProjectSession, dataProjectSession),
@@ -254,6 +323,7 @@ export function useChapterBlueprints({
       || !sameProjectPathKey(projectSession.projectPath, renderedProjectPath)
     ) {
       loadRequestGateRef.current.begin()
+      setFirstFrameSession(null)
       dataProjectSessionRef.current = null
       setDataProjectSession(null)
       setNextWriteChapter(null)
@@ -325,7 +395,10 @@ export function useChapterBlueprints({
         addLog('error', text('读取章节蓝图失败', 'Could not load chapter blueprints', '章のブループリントを読み込めませんでした。'))
       }
     } finally {
-      if (isLatestProjectRequest()) setLoading(false)
+      if (isLatestProjectRequest()) {
+        setLoading(false)
+        setFirstFrameSession(current => sameProjectSessionContext(current, projectSession) ? current : projectSession)
+      }
     }
   }, [
     projectKey,
@@ -341,9 +414,13 @@ export function useChapterBlueprints({
   ])
 
   useEffect(() => {
+    const loadRequestGate = loadRequestGateRef.current
     let mounted = true
     Promise.resolve().then(() => { if (mounted) loadBlueprints() })
-    return () => { mounted = false }
+    return () => {
+      mounted = false
+      loadRequestGate.begin()
+    }
   }, [loadBlueprints, projectKey])
 
   useEffect(() => {
@@ -619,6 +696,18 @@ export function useChapterBlueprints({
   const handleBatchGenerate = async (params: DirectoryWorkflowParams, confirmWarning: (message: string) => Promise<boolean>): Promise<boolean> => {
     const projectSession = currentProjectSessionForPath(projectKey)
     if (!projectMatches || !projectSession) throw authorError(currentInterfaceLocale(), { note: note('项目会话已切换，未启动章节蓝图生成', 'The project changed, so blueprint generation was not started.', 'プロジェクトのセッションが切り替わったため、章ブループリントの生成を開始しませんでした。') })
+    const assertRecoveryChecked = () => {
+      if (!sameProjectSessionContext(recoveryCheckedSessionRef.current, projectSession)) {
+        throw authorError(currentInterfaceLocale(), {
+          note: note(
+            '正在检查蓝图恢复记录，请稍候再试。',
+            'Checking for blueprint recovery drafts. Try again in a moment.',
+            'ブループリントの復元記録を確認しています。少し待ってからもう一度お試しください。',
+          ),
+        })
+      }
+    }
+    assertRecoveryChecked()
     const expectedProjectPath = projectKey
 
     const guard = await guardDirectoryGeneration(expectedProjectPath, projectSession)
@@ -636,7 +725,11 @@ export function useChapterBlueprints({
       addLog('error', text('项目已切换，未启动章节蓝图生成', 'The project changed, so chapter blueprint generation was not started.', 'プロジェクトが切り替わったため、章ブループリントの生成を開始しませんでした。'))
       throw authorError(currentInterfaceLocale(), { note: note('项目已切换，未启动章节蓝图生成', 'The project changed, so blueprint generation was not started.', 'プロジェクトが切り替わったため、章ブループリントの生成を開始しませんでした。') })
     }
-    await launchCreativeWorkflow({ workflow: 'generate_blueprint', params }, projectSession)
+    await launchCreativeWorkflow(
+      { workflow: 'generate_blueprint', params },
+      projectSession,
+      { assertActive: assertRecoveryChecked },
+    )
     addLog('info', text('已启动章节蓝图生成', 'Chapter blueprint generation started', '章のブループリントの生成を開始しました。'))
     return true
   }
@@ -717,6 +810,7 @@ export function useChapterBlueprints({
     authorityError,
     recoveringLegacyImportedText,
     planningRecovery,
+    planningRecoveryPending,
     openPlanningRecovery,
     reload: loadBlueprints,
     updateField,
