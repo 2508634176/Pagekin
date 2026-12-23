@@ -210,13 +210,17 @@ describe('stripLeadingDuplicateChapterHeading 边界矩阵', () => {
     ['大中文数字', 108, '渡口', '第一百零八章 渡口\n\n正文。', '正文。'],
     ['零简写〇与两', 202, '归帆', '第两百〇二章 归帆\n\n正文。', '正文。'],
     ['一万以上中文数字', 12005, '尾声', '第一万二千零五章：尾声\n\n正文。', '正文。'],
+    ['一千零十省略一与一万零十对称', 1010, '尾声', '第一千零十章 尾声\n\n正文。', '正文。'],
+    ['一万零十省略一', 10010, '尾声', '第一万零十章 尾声\n\n正文。', '正文。'],
     ['ATX 标题与末尾井号', 1, 'C#', '## 第1章 C# ##\n\n正文。', '正文。'],
     ['仅独立本章章号', 3, '', '  ### 第三章：\n\n正文。', '正文。'],
+    ['仅独立本章章号加双破折号', 1, '', '第一章——\n\n正文。', '正文。'],
     ['有章名但首行仅独立本章章号', 3, '雾钟', '第3章\n\n正文。', '正文。'],
     ['章名本身为章号时剥离独立章号', 3, '第3章', '第三章\n\n正文。', '正文。'],
     ['英文阿拉伯数字', 1, 'Departure', 'Chapter 1 Departure\n\nBody.', 'Body.'],
     ['英文单词与连字符', 42, 'The Answer', 'Chapter Forty-Two — The Answer\n\nBody.', 'Body.'],
     ['英文百位数与 and', 105, 'Harbor', 'Chapter One Hundred and Five: Harbor\n\nBody.', 'Body.'],
+    ['英文十一词上限内最大合法数字', 999999, 'Finale', 'Chapter Nine Hundred and Ninety-Nine Thousand Nine Hundred and Ninety-Nine: Finale\n\nBody.', 'Body.'],
     ['英文罗马数字', 49, 'Crossing', '# CHAPTER XLIX - Crossing\n\n\nBody.', 'Body.'],
     ['英文标题以数词开头不吞标题', 1, 'Hundred Years', 'Chapter One Hundred Years\n\nBody.', 'Body.'],
     ['英文错章号精确匹配非空章名', 6, 'Night Ferry', 'Chapter 7: Night Ferry\n\nBody.', 'Body.'],
@@ -232,10 +236,13 @@ describe('stripLeadingDuplicateChapterHeading 边界矩阵', () => {
     ['错章号标题后接句号', 4, '归来', '第七章 归来。\n\n正文。'],
     ['错章号标题与章号间用了非允许符号', 4, '归来', '第七章，归来\n\n正文。'],
     ['错章号且无标题时绝不剥离', 1, '', '第二章\n\n正文。'],
+    ['错章号独立双破折号不误删', 1, '', '第二章——\n\n正文。'],
     ['错章号且章名就是本章章号时绝不剥离', 3, '第3章', '第四章 第3章\n\n正文。'],
     ['无标题章首句「第一章结束。」', 1, '', '第一章结束。\n\n正文。'],
     ['本章章号后接句号', 1, '', '第一章。\n\n正文。'],
     ['非法中文数字「第万章」', 3, '雾钟', '第万章 雾钟\n\n正文。'],
+    ['非零位百后直接接十不合法', 110, '尾声', '第一百十章 尾声\n\n正文。'],
+    ['全井号 ATX 标题行不剥离为空', 1, '', '## ##\n\n正文。'],
     ['非章头 Markdown 小节标题', 1, '雾钟', '# 场景一\n\n正文。'],
     ['普通正文首行恰与章名相同但无章号前缀', 1, '归来', '归来\n\n正文。'],
     ['英文伪罗马数字 Chapter civil', 3, 'Harbor', 'Chapter civil Harbor\n\nBody.'],
@@ -243,5 +250,34 @@ describe('stripLeadingDuplicateChapterHeading 边界矩阵', () => {
     ['无重复章头时保留原有前导空行', 1, '起航', '\n\n风从海上来。'],
   ])('保留不误删：%s', (_name, chapterNumber, chapterTitle, content) => {
     expect(stripLeadingDuplicateChapterHeading({ chapterNumber, chapterTitle, content })).toBe(content)
+  })
+
+  it('长空白与重复英文数词首行在线性时间内安全返回且不误删', async () => {
+    const longAtx = `# a${' '.repeat(50_000)}b\n\n正文。`
+    const longAtxTrailingHash = `# a${' '.repeat(50_000)}b#\n\n正文。`
+    const longStandalone = `第一章${' '.repeat(50_000)}x\n\n正文。`
+    const longEnglishWords = `Chapter ${'one '.repeat(20_000)}x\n\nBody.`
+
+    expect(stripLeadingDuplicateChapterHeading({
+      chapterNumber: 1,
+      chapterTitle: '归来',
+      content: longAtx,
+    })).toBe(longAtx)
+    expect(stripLeadingDuplicateChapterHeading({
+      chapterNumber: 1,
+      chapterTitle: '归来',
+      content: longAtxTrailingHash,
+    })).toBe(longAtxTrailingHash)
+    expect(stripLeadingDuplicateChapterHeading({
+      chapterNumber: 1,
+      chapterTitle: '归来',
+      content: longStandalone,
+    })).toBe(longStandalone)
+    expect(stripLeadingDuplicateChapterHeading({
+      chapterNumber: 1,
+      chapterTitle: 'Return',
+      content: longEnglishWords,
+    })).toBe(longEnglishWords)
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
   })
 })

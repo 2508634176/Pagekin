@@ -13,13 +13,16 @@ interface ParsedChapterPrefix {
 
 const FIRST_NON_BLANK_LINE = /^(?:[^\S\r\n]*\r?\n)*([^\r\n]*)/u
 const TRAILING_BLANK_LINES = /^\r?\n(?:[^\S\r\n]*\r?\n)*/u
-const ATX_HEADING = /^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?$/u
+const ATX_OPENING = /^#{1,6}[ \t]+/u
 const CHINESE_CHAPTER_PREFIX = /^第[ \t]*([0-9零〇一二两三四五六七八九十百千万]+)[ \t]*章(.*)$/u
 const ENGLISH_CHAPTER_PREFIX = /^chapter[ \t]+(.+)$/iu
 const CANONICAL_ROMAN = /^m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$/u
-const STANDALONE_TRAILING = /^[ \t]*[:\-–—]?[ \t]*$/u
+const STANDALONE_TRAILING = /^(?:[:\-–—]|——)?$/u
 const WHITESPACE_SEPARATOR = /^[ \t]+/u
-const PUNCTUATION_SEPARATOR = /^[ \t]*[:\-–—]+[ \t]*/u
+const PUNCTUATION_SEPARATOR = /^[:\-–—]+[ \t]*/u
+const MAX_ENGLISH_NUMBER_WORDS = 11
+const ENGLISH_WORD_SEPARATOR = /[ \t]+|-/yu
+const ENGLISH_WORD = /[a-z]+/iyu
 
 const CHINESE_DIGITS: Readonly<Record<string, number>> = {
   零: 0,
@@ -140,7 +143,7 @@ function parseChineseUnder10000(raw: string, allowLeadingZero: boolean): number 
     const unit = CHINESE_SECTION_UNITS[ch]
     if (unit === undefined || unit >= lastUnit) return null
     if (currentDigit === null) {
-      if (unit !== 10 || total !== 0) return null
+      if (unit !== 10 || (total !== 0 && !sawZero)) return null
       currentDigit = 1
     }
     total += currentDigit * unit
@@ -239,15 +242,20 @@ function parseEnglishWordPrefixes(tail: string): ParsedChapterPrefix[] {
   const candidates: ParsedChapterPrefix[] = []
   const words: string[] = []
   let position = 0
-  while (position < tail.length) {
-    const sepLength = position === 0 ? 0 : (/^(?:[ \t]+|-)/u.exec(tail.slice(position))?.[0].length ?? -1)
-    if (sepLength < 0) break
-    const wordStart = position + sepLength
-    const wordMatch = /^([a-z]+)/iu.exec(tail.slice(wordStart))
+  while (position < tail.length && words.length < MAX_ENGLISH_NUMBER_WORDS) {
+    let wordStart = position
+    if (position > 0) {
+      ENGLISH_WORD_SEPARATOR.lastIndex = position
+      const sepMatch = ENGLISH_WORD_SEPARATOR.exec(tail)
+      if (!sepMatch) break
+      wordStart = position + sepMatch[0].length
+    }
+    ENGLISH_WORD.lastIndex = wordStart
+    const wordMatch = ENGLISH_WORD.exec(tail)
     if (!wordMatch) break
-    const word = wordMatch[1]!.toLowerCase()
+    const word = wordMatch[0].toLowerCase()
     if (!ENGLISH_NUMBER_WORDS.has(word)) break
-    const wordEnd = wordStart + wordMatch[1]!.length
+    const wordEnd = wordStart + wordMatch[0].length
     const nextChar = tail[wordEnd]
     if (nextChar !== undefined && !/[ \t:\-–—]/u.test(nextChar)) break
     words.push(word)
@@ -294,19 +302,19 @@ function matchesDuplicateChapterPrefix(
   effectiveTitle: string,
 ): boolean {
   const { parsedNumber, afterPrefix } = parsed
-  if (STANDALONE_TRAILING.test(afterPrefix)) {
-    return parsedNumber === chapterNumber
+  const trimmedAfterPrefix = afterPrefix.trim()
+  if (parsedNumber === chapterNumber && STANDALONE_TRAILING.test(trimmedAfterPrefix)) {
+    return true
   }
   const expectedTitle = parsedNumber === chapterNumber ? normalizedTitle : effectiveTitle
   if (!expectedTitle) return false
   if (WHITESPACE_SEPARATOR.test(afterPrefix)) {
-    const afterWhitespace = afterPrefix.trim()
-    if (afterWhitespace && normalizeHeadingText(afterWhitespace) === expectedTitle) {
+    if (trimmedAfterPrefix && normalizeHeadingText(trimmedAfterPrefix) === expectedTitle) {
       return true
     }
   }
-  if (PUNCTUATION_SEPARATOR.test(afterPrefix)) {
-    const afterPunctuation = afterPrefix.replace(PUNCTUATION_SEPARATOR, '').trim()
+  if (PUNCTUATION_SEPARATOR.test(trimmedAfterPrefix)) {
+    const afterPunctuation = trimmedAfterPrefix.replace(PUNCTUATION_SEPARATOR, '').trim()
     if (afterPunctuation && normalizeHeadingText(afterPunctuation) === expectedTitle) {
       return true
     }
@@ -314,10 +322,26 @@ function matchesDuplicateChapterPrefix(
   return false
 }
 
+function stripClosingAtxHashes(body: string): string {
+  let hashStart = body.length
+  while (hashStart > 0 && body[hashStart - 1] === '#') {
+    hashStart -= 1
+  }
+  if (hashStart === body.length || hashStart === 0) return body
+  let spaceStart = hashStart
+  while (spaceStart > 0 && (body[spaceStart - 1] === ' ' || body[spaceStart - 1] === '\t')) {
+    spaceStart -= 1
+  }
+  if (spaceStart === hashStart || spaceStart === 0) return body
+  return body.slice(0, spaceStart)
+}
+
 function unwrapHeadingLine(rawLine: string): string {
   const trimmed = rawLine.replace(/^\uFEFF/u, '').normalize('NFKC').trim()
-  const atx = ATX_HEADING.exec(trimmed)
-  return atx ? atx[1]!.trim() : trimmed
+  const opening = ATX_OPENING.exec(trimmed)
+  if (!opening) return trimmed
+  const body = trimmed.slice(opening[0].length)
+  return stripClosingAtxHashes(body).trim()
 }
 
 export function stripLeadingDuplicateChapterHeading({
