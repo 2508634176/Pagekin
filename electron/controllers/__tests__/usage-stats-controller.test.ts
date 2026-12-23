@@ -304,3 +304,27 @@ it('不可用分支重复注册和释放也会先移除旧通道，不抛重复�
     vi.stubEnv('AI_NOVEL_USAGE_STATS_TEST_ENDPOINT', endpoint)
   }
 })
+
+it('只重新注册使用统计控制器后，既有兄弟通道事件仍会送到新控制器', async () => {
+  launch()
+  expect(await call('usage-stats:choose', true)).toEqual({ success: true })
+  await vi.waitFor(() => {
+    expect(bodies).toHaveLength(1)
+    expect(JSON.parse(fs.readFileSync(statePath, 'utf8'))).toMatchObject({ outbox: [] })
+  }, 10_000)
+
+  disposeUsageStats = registerUsageStatsController()
+
+  await call('llm:save-model', {
+    id: 'model-re-reg', name: 'Test Model', provider: 'custom', protocol: 'openai', modelName: 'test-model',
+    apiKey: 'sk-test', baseUrl: 'http://127.0.0.1:59999/v1', temperature: 0.7, maxTokens: 4096, purposes: ['generation'],
+  })
+
+  await vi.waitFor(async () => {
+    const view = await call<Extract<UsageStatsView, { sentNewcomerReports: unknown }>>('usage-stats:read')
+    expect(view.state).toBe('on')
+    expect(view.sentNewcomerReports).toContainEqual(expect.objectContaining({
+      fields: expect.objectContaining({ step: 'model_configured' }),
+    }))
+  }, 10_000)
+})

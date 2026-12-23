@@ -79,9 +79,7 @@ export function registerUsageStatsController(): () => void {
     sampleCustomization()
   }
 
-  const originalIpcHandle = ipcMain.handle
-  observeUsage(ipcMain, onEvent)
-  const observedIpcHandle = ipcMain.handle
+  const unobserveUsage = observeUsage(ipcMain, onEvent)
   const onBeforeClose = () => { quietly(sampleOpenWork) }
   const onBeforeQuit = () => { quietly(sampleOpenWork) }
   const onWindowFocus = () => { quietly(() => { service.opened(); sampleOpenWork() }) }
@@ -111,7 +109,7 @@ export function registerUsageStatsController(): () => void {
     disposed = true
     if (disposeActiveController === dispose) disposeActiveController = null
     removeUsageStatsHandlers()
-    if (ipcMain.handle === observedIpcHandle) ipcMain.handle = originalIpcHandle
+    unobserveUsage()
     unwatchDatabaseClose()
     app.off('before-quit', onBeforeQuit)
     app.off('browser-window-focus', onWindowFocus)
