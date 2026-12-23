@@ -12,6 +12,8 @@ export type WritingSkillCompatibilityReason =
   | 'tool-dependency'
   | 'content-too-large'
   | 'bundle-damaged'
+  | 'invalid-directory-name'
+  | 'language-mismatch'
 
 export interface WritingSkillMetadata {
   name: string
@@ -89,9 +91,50 @@ export interface InstalledWritingSkill {
 
 export const MAX_WRITING_SKILL_BYTES = 64 * 1024
 export const WRITING_SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+export const WRITING_SKILL_ID_PATTERN = /^(?:builtin|user|project):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 export const WRITING_SKILL_TEXT_EXTENSIONS = ['.md', '.markdown', '.txt'] as const
 export const MAX_WRITING_SKILL_BUNDLED_FILES = 16
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/
+
+export function isValidWritingSkillDirectoryName(name: string): boolean {
+  return WRITING_SKILL_NAME_PATTERN.test(name) && name !== '.' && name !== '..'
+}
+
+export function isValidWritingSkillId(skillId: string): boolean {
+  return WRITING_SKILL_ID_PATTERN.test(skillId)
+}
+
+export function parseWritingSkillId(skillId: string): { source: WritingSkillSource; name: string } | null {
+  if (!WRITING_SKILL_ID_PATTERN.test(skillId)) return null
+  const separator = skillId.indexOf(':')
+  const source = skillId.slice(0, separator) as WritingSkillSource
+  const name = skillId.slice(separator + 1)
+  if (!isValidWritingSkillDirectoryName(name)) return null
+  return { source, name }
+}
+
+export function writingSkillSupportsLanguage(
+  skillLanguage: WritingSkillLanguage,
+  writingLanguage: WritingLanguage,
+): boolean {
+  return skillLanguage === 'bilingual' || skillLanguage === writingLanguage
+}
+
+export type LegacyFrontmatterResolution<T> =
+  | { readonly status: 'matched'; readonly item: T }
+  | { readonly status: 'ambiguous'; readonly matches: readonly T[] }
+  | { readonly status: 'missing' }
+
+export function resolveUniqueLegacyFrontmatterMatch<T>(
+  candidates: readonly T[],
+  frontmatterNameOf: (candidate: T) => string,
+  targetName: string,
+): LegacyFrontmatterResolution<T> {
+  const matches = candidates.filter(candidate => frontmatterNameOf(candidate) === targetName)
+  if (matches.length === 1) return { status: 'matched', item: matches[0] }
+  if (matches.length > 1) return { status: 'ambiguous', matches }
+  return { status: 'missing' }
+}
 
 function unquote(value: string): string {
   const trimmed = value.trim()

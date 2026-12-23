@@ -12,6 +12,7 @@ import { authorOwned, failureCode, type WireFailure, type WireNote } from '../..
 import type { WritingLanguage } from '../../src/shared/writing-language'
 import {
   inspectWritingSkillMarkdown,
+  isValidWritingSkillDirectoryName,
   MAX_WRITING_SKILL_BYTES,
   parseGitHubWritingSkillUrl,
   WRITING_SKILL_NAME_PATTERN,
@@ -102,12 +103,31 @@ function validSender(event: SkillEvent): boolean {
 }
 
 function writingSkillDirectory(name: string): string {
-  if (!WRITING_SKILL_NAME_PATTERN.test(name) || name === '.' || name === '..') {
+  if (!isValidWritingSkillDirectoryName(name)) {
     throw new SkillRejected(wireNote('error.writingSkillNameInvalid'))
   }
   const root = path.join(VELA_HOME, 'skills')
   const candidate = path.resolve(root, name)
   if (!isContainedPath(root, candidate)) {
+    throw new Error(text('写作 Skill 目标超出应用目录', 'The writing skill target is outside the app directory', '執筆用Skillの対象がアプリのフォルダー外にあります。'))
+  }
+  return candidate
+}
+
+function uninstallSkillDirectory(name: string): string {
+  if (
+    typeof name !== 'string'
+    || !name
+    || name === '.'
+    || name === '..'
+    || /[\\/\0]/.test(name)
+    || path.basename(name) !== name
+  ) {
+    throw new SkillRejected(wireNote('error.writingSkillNameInvalid'))
+  }
+  const root = path.join(VELA_HOME, 'skills')
+  const candidate = path.resolve(root, name)
+  if (!isContainedPath(root, candidate) || candidate === path.resolve(root)) {
     throw new Error(text('写作 Skill 目标超出应用目录', 'The writing skill target is outside the app directory', '執筆用Skillの対象がアプリのフォルダー外にあります。'))
   }
   return candidate
@@ -294,11 +314,15 @@ async function fetchGitHubWritingSkill(sourceUrl: string): Promise<{
   const raw = await githubGet(resolvedUrl, 'text/plain', new SkillRejected(wireNote('error.writingSkillMarkdownNotFound')))
   if (Buffer.byteLength(raw, 'utf8') > MAX_WRITING_SKILL_BYTES) throw tooLarge()
   const inspected = inspectWritingSkillMarkdown(raw)
+  const validName = isValidWritingSkillDirectoryName(inspected.metadata.name)
+  const reasons = validName || inspected.reasons.includes('invalid-directory-name')
+    ? inspected.reasons
+    : [...inspected.reasons, 'invalid-directory-name' as const]
   const contentSha256 = createHash('sha256').update(raw, 'utf8').digest('hex')
   const publicInspection = {
     metadata: inspected.metadata,
-    compatible: inspected.compatible,
-    reasons: inspected.reasons,
+    compatible: inspected.compatible && validName,
+    reasons,
     suggestedStage: inspected.suggestedStage,
     utf8Bytes: inspected.utf8Bytes,
   }
@@ -529,7 +553,7 @@ export function registerAppDataController(): void {
 
   handle('skills:uninstall-user', async (_event, name: string) => {
     try {
-      const directory = writingSkillDirectory(name)
+      const directory = uninstallSkillDirectory(name)
       const skillsRoot = path.join(VELA_HOME, 'skills')
       if (!fs.existsSync(skillsRoot)) return { success: true }
       const canonicalRoot = ensureOwnedSkillsRoot()

@@ -9,11 +9,11 @@ import {
   projectSessionContextFromProject,
   sameProjectSessionContext,
 } from '../../shared/project-session-context'
-import { toolRegistry, type AgentExecutionContext, type AgentTool } from './tool-registry'
 import type { WritingLanguage } from '../../shared/writing-language'
 import {
   inspectInstalledWritingSkill,
   inspectWritingSkillMarkdown,
+  isValidWritingSkillDirectoryName,
   type InstalledWritingSkillBundle,
   type WritingSkillInspection,
   type WritingSkillSource,
@@ -34,6 +34,7 @@ export interface SkillMetadata {
 
 export interface LoadedSkill {
   metadata: SkillMetadata
+  directoryName: string
   content: string
   source: SkillSource
   baseDir: string
@@ -212,7 +213,6 @@ class SkillRegistryImpl {
         staged,
       ).catch((error: unknown) => {
         this.skills = staged
-        this.registerToToolRegistry()
         throw error
       })
       if (projectCount > 0) {
@@ -221,64 +221,8 @@ class SkillRegistryImpl {
     }
 
     this.skills = staged
-    this.registerToToolRegistry()
 
     console.log(`[Skills] 共加载 ${this.size} 个 Skill`)
-  }
-
-  private registerToToolRegistry(): void {
-    toolRegistry.unregisterBySource('skill')
-
-    for (const skill of this.listAll()) {
-      if (skill.source !== 'builtin') continue
-      const agentTool: AgentTool = {
-        name: `skill__${skill.metadata.name}`,
-        description: skill.metadata.description + (skill.metadata.whenToUse ? ` — ${skill.metadata.whenToUse}` : ''),
-        descriptionEn: skill.writingSkill.metadata.description,
-        source: 'skill',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            args: {
-              type: 'string',
-              description: skill.metadata.argumentHint ?? '可选的参数',
-              descriptionEn: 'Optional arguments',
-            },
-          },
-        },
-        requiresConfirmation: false,
-        isReadOnly: true,
-        userFacingName: skill.metadata.displayName ?? skill.metadata.name,
-        execute: async (toolArgs, context?: AgentExecutionContext) => {
-          if (
-            skill.projectSession
-            && !sameProjectSessionContext(skill.projectSession, context?.projectSession)
-          ) {
-            return {
-              success: false,
-              content: '',
-              error: '项目 Skill 的加载会话已失效，请重新加载当前项目 Skill',
-            }
-          }
-          const userArgs = (toolArgs.args as string) ?? ''
-          const writingLanguage = context?.writingLanguage ?? 'zh-CN'
-          let content = skill.localizedContent?.[writingLanguage] ?? skill.content
-          if (userArgs) {
-            content = content.replace(/\$\{args\}/g, userArgs)
-            content = content.replace(/\$1/g, userArgs)
-          }
-          content = content.replace(/\$\{SKILL_DIR\}/g, skill.baseDir)
-
-          return {
-            success: true,
-            content: `[Skill: ${writingLanguage === 'en-US'
-              ? (skill.writingSkill.metadata.displayName ?? skill.metadata.name)
-              : (skill.metadata.displayName ?? skill.metadata.name)}]\n\n${content}`,
-          }
-        },
-      }
-      toolRegistry.register(agentTool)
-    }
   }
 }
 
@@ -286,34 +230,47 @@ export const skillRegistry = new SkillRegistryImpl()
 
 export function parseSkillMd(
   raw: string,
-  fallbackName: string,
+  directoryName: string,
   source: SkillSource,
   baseDir: string,
   filePath: string,
   projectSession?: ProjectSessionContext,
   bundle: InstalledWritingSkillBundle = { status: 'none' },
 ): LoadedSkill | null {
-  const writingSkill = inspectInstalledWritingSkill(raw, bundle, fallbackName)
+  const rawWritingSkill = inspectInstalledWritingSkill(raw, bundle, directoryName)
+  const validDirectoryName = source === 'builtin' || isValidWritingSkillDirectoryName(directoryName)
+  const writingSkill: WritingSkillInspection = validDirectoryName
+    ? rawWritingSkill
+    : {
+        ...rawWritingSkill,
+        compatible: false,
+        reasons: rawWritingSkill.reasons.includes('invalid-directory-name')
+          ? rawWritingSkill.reasons
+          : [...rawWritingSkill.reasons, 'invalid-directory-name'],
+      }
   const inspectedName = writingSkill.metadata.name === 'unnamed-writing-skill'
-    ? fallbackName
+    ? directoryName
     : writingSkill.metadata.name
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(inspectedName)) return null
   const metadata: SkillMetadata = {
     name: inspectedName,
     displayName: writingSkill.metadata.displayName,
-    description: writingSkill.metadata.description || `Skill: ${fallbackName}`,
+    description: writingSkill.metadata.description || `Skill: ${directoryName}`,
     version: writingSkill.metadata.version,
     userInvocable: true,
   }
+  const skillId = validDirectoryName
+    ? `${source}:${directoryName}`
+    : `invalid:${source}:${encodeURIComponent(directoryName)}`
 
   return {
     metadata,
+    directoryName,
     content: writingSkill.content,
     source,
     baseDir,
     filePath,
     projectSession,
-    skillId: `${source}:${metadata.name}`,
+    skillId,
     writingSkill,
   }
 }
@@ -325,6 +282,7 @@ function registerBuiltinSkills(registry: Pick<SkillRegistryImpl, 'register'>): v
     const inspected = writingSkill ?? inspectWritingSkillMarkdown(`---\nname: ${metadata.name}\ndescription: ${metadata.description}\n---\n${content}`)
     registry.register({
       metadata,
+      directoryName: metadata.name,
       content,
       source: 'builtin',
       baseDir: '',

@@ -324,4 +324,28 @@ describe('writing skill settings', () => {
     await vi.waitFor(() => expect(drafting().disabled).toBe(false))
     expect(drafting().value).toBe('')
   })
+
+  it('uninstalls a user skill using its disk directory name when frontmatter name differs', async () => {
+    await act(async () => root?.unmount())
+    invoke.mockClear()
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'skills:list-user') return [{
+        name: 'legacy-dir',
+        baseDir: 'managed://skills/legacy-dir',
+        filePath: 'managed://skills/legacy-dir/SKILL.md',
+        content: '---\nname: frontmatter-alias\ndescription: Distinct alias\n---\nKeep prose concrete.',
+      }]
+      if (channel === 'skills:uninstall-user') return { success: true }
+      return ipcResult(channel)
+    })
+    root = createRoot(container!)
+    await act(async () => root?.render(<SkillSettings />))
+    await vi.waitFor(() => expect(container?.querySelector('button[aria-label="Uninstall frontmatter-alias"]')).not.toBeNull())
+
+    await act(async () => page.getByRole('button', { name: 'Uninstall frontmatter-alias' }).click())
+    await act(async () => page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click())
+
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('skills:uninstall-user', 'legacy-dir'))
+    expect(invoke).not.toHaveBeenCalledWith('skills:uninstall-user', 'frontmatter-alias')
+  })
 })
