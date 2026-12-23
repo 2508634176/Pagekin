@@ -1,14 +1,25 @@
 import { CANONICAL_PROJECT_DIRECTORY } from '../../shared/project-format'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
-import type { WritingLanguage } from '../../shared/writing-language'
 import {
+  projectSessionContextFromProject,
+  sameProjectSessionContext,
+} from '../../shared/project-session-context'
+import { resolveWritingLanguage, type WritingLanguage } from '../../shared/writing-language'
+import {
+  isValidWritingSkillDirectoryName,
+  isValidWritingSkillId,
+  parseWritingSkillId,
+  resolveUniqueLegacyFrontmatterMatch,
   WRITING_SKILL_STAGES,
+  writingSkillSupportsLanguage,
+  type WritingSkillCompatibilityReason,
   type WritingSkillSource,
   type WritingSkillStage,
 } from '../../shared/writing-skills'
 import { ipc } from '../ipc-client'
-import { skillRegistry } from './skill-registry'
+import { skillRegistry, type LoadedSkill } from './skill-registry'
 import { currentInterfaceLocale } from '../../stores/locale-store'
+import { useProjectStore } from '../../stores/project-store'
 import { workflowMainProcessError } from '../workflows/workflow-project-session'
 import { authorError, resultFailure } from '../../i18n/app-errors'
 import { authorOwned, note } from '../../shared/failure'
@@ -30,10 +41,110 @@ export interface FrozenWritingSkill {
 
 export type FrozenWritingSkillSnapshot = Readonly<Partial<Record<WritingSkillStage, FrozenWritingSkill>>>
 
+export type WritingSkillBindingEvaluation =
+  | {
+      readonly status: 'valid'
+      readonly boundId: string
+      readonly skill: LoadedSkill
+      readonly resolvedViaLegacyFrontmatter: boolean
+    }
+  | {
+      readonly status: 'missing'
+      readonly boundId: string
+    }
+  | {
+      readonly status: 'ambiguous'
+      readonly boundId: string
+      readonly candidates: readonly LoadedSkill[]
+    }
+  | {
+      readonly status: 'incompatible'
+      readonly boundId: string
+      readonly skill: LoadedSkill
+      readonly reasons: readonly WritingSkillCompatibilityReason[]
+      readonly resolvedViaLegacyFrontmatter: boolean
+    }
+
 const EMPTY_BINDINGS: WritingSkillBindingFile = { version: 1, bindings: {} }
 
 function bindingPath(projectPath: string): string {
   return `${projectPath.replace(/[\\/]$/, '')}/${CANONICAL_PROJECT_DIRECTORY}/writing-skills.json`
+}
+
+function resolveBindingWritingLanguage(
+  projectSession: ProjectSessionContext,
+  explicit?: WritingLanguage,
+): WritingLanguage | undefined {
+  if (explicit) return explicit
+  const currentProject = useProjectStore.getState().currentProject
+  if (!currentProject) return undefined
+  const currentSession = projectSessionContextFromProject(currentProject)
+  if (!sameProjectSessionContext(currentSession, projectSession)) return undefined
+  return resolveWritingLanguage(currentProject.novelConfig?.writingLanguage)
+}
+
+function languageMismatchError(
+  stage: WritingSkillStage,
+  skill: LoadedSkill,
+  writingLanguage: WritingLanguage,
+) {
+  const skillName = skill.metadata.displayName ?? skill.metadata.name
+  const detail = authorOwned(`${stage}: ${skillName} (${skill.writingSkill.metadata.language} -> ${writingLanguage})`)
+  return authorError(currentInterfaceLocale(), {
+    note: note(
+      'Skill 语言与作品不符（{detail}），请重选或清除。',
+      'Skill language mismatch ({detail}). Reselect or clear it.',
+      'スキルの言語が作品と不一致です（{detail}）。選び直すか解除してください。',
+      { detail },
+    ),
+  })
+}
+
+export function evaluateWritingSkillBinding(
+  skillId: string,
+  writingLanguage: WritingLanguage,
+  skills: readonly LoadedSkill[] = skillRegistry.listAll(),
+): WritingSkillBindingEvaluation {
+  const parsed = parseWritingSkillId(skillId)
+  if (!parsed) return { status: 'missing', boundId: skillId }
+
+  let skill = skills.find(candidate => candidate.skillId === skillId)
+  let resolvedViaLegacyFrontmatter = false
+  if (!skill) {
+    if (parsed.source === 'builtin') return { status: 'missing', boundId: skillId }
+    const candidates = skills.filter(
+      candidate => candidate.source === parsed.source && isValidWritingSkillDirectoryName(candidate.directoryName),
+    )
+    const legacy = resolveUniqueLegacyFrontmatterMatch(candidates, candidate => candidate.metadata.name, parsed.name)
+    if (legacy.status === 'ambiguous') {
+      return { status: 'ambiguous', boundId: skillId, candidates: legacy.matches }
+    }
+    if (legacy.status === 'missing') {
+      return { status: 'missing', boundId: skillId }
+    }
+    skill = legacy.item
+    resolvedViaLegacyFrontmatter = true
+  }
+
+  const reasons = new Set<WritingSkillCompatibilityReason>(skill.writingSkill.reasons)
+  if (!writingSkillSupportsLanguage(skill.writingSkill.metadata.language, writingLanguage)) {
+    reasons.add('language-mismatch')
+  }
+  if (!skill.writingSkill.compatible || reasons.size > 0) {
+    return {
+      status: 'incompatible',
+      boundId: skillId,
+      skill,
+      reasons: [...reasons],
+      resolvedViaLegacyFrontmatter,
+    }
+  }
+  return {
+    status: 'valid',
+    boundId: skillId,
+    skill,
+    resolvedViaLegacyFrontmatter,
+  }
 }
 
 function parseBindings(value: unknown): WritingSkillBindingFile {
@@ -48,10 +159,7 @@ function parseBindings(value: unknown): WritingSkillBindingFile {
   for (const stage of WRITING_SKILL_STAGES) {
     const skillId = (candidate.bindings as Record<string, unknown>)[stage]
     if (skillId === undefined) continue
-    if (
-      typeof skillId !== 'string'
-      || !/^(?:builtin|user|project):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(skillId)
-    ) {
+    if (typeof skillId !== 'string' || !isValidWritingSkillId(skillId)) {
       throw authorError(currentInterfaceLocale(), { note: note('写作 Skill 绑定无效：{stage}', 'Invalid writing Skill binding: {stage}', '{stage} の執筆スキルの割り当てが無効です。', { stage: authorOwned(stage) }) })
     }
     bindings[stage] = skillId
@@ -95,15 +203,24 @@ export async function loadWritingSkillBindings(
   }
 }
 
-function requireBoundSkill(skillId: string) {
-  const skill = skillRegistry.getById(skillId)
-  if (!skill) {
-    throw authorError(currentInterfaceLocale(), { note: note('写作 Skill 绑定目标不存在：{skillId}', 'The bound writing Skill is missing: {skillId}', '割り当てた執筆スキル「{skillId}」が見つかりません。', { skillId: authorOwned(skillId) }) })
+function requireBoundSkill(
+  stage: WritingSkillStage,
+  skillId: string,
+  writingLanguage: WritingLanguage,
+): LoadedSkill {
+  const evaluation = evaluateWritingSkillBinding(skillId, writingLanguage)
+  if (evaluation.status === 'valid') return evaluation.skill
+  if (evaluation.status === 'incompatible' && evaluation.reasons.includes('language-mismatch')) {
+    throw languageMismatchError(stage, evaluation.skill, writingLanguage)
   }
-  if (!skill.writingSkill.compatible) {
-    throw authorError(currentInterfaceLocale(), { note: note('写作 Skill 绑定目标不兼容：{skillId}', 'The bound writing Skill is incompatible with this book: {skillId}', '割り当てた執筆スキル「{skillId}」はこの作品では使えません。', { skillId: authorOwned(skillId) }) })
+  const ownedSkillId = authorOwned(skillId)
+  if (evaluation.status === 'missing') {
+    throw authorError(currentInterfaceLocale(), { note: note('写作 Skill 绑定目标不存在：{skillId}', 'The bound writing Skill is missing: {skillId}', '割り当てた執筆スキル「{skillId}」が見つかりません。', { skillId: ownedSkillId }) })
   }
-  return skill
+  if (evaluation.status === 'ambiguous') {
+    throw authorError(currentInterfaceLocale(), { note: note('写作 Skill 绑定目标存在重名歧义：{skillId}', 'The bound writing Skill matches multiple directories: {skillId}', '割り当てた執筆スキル「{skillId}」は複数のフォルダーに一致するため特定できません。', { skillId: ownedSkillId }) })
+  }
+  throw authorError(currentInterfaceLocale(), { note: note('写作 Skill 绑定目标不兼容：{skillId}', 'The bound writing Skill is incompatible with this book: {skillId}', '割り当てた執筆スキル「{skillId}」はこの作品では使えません。', { skillId: ownedSkillId }) })
 }
 
 export async function saveWritingSkillBinding(
@@ -112,15 +229,30 @@ export async function saveWritingSkillBinding(
   skillId: string | null,
   signal?: AbortSignal,
   markSideEffectStarted?: () => void,
+  writingLanguage?: WritingLanguage,
 ): Promise<void> {
   if (!WRITING_SKILL_STAGES.includes(stage)) throw new Error('Invalid writing skill stage')
   if (skillId !== null) {
-    const skill = skillRegistry.getById(skillId)
-    if (skill && !skill.writingSkill.compatible) {
-      throw new Error('Incompatible writing skills cannot be bound to a workflow stage')
-    }
-    if (!/^(?:builtin|user|project):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(skillId)) {
+    if (!isValidWritingSkillId(skillId)) {
       throw new Error('Invalid writing skill identifier')
+    }
+    const targetLanguage = resolveBindingWritingLanguage(projectSession, writingLanguage)
+    if (targetLanguage) {
+      const evaluation = evaluateWritingSkillBinding(skillId, targetLanguage)
+      if (evaluation.status === 'ambiguous') {
+        throw new Error('Ambiguous writing skill identifier cannot be bound to a workflow stage')
+      }
+      if (evaluation.status === 'incompatible') {
+        if (evaluation.reasons.includes('language-mismatch')) {
+          throw languageMismatchError(stage, evaluation.skill, targetLanguage)
+        }
+        throw new Error('Incompatible writing skills cannot be bound to a workflow stage')
+      }
+    } else {
+      const skill = skillRegistry.getById(skillId)
+      if (skill && !skill.writingSkill.compatible) {
+        throw new Error('Incompatible writing skills cannot be bound to a workflow stage')
+      }
     }
   }
   const current = await loadWritingSkillBindings(projectSession)
@@ -148,12 +280,12 @@ export async function freezeWritingSkill(
   writingLanguage: WritingLanguage,
 ): Promise<FrozenWritingSkill | null> {
   const { bindings } = await loadWritingSkillBindings(projectSession)
-  const skillId = bindings[stage]
-  if (!skillId) return null
-  const skill = requireBoundSkill(skillId)
+  const boundId = bindings[stage]
+  if (!boundId) return null
+  const skill = requireBoundSkill(stage, boundId, writingLanguage)
   const content = skill.localizedContent?.[writingLanguage] ?? skill.content
   return Object.freeze({
-    skillId,
+    skillId: skill.skillId,
     name: skill.metadata.displayName ?? skill.metadata.name,
     stage,
     source: skill.source,
@@ -172,12 +304,12 @@ export async function freezeWritingSkillsSnapshot(
   const { bindings } = await loadWritingSkillBindings(projectSession)
   const snapshot: Partial<Record<WritingSkillStage, FrozenWritingSkill>> = {}
   for (const stage of stages) {
-    const skillId = bindings[stage]
-    if (!skillId) continue
-    const skill = requireBoundSkill(skillId)
+    const boundId = bindings[stage]
+    if (!boundId) continue
+    const skill = requireBoundSkill(stage, boundId, writingLanguage)
     const content = skill.localizedContent?.[writingLanguage] ?? skill.content
     snapshot[stage] = Object.freeze({
-      skillId,
+      skillId: skill.skillId,
       name: skill.metadata.displayName ?? skill.metadata.name,
       stage,
       source: skill.source,

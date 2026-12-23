@@ -8,6 +8,7 @@ import {
   type LocalWritingSkillInspection,
   type LocalWritingSkillSourceKind,
   type RemoteWritingSkillInspection,
+  type WritingSkillCompatibilityReason,
   type WritingSkillStage,
 } from '../../shared/writing-skills'
 import type { LocalizedText } from '../../i18n/core'
@@ -48,7 +49,7 @@ const LOCAL_SOURCE_COPY: Record<LocalWritingSkillSourceKind, readonly [string, s
   file: ['本机文件', 'Local file', 'ローカルファイル'],
 }
 
-const REASON_COPY: Record<string, readonly [string, string, string]> = {
+const REASON_COPY: Record<WritingSkillCompatibilityReason, readonly [string, string, string]> = {
   'relative-reference': ['引用了未随 Skill 提供的文件', 'References files that are not included with the skill', 'Skill に含まれないファイルへの参照'],
   'script-dependency': ['依赖脚本', 'Requires scripts', 'スクリプトへの依存'],
   'hook-dependency': ['依赖 hook', 'Requires hooks', 'hook への依存'],
@@ -56,6 +57,8 @@ const REASON_COPY: Record<string, readonly [string, string, string]> = {
   'tool-dependency': ['依赖工具调用', 'Requires tool calls', 'ツール呼び出しへの依存'],
   'content-too-large': ['内容超过 64 KiB', 'Content exceeds 64 KiB', '64 KiBを超える内容'],
   'bundle-damaged': ['安装的附带文件缺失或已被改动，请卸载后重新导入', 'Installed reference files are missing or changed; uninstall and import the skill again', 'インストールした付属ファイルが見つからないか、変更されています。アンインストールしてから再度インポートしてください。'],
+  'invalid-directory-name': ['目录名包含不支持的字符，仅支持字母、数字、点、下划线和连字符', 'Directory name contains unsupported characters; use only letters, digits, dots, underscores, and hyphens', 'フォルダー名に使用できない文字が含まれています。英数字、ドット、アンダースコア、ハイフンのみ使用できます'],
+  'language-mismatch': ['目标语言与当前作品写作语言不匹配', 'Skill target language does not match the current book writing language', 'スキルの対象言語が現在の作品の執筆言語と一致しません'],
 }
 
 const BUILTIN_SKILL_COPY: Record<string, { name: readonly [string, string]; description: readonly [string, string] }> = {
@@ -335,7 +338,7 @@ export default function SkillSettings() {
           if (current[stage] === skill.skillId) await saveWritingSkillBinding(projectSession, stage, null)
         }
       }
-      const result = await ipc.invoke('skills:uninstall-user', skill.metadata.name)
+      const result = await ipc.invoke('skills:uninstall-user', skill.directoryName)
       if (!result.success) throw authorError(currentInterfaceLocale(), titledFallback(note('Skill 卸载失败', 'Skill uninstall failed.', 'Skill をアンインストールできませんでした。'), resultFailure(result)))
       await reload()
     } catch (cause) {

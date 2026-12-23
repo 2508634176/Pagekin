@@ -247,4 +247,40 @@ describe('writing skill project bindings', () => {
       })
     await expect(bindingsModule.freezeWritingSkillsSnapshot(session, bookLanguage, ['drafting'])).rejects.toThrow()
   })
+
+  it.each([
+    ['zh-CN', 'zh-CN'],
+    ['en-US', 'en-US'],
+    ['bilingual', 'zh-CN'],
+    ['bilingual', 'en-US'],
+  ] as const)('allows saving and freezing a %s skill for a %s book', async (skillLanguage, bookLanguage) => {
+    invoke.mockResolvedValue([{
+      name: 'matching-skill',
+      baseDir: 'managed://skills/matching-skill',
+      filePath: 'managed://skills/matching-skill/SKILL.md',
+      content: `---\nname: matching-skill\ndescription: Matching\nlanguage: ${skillLanguage}\nstage: drafting\n---\nKeep prose grounded.`,
+    }])
+    const { skillRegistry } = await import('../skill-registry')
+    const { evaluateWritingSkillBinding, saveWritingSkillBinding, freezeWritingSkillsSnapshot } = await import('../writing-skill-bindings')
+    await skillRegistry.loadAll()
+
+    expect(evaluateWritingSkillBinding('user:matching-skill', bookLanguage)).toMatchObject({
+      status: 'valid',
+      boundId: 'user:matching-skill',
+    })
+
+    invokeWithProjectSession
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce({ success: true })
+    await expect(saveWritingSkillBinding(session, 'drafting', 'user:matching-skill', undefined, undefined, bookLanguage)).resolves.toBeUndefined()
+
+    invokeWithProjectSession
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce({
+        success: true,
+        content: JSON.stringify({ version: 1, bindings: { drafting: 'user:matching-skill' } }),
+      })
+    const snapshot = await freezeWritingSkillsSnapshot(session, bookLanguage, ['drafting'])
+    expect(snapshot.drafting?.skillId).toBe('user:matching-skill')
+  })
 })

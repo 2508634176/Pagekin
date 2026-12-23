@@ -1,8 +1,6 @@
-import { createHash } from 'node:crypto'
 import { getBuiltinWritingSkills, readBuiltinWritingSkill } from '../../../shared/builtin-writing-skills'
 import { inspectWritingSkillMarkdown } from '../../../shared/writing-skills'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { shown } from '../../../i18n/__tests__/shown-locale'
 
 const invoke = vi.fn()
 
@@ -99,7 +97,7 @@ describe('writing skill registry identity and tool exposure', () => {
     expect(skillRegistry.getById('builtin:long-form-continuity')).toBeDefined()
   })
 
-  it('keeps same-named skills by stable id and does not expose external skills as legacy tools', async () => {
+  it('keeps same-named builtin and user skills separate by scoped directory id', async () => {
     invoke.mockResolvedValue([
       {
         name: 'writing-coach',
@@ -116,39 +114,11 @@ describe('writing skill registry identity and tool exposure', () => {
     ])
 
     const { skillRegistry } = await import('../skill-registry')
-    const { toolRegistry } = await import('../tool-registry')
     await skillRegistry.loadAll()
 
     expect(skillRegistry.getById('builtin:writing-coach')?.source).toBe('builtin')
     expect(skillRegistry.getById('user:writing-coach')?.source).toBe('user')
-    expect(toolRegistry.get('skill__scene-craft')).toBeUndefined()
-  })
-
-  it('keeps every real built-in Skill in the English tool catalog and execution without Chinese copy', async () => {
-    invoke.mockResolvedValue([])
-    const { skillRegistry } = await import('../skill-registry')
-    const { toolRegistry } = await import('../tool-registry')
-    await skillRegistry.loadAll()
-
-    const builtins = skillRegistry.listBySource('builtin')
-    const prompt = toolRegistry.generateToolPrompt('en-US', tool => tool.source === 'skill')
-
-    expect(builtins.length).toBeGreaterThan(2)
-    expect(prompt).toContain('Reviews a chapter for plot logic')
-    for (const skill of builtins) {
-      const tool = toolRegistry.get(`skill__${skill.metadata.name}`)
-      expect(prompt).toContain(`skill__${skill.metadata.name}`)
-      expect(tool, skill.metadata.name).toBeDefined()
-      const result = await tool!.execute({ args: 'Chapter 1' }, {
-        projectSession: null,
-        selectedModelId: 'model-a',
-        uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'),
-        writingLanguage: 'en-US',
-      })
-      expect(`${result.content}\n${result.error ?? ''}`, skill.metadata.name)
-        .not.toMatch(/[\u3400-\u9fff]/u)
-    }
-    expect(prompt).not.toMatch(/[\u3400-\u9fff]/u)
+    expect(skillRegistry.getById('user:scene-craft')?.source).toBe('user')
   })
 
   it('uses directory names as unique external skill ids even when frontmatter names differ or collide', async () => {

@@ -22,7 +22,7 @@
 
 ## 仍然成立的部分
 
-ADR-0008 中主进程对旧助手数据的约束继续成立，见下一节。`skill-registry` 与它引用的 `tool-registry` 仍被设置页的写作技能使用，保留。
+ADR-0008 中主进程对旧助手数据的约束继续成立，见下一节。`skill-registry` 仍被设置页与工作流的写作技能使用，保留；原本仅被 `skill-registry` 桥接写入、已无任何生产消费方的 `tool-registry.ts` 及其测试 `tool-artifact-contract.test.ts` 已于 2026-12-23（#1414）删除。
 
 ## 2026-12-05 追加：删除面板留下的无调用方代码（#983）
 

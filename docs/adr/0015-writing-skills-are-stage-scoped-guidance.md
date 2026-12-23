@@ -64,7 +64,9 @@
 
 ### `electron/services/generation-source-binding.ts`
 
-- 内置 Skill 由可信纯读取器选择，外部导入继续走更严格的准入。（原文：Bundled skills are an existing product capability, selected through the trusted pure getter. External imports retain their stricter gate.）
+- 内置 Skill 与外部导入走同一条写作 Skill 兼容性与语言门禁（2026-12-23，#1414/#1417/#1418 修订，移除 `scope !== 'builtin'` 免检特权）；所有 7 个内置 Skill 的中英文正文均为自包含纯阶段指导，不依赖任何工具调用。
+- 外部写作 Skill（`user` 与 `project`）统一以磁盘目录名作为唯一稳定主键（`user:<directoryName>` / `project:<directoryName>`），不再以 `frontmatter.name` 命名绑定键；对旧 `writing-skills.json` 按 `frontmatter.name` 存下的绑定，仅当当前作用域内存在唯一合法目录匹配该 `frontmatter.name` 时兼容解析，存在重名歧义或无匹配时保持失效态拒绝执行。
+- 目标语言兼容性（`bilingual` 或与作品 `writingLanguage` 一致）在 `evaluateWritingSkillBinding`、保存绑定、冻结快照与主进程源绑定四处共用同一判定函数，异语言绑定在保存与冻结阶段前置拒绝。
 
 ### `electron/services/writing-skill-package.ts`
 

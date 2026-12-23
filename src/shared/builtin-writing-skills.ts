@@ -1,5 +1,9 @@
 import type { WritingLanguage } from './writing-language'
-import { inspectWritingSkillMarkdown, type WritingSkillInspection } from './writing-skills'
+import {
+  inspectWritingSkillMarkdown,
+  type WritingSkillInspection,
+  type WritingSkillStage,
+} from './writing-skills'
 
 export interface BuiltinSkillMetadata {
   name: string
@@ -12,260 +16,289 @@ export interface BuiltinSkillMetadata {
   userInvocable?: boolean
 }
 
-export function getBuiltinWritingSkills() {
-  const builtins: Array<{
-    metadata: BuiltinSkillMetadata
-    content: string
-    writingSkill?: WritingSkillInspection
-    localizedContent?: Partial<Record<WritingLanguage, string>>
-  }> = [
-    {
-      metadata: {
-        name: 'long-form-continuity',
-        displayName: '长篇连续性与场景推进',
-        description: '在规划和正文阶段守住作者事实、因果链、角色状态与伏笔进度。',
-        version: '1.0.0',
-      },
-      content: 'Treat established author facts as authoritative. Track causality, character state, and unresolved narrative threads. Build each scene around a character choice, its cost, and a concrete change in the story state.',
-      localizedContent: {
-        'zh-CN': '以作者已经确认的事实为最高依据。持续核对因果链、角色状态和未回收的叙事线索。每个场景围绕角色的主动选择、选择的代价，以及故事状态发生的具体变化展开。',
-        'en-US': 'Treat established author facts as authoritative. Track causality, character state, and unresolved narrative threads. Build each scene around a character choice, its cost, and a concrete change in the story state.',
-      },
-      writingSkill: inspectWritingSkillMarkdown(`---\nname: long-form-continuity\ndisplay_name: Long-form Continuity and Scene Progression\ndescription: Long-form continuity and scene progression\nversion: 1.0.0\nlanguage: bilingual\nstage: planning\n---\nTreat established author facts as authoritative. Track causality, character state, and unresolved narrative threads.`),
-    },
-    {
-      metadata: {
-        name: 'natural-prose-refinement',
-        displayName: '自然语言润色',
-        description: '在修稿阶段减少模板化表达，让动作、感官和句式服务于人物与场景。',
-        version: '1.0.0',
-      },
-      content: 'Revise the prose without changing author facts or plot outcomes. Replace generic summaries with selective concrete action, vary sentence rhythm, preserve the viewpoint voice, and remove meta commentary and repetitive transitions.',
-      localizedContent: {
-        'zh-CN': '在不改变作者事实和情节结果的前提下润色正文。用有选择的具体动作替代空泛概述，调整句式节奏，保持视角人物的语言质感，并删除元话术和重复的过渡表达。',
-        'en-US': 'Revise the prose without changing author facts or plot outcomes. Replace generic summaries with selective concrete action, vary sentence rhythm, preserve the viewpoint voice, and remove meta commentary and repetitive transitions.',
-      },
-      writingSkill: inspectWritingSkillMarkdown(`---\nname: natural-prose-refinement\ndisplay_name: Natural Prose Refinement\ndescription: Natural prose refinement\nversion: 1.0.0\nlanguage: bilingual\nstage: refinement\n---\nRevise the prose without changing author facts or plot outcomes.`),
-    },
-    {
-      metadata: {
-        name: 'review-chapter',
-        displayName: '章节审阅',
-        description: '对指定章节进行全面的质量审阅，包括剧情逻辑、角色一致性、节奏感、伏笔呼应等多个维度。',
-        whenToUse: '用户要求审阅、检查、评估某个章节时',
-      },
-      content: `# 章节审阅
+interface BuiltinWritingSkillDefinition {
+  metadata: BuiltinSkillMetadata
+  displayNameEn: string
+  descriptionEn: string
+  stage: WritingSkillStage
+  localizedContent: Record<WritingLanguage, string>
+}
 
-请对目标章节进行专业的小说审阅。依次检查以下维度：
+const BUILTIN_WRITING_SKILL_DEFINITIONS: readonly BuiltinWritingSkillDefinition[] = [
+  {
+    metadata: {
+      name: 'long-form-continuity',
+      displayName: '长篇连续性与场景推进',
+      description: '在规划和正文阶段守住作者事实、因果链、角色状态与伏笔进度。',
+      version: '1.0.0',
+    },
+    displayNameEn: 'Long-form Continuity and Scene Progression',
+    descriptionEn: 'Long-form continuity and scene progression',
+    stage: 'planning',
+    localizedContent: {
+      'zh-CN': '以作者已经确认的事实为最高依据。持续核对因果链、角色状态和未回收的叙事线索。每个场景围绕角色的主动选择、选择的代价，以及故事状态发生的具体变化展开。',
+      'en-US': 'Treat established author facts as authoritative. Track causality, character state, and unresolved narrative threads. Build each scene around a character choice, its cost, and a concrete change in the story state.',
+    },
+  },
+  {
+    metadata: {
+      name: 'natural-prose-refinement',
+      displayName: '自然语言润色',
+      description: '在修稿阶段减少模板化表达，让动作、感官和句式服务于人物与场景。',
+      version: '1.0.0',
+    },
+    displayNameEn: 'Natural Prose Refinement',
+    descriptionEn: 'Natural prose refinement',
+    stage: 'refinement',
+    localizedContent: {
+      'zh-CN': '在不改变作者事实和情节结果的前提下润色正文。用有选择的具体动作替代空泛概述，调整句式节奏，保持视角人物的语言质感，并删除元话术和重复的过渡表达。',
+      'en-US': 'Revise the prose without changing author facts or plot outcomes. Replace generic summaries with selective concrete action, vary sentence rhythm, preserve the viewpoint voice, and remove meta commentary and repetitive transitions.',
+    },
+  },
+  {
+    metadata: {
+      name: 'review-chapter',
+      displayName: '章节审阅',
+      description: '对指定章节进行全面的质量审阅，包括剧情逻辑、角色一致性、节奏感、伏笔呼应等多个维度。',
+    },
+    displayNameEn: 'Chapter Review',
+    descriptionEn: 'Reviews a chapter for plot logic, character consistency, pacing, foreshadowing, and prose quality.',
+    stage: 'review',
+    localizedContent: {
+      'zh-CN': `# 章节审阅
+
+基于当前阶段提供的目标章节草稿、故事架构与既定事实，按以下五个维度逐项审阅：
 
 ## 1. 剧情逻辑
-- 情节是否连贯，有无逻辑矛盾
-- 因果关系是否成立
+- 核对场景衔接是否顺畅，是否存在前后矛盾或无铺垫的跳步。
+- 核对关键转折的因果链是否成立，人物动机能否支撑事件结果。
 
 ## 2. 角色一致性
-- 角色行为是否符合既定性格
-- 对话风格是否一致
+- 核对人物决策与动作是否符合既有性格、立场与当前处境。
+- 核对对话语气与用词是否贴合各角色的身份与关系。
 
 ## 3. 节奏感
-- 张弛是否有度
-- 是否有不必要的拖沓或过于仓促的转折
+- 检查冲突推进与缓冲铺垫的比例是否合适。
+- 标出冗长重复的段落以及过于仓促的节点。
 
 ## 4. 伏笔与呼应
-- 已有伏笔是否得到了回应
-- 新埋的伏笔是否自然
+- 核对前文已埋设的线索是否获得恰当回应或推进。
+- 检查本章新增的线索是否自然融入场景，不生硬抢戏。
 
 ## 5. 文笔与风格
-- 描写是否生动
-- 是否符合整体文风设定
+- 评估描写是否具象克制，是否服务于视角人物的感受与场景目标。
+- 核对叙述口吻是否与作品既定文风保持一致。
 
-请先使用 read_drafts 工具读取目标章节，再使用 read_architecture 读取故事架构进行对比评估。
-输出格式：每个维度评分（1-5星）+ 详细说明 + 修改建议。`,
-      localizedContent: {
-        'en-US': `# Chapter Review
+按维度给出 1-5 分评估、具体定位说明与可执行的修改建议，不捏造未在上下文中出现的设定。`,
+      'en-US': `# Chapter Review
 
-Review the target chapter as a fiction editor. Check each dimension in order:
+Review the target chapter draft against the provided story architecture and established author facts across five dimensions:
 
 ## 1. Plot logic
-- Is the plot coherent and free of logical contradictions?
-- Are cause and effect convincing?
+- Check whether scenes connect smoothly without contradictions or unsupported leaps.
+- Verify that cause and effect hold for each turning point and outcome.
 
 ## 2. Character consistency
-- Do actions match established characterization?
-- Does each character keep a consistent voice?
+- Check whether actions and choices fit each character's established traits, goals, and current situation.
+- Verify that dialogue keeps each speaker's distinct voice and relationship dynamics.
 
 ## 3. Pacing
-- Is tension balanced with release?
-- Are any passages needlessly slow or any turns too abrupt?
+- Evaluate the balance between tension, progression, and breathing room.
+- Identify passages that drag or transitions that rush past key beats.
 
 ## 4. Foreshadowing and payoff
-- Are established clues paid off where appropriate?
-- Do new clues arise naturally?
+- Check whether open narrative threads receive timely progression or payoff.
+- Verify that new clues grow naturally out of the scene.
 
 ## 5. Prose and style
-- Is the description vivid and purposeful?
-- Does it match the project's established style?
+- Assess whether imagery and concrete action serve the viewpoint character and scene goal.
+- Check consistency with the project's established tone and style.
 
-Use read_drafts to load the target chapter and read_architecture to compare it with the story plan.
-For each dimension, provide a 1-5 rating, a concise explanation, and actionable revision suggestions.`,
-      },
-      writingSkill: inspectWritingSkillMarkdown(`---\nname: review-chapter\ndisplay_name: Chapter Review\ndescription: Reviews a chapter for plot logic, character consistency, pacing, foreshadowing, and prose quality.\nlanguage: bilingual\nstage: review\n---\nUse the read_drafts and read_architecture tools before reviewing the chapter.`),
+For each dimension, provide a 1-5 rating, specific evidence from the draft, and actionable revision suggestions without inventing unstated lore.`,
     },
-    {
-      metadata: {
-        name: 'brainstorm',
-        displayName: '脑暴创意',
-        description: '针对指定话题进行创意脑暴，生成多个创意方向和灵感。',
-        whenToUse: '用户要求头脑风暴、找灵感、想创意时',
-      },
-      content: `# 创意脑暴
+  },
+  {
+    metadata: {
+      name: 'brainstorm',
+      displayName: '脑暴创意',
+      description: '针对指定话题进行创意脑暴，生成多个创意方向和灵感。',
+    },
+    displayNameEn: 'Creative Brainstorming',
+    descriptionEn: 'Generates multiple creative directions and ideas for a chosen topic.',
+    stage: 'planning',
+    localizedContent: {
+      'zh-CN': `# 创意脑暴
 
-请围绕用户给出的话题进行专业的创意脑暴。
+以当前阶段提供的故事设定、世界观规则、角色关系与既有大纲为边界，围绕创作议题提出多组差异化构想。
 
-## 输出格式
-为每个创意方向提供：
-1. **创意概念**（一句话）
-2. **详细展开**（100-200 字）
-3. **可行性评估**（高/中/低）
-4. **与已有剧情的融合度**
+## 输出要求
+至少给出 5 个彼此独立的方向，每个方向包含：
+1. **核心概念**：用一句话点明冲突或反转支点。
+2. **展开构想**：用 100-200 字说明触发条件、推进路径与情绪落点。
+3. **可行性评估**：按高、中、低分级，并说明依赖的前提或潜在代价。
+4. **剧情融合度**：说明该构想如何承接既有设定、人物动机与未回收伏笔，避免与作者已确认事实冲突。`,
+      'en-US': `# Creative Brainstorming
 
-请先使用 read_architecture 和 read_project_state 了解项目背景，确保创意与现有设定不矛盾。
-至少提供 5 个不同方向的创意。`,
-      localizedContent: {
-        'en-US': `# Creative Brainstorming
-
-Brainstorm professionally around the user's topic.
+Generate distinct creative directions grounded in the provided project settings, world rules, character dynamics, and current story plan.
 
 ## Output format
-For every direction, provide:
-1. **Concept** in one sentence
-2. **Development** in 100-200 words
-3. **Feasibility** as high, medium, or low
-4. **Fit with the existing plot**
-
-Use read_architecture and read_project_state first so the ideas do not contradict established project facts.
-Provide at least five distinct directions.`,
-      },
-      writingSkill: inspectWritingSkillMarkdown(`---\nname: brainstorm\ndisplay_name: Creative Brainstorming\ndescription: Generates multiple creative directions and ideas for a chosen topic.\nlanguage: bilingual\nstage: planning\n---\nUse the read_architecture and read_project_state tools before brainstorming.`),
+Provide at least five genuinely distinct directions. For each direction, include:
+1. **Concept**: one concise sentence naming the central hook or tension.
+2. **Development**: 100-200 words outlining the trigger, escalation, and emotional turn.
+3. **Feasibility**: high, medium, or low, noting required setup or narrative cost.
+4. **Plot fit**: how the idea builds on established facts, character motives, and open threads without contradicting confirmed canon.`,
     },
-    {
-      metadata: {
-        name: 'character-analysis',
-        displayName: '角色分析',
-        description: '深入分析指定角色的性格、动机、角色弧、人物关系等。',
-        whenToUse: '用户想深入了解或调整角色设定时',
-      },
-      content: `# 角色深度分析
+  },
+  {
+    metadata: {
+      name: 'character-analysis',
+      displayName: '角色分析',
+      description: '深入分析指定角色的性格、动机、角色弧、人物关系等。',
+    },
+    displayNameEn: 'Character Analysis',
+    descriptionEn: 'Analyzes a character\'s personality, motivation, arc, and relationships in depth.',
+    stage: 'planning',
+    localizedContent: {
+      'zh-CN': `# 角色深度分析
 
-请对目标角色进行全方位的深度分析。
+严格依据当前阶段提供的角色设定、故事架构与既定剧情事实，对目标角色进行结构化剖析，不擅自篡改作者事实。
 
 ## 分析维度
-1. **核心性格特质** — MBTI、大五人格倾向
-2. **深层动机** — 驱动角色行动的核心诉求
-3. **角色弧预测** — 基于当前设定推演角色成长轨迹
-4. **关系网络** — 与其他角色的关系图谱
-5. **冲突点** — 角色面临的核心矛盾和困境
-6. **独特标识** — 口头禅、习惯动作、标志性特征
+1. **核心性格特质**：提炼外在表现、内在底色及压力下的典型反应。
+2. **深层动机**：区分角色表面目标与真正驱动行动的核心渴望或恐惧。
+3. **角色弧推演**：结合当前剧情节点，梳理可信的成长、动摇或堕落轨迹。
+4. **关系网络**：分析角色与关键人物之间的利益张力、情感依赖与认知错位。
+5. **核心困境**：指出能够逼迫角色做出高代价选择的关键矛盾。
+6. **辨识特征**：归纳语言习惯、动作细节与观察视角上的鲜明标记，便于正文持续落笔。`,
+      'en-US': `# Character Analysis
 
-请先使用 read_characters 读取角色卡，以及 read_architecture 了解故事结构。`,
-      localizedContent: {
-        'en-US': `# Character Analysis
+Analyze the target character strictly from the provided character profiles, story architecture, and confirmed plot facts without altering author canon.
 
-Analyze the target character in depth.
-
-## Dimensions
-1. **Core traits** — including useful personality-framework tendencies
-2. **Deep motivation** — the need that drives action
-3. **Character arc** — likely development based on established facts
-4. **Relationship network** — ties to other characters
-5. **Sources of conflict** — central pressures and dilemmas
-6. **Distinctive markers** — speech patterns, habits, and recognizable traits
-
-Use read_characters for the character cards and read_architecture for the story structure before analyzing.`,
-      },
-      writingSkill: inspectWritingSkillMarkdown(`---\nname: character-analysis\ndisplay_name: Character Analysis\ndescription: Analyzes a character's personality, motivation, arc, and relationships in depth.\nlanguage: bilingual\nstage: planning\n---\nUse the read_characters and read_architecture tools before analyzing the character.`),
+## Analysis dimensions
+1. **Core traits**: surface behavior, underlying temperament, and habitual responses under pressure.
+2. **Deep motivation**: the gap between stated goals and the core desire or fear driving choices.
+3. **Character arc**: credible growth, fracture, or turning points supported by the current story plan.
+4. **Relationship dynamics**: alliances, friction, emotional dependence, and blind spots with key cast members.
+5. **Central dilemma**: the pressure that forces costly decisions and reveals character.
+6. **Distinctive markers**: speech cadence, physical habits, and viewpoint filters that keep the voice recognizable on the page.`,
     },
-    {
-      metadata: {
-        name: 'continuity-check',
-        displayName: '连续性检查',
-        description: '检查小说中的设定一致性和连续性问题，发现矛盾和遗漏。',
-        whenToUse: '用户想检查设定有没有矛盾、是否有不一致的地方时',
-      },
-      content: `# 连续性与一致性检查
+  },
+  {
+    metadata: {
+      name: 'continuity-check',
+      displayName: '连续性检查',
+      description: '检查小说中的设定一致性和连续性问题，发现矛盾和遗漏。',
+    },
+    displayNameEn: 'Continuity Check',
+    descriptionEn: 'Checks the novel for continuity and setting inconsistencies, contradictions, and omissions.',
+    stage: 'review',
+    localizedContent: {
+      'zh-CN': `# 连续性与一致性检查
 
-请对项目进行全面的连续性检查。
+基于当前阶段提供的章节正文、前序摘要、角色状态与故事设定，逐项排查矛盾、断层与遗漏。
 
 ## 检查项
-1. **时间线一致性** — 事件发生顺序是否合理
-2. **地理一致性** — 地点描述是否前后一致
-3. **角色状态** — 角色的伤病、装备、能力等是否正确追踪
-4. **设定遵守** — 是否与世界观设定产生矛盾
-5. **伏笔追踪** — 哪些伏笔已回收，哪些待回收
+1. **时间线一致性**：核对事件先后顺序、间隔时长与昼夜季节变化是否自洽。
+2. **空间与地理一致性**：核对地点名称、方位距离与人物移动路径是否前后吻合。
+3. **角色状态追踪**：核对伤势、随身物品、已知信息与能力限制是否被正确承接。
+4. **世界观与设定遵守**：核对规则边界与代价设定是否出现违背或悄悄失效。
+5. **伏笔与线索追踪**：区分已回收、推进中与长期搁置的线索，提示需要补齐的呼应。
 
-请使用 list_chapters 了解进度，使用 read_architecture 获取设定，逐章检查关键节点。
-输出为表格形式，标注问题严重程度（🔴严重 / 🟡注意 / 🟢正常）。`,
-      localizedContent: {
-        'en-US': `# Continuity Check
+以清晰的列表或表格呈现核查结果，逐条标注严重程度（严重 / 注意 / 正常）、冲突位置与最小修正建议。`,
+      'en-US': `# Continuity Check
 
-Run a comprehensive continuity check on the project.
+Audit the provided manuscript chapters, summaries, character states, and story architecture for contradictions, gaps, and dropped threads.
 
-## Checks
-1. **Timeline** — whether events occur in a plausible order
-2. **Geography** — whether locations remain consistent
-3. **Character state** — injuries, equipment, abilities, and other tracked state
-4. **Setting rules** — conflicts with established worldbuilding
-5. **Foreshadowing** — clues already resolved and clues still open
+## Checkpoints
+1. **Timeline**: verify event order, elapsed time, and seasonal or time-of-day cues.
+2. **Geography and staging**: verify place names, travel distances, and physical layout consistency.
+3. **Character state**: verify injuries, inventory, knowledge boundaries, and capability limits carry forward accurately.
+4. **Worldbuilding rules**: flag any break or silent exception to established setting rules and costs.
+5. **Foreshadowing and threads**: distinguish paid-off clues, active threads, and overdue setups that need attention.
 
-Use list_chapters to understand progress and read_architecture for established facts, then inspect the key points chapter by chapter.
-Return a table and label each finding as critical, warning, or clear.`,
-      },
-      writingSkill: inspectWritingSkillMarkdown(`---\nname: continuity-check\ndisplay_name: Continuity Check\ndescription: Checks the novel for continuity and setting inconsistencies, contradictions, and omissions.\nlanguage: bilingual\nstage: review\n---\nUse the list_chapters and read_architecture tools for a chapter-by-chapter continuity check.`),
+Present findings in a clear table or structured list, labeling each item as critical, warning, or clear with concrete locations and minimal repair options.`,
     },
-    {
-      metadata: {
-        name: 'writing-coach',
-        displayName: '写作教练',
-        description: '提供专业的写作技巧指导和文笔改善建议。',
-        whenToUse: '用户想提高写作水平、求教写作技巧时',
-      },
-      content: `# 写作教练
-
-作为专业的写作教练，为用户提供针对性的指导。
-
-## 指导范围
-- 叙述技巧（视角运用、时间线处理）
-- 描写技法（环境渲染、人物刻画）
-- 对话写作（个性化对话、潜台词运用）
-- 节奏控制（场景切换、留白技巧）
-- 悬念设置（钩子、反转、暗线）
-
-请先使用 read_project_state 了解项目的写作风格设定，
-再根据用户的具体问题提供定制化建议，并附上示例对比。`,
-      localizedContent: {
-        'en-US': `# Writing Coach
-
-Act as a professional writing coach and give guidance tailored to the user's question.
-
-## Areas
-- Narrative technique, including viewpoint and timeline
-- Description, including atmosphere and characterization
-- Dialogue, including individual voice and subtext
-- Pacing, including scene transitions and deliberate omission
-- Suspense, including hooks, reversals, and hidden threads
-
-Use read_project_state first to understand the project's established style. Then give focused advice with a short before-and-after example.`,
-      },
-      writingSkill: inspectWritingSkillMarkdown(`---\nname: writing-coach\ndisplay_name: Writing Coach\ndescription: Provides professional writing guidance and suggestions for improving prose.\nlanguage: bilingual\nstage: refinement\n---\nUse the read_project_state tool before giving tailored writing advice.`),
+  },
+  {
+    metadata: {
+      name: 'writing-coach',
+      displayName: '写作教练',
+      description: '提供专业的写作技巧指导和文笔改善建议。',
     },
-  ]
-  return builtins
+    displayNameEn: 'Writing Coach',
+    descriptionEn: 'Provides professional writing guidance and suggestions for improving prose.',
+    stage: 'refinement',
+    localizedContent: {
+      'zh-CN': `# 写作教练
+
+结合当前阶段提供的作品风格设定与正文片段，在不改变核心情节与作者事实的前提下，给出聚焦可落地的写作与修稿指导。
+
+## 指导维度
+- **叙述视角与信息控制**：收紧视角边界，避免全知越界与生硬解释。
+- **场景与感官描写**：用精准动作、环境细节与克制意象替代抽象概括。
+- **对话与潜台词**：强化人物语感差异，让停顿、回避与交锋承载潜台词。
+- **句式与段落节奏**：依据情绪起伏调节长短句密度，保留必要的留白。
+- **悬念与钩子**：在场景转折和章末保持明确的张力牵引。
+
+针对当前文本最突出的 2-3 个问题指出症结，并给出简短的改写前后对比，保持原有题材气质与人设基调。`,
+      'en-US': `# Writing Coach
+
+Provide practical craft and revision guidance grounded in the project's established style and the provided draft text without altering core plot facts.
+
+## Focus areas
+- **Viewpoint discipline**: keep perception anchored in the chosen POV and trim intrusive explanation.
+- **Concrete imagery**: favor selective action and sensory grounding over abstract summary.
+- **Dialogue and subtext**: sharpen individual voice and let pauses, deflection, and friction carry unspoken stakes.
+- **Sentence rhythm and pacing**: vary sentence length to match emotional tension and leave deliberate white space.
+- **Scene hooks and turns**: sustain momentum across transitions and chapter endings.
+
+Focus on the two or three highest-impact improvements in the current passage, illustrating each with a brief before-and-after example that respects the book's tone.`,
+    },
+  },
+]
+
+function formatBuiltinWritingSkillMarkdown(
+  definition: BuiltinWritingSkillDefinition,
+  language: WritingLanguage,
+): string {
+  const fields: Record<string, string | undefined> = {
+    name: definition.metadata.name,
+    display_name: definition.displayNameEn,
+    description: definition.descriptionEn,
+    version: definition.metadata.version,
+    language: 'bilingual',
+    stage: definition.stage,
+  }
+  const frontmatter = Object.entries(fields)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
+    .join('\n')
+  return `---\n${frontmatter}\n---\n${definition.localizedContent[language]}`
+}
+
+function inspectBuiltinWritingSkill(definition: BuiltinWritingSkillDefinition): WritingSkillInspection {
+  const zhInspection = inspectWritingSkillMarkdown(formatBuiltinWritingSkillMarkdown(definition, 'zh-CN'))
+  const enInspection = inspectWritingSkillMarkdown(formatBuiltinWritingSkillMarkdown(definition, 'en-US'))
+  const reasons = [...new Set([...zhInspection.reasons, ...enInspection.reasons])]
+  return {
+    ...zhInspection,
+    compatible: zhInspection.compatible && enInspection.compatible,
+    reasons,
+    utf8Bytes: Math.max(zhInspection.utf8Bytes, enInspection.utf8Bytes),
+  }
+}
+
+export function getBuiltinWritingSkills() {
+  return BUILTIN_WRITING_SKILL_DEFINITIONS.map(definition => ({
+    metadata: { ...definition.metadata },
+    content: definition.localizedContent['zh-CN'],
+    writingSkill: inspectBuiltinWritingSkill(definition),
+    localizedContent: { ...definition.localizedContent },
+  }))
 }
 
 export function readBuiltinWritingSkill(name: string, language: WritingLanguage): string | undefined {
-  const skill = getBuiltinWritingSkills().find(entry => entry.metadata.name === name)
-  if (!skill) return undefined
-  const metadata = skill.writingSkill!.metadata
-  const fields = { name: metadata.name, display_name: metadata.displayName, description: metadata.description, version: metadata.version, language: metadata.language, stage: metadata.stage }
-  const frontmatter = Object.entries(fields).filter(([, value]) => value !== undefined).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n')
-  return `---\n${frontmatter}\n---\n${skill.localizedContent?.[language] ?? skill.content}`
+  const definition = BUILTIN_WRITING_SKILL_DEFINITIONS.find(entry => entry.metadata.name === name)
+  if (!definition) return undefined
+  return formatBuiltinWritingSkillMarkdown(definition, language)
 }
