@@ -1,6 +1,6 @@
 import type { CommandExecuteParams, WorkflowGenerationRuntimeDependencies } from './base-command'
-import type { PreparedReviewRevisionContext } from '../../../shared/review-revision-generation'
-import { ReviewRevisionCommand, type ReviewRevisionCommandSource } from './review-revision-command'
+import type { PreparedReviewRevisionContext, ReviewRevisionRecovery } from '../../../shared/review-revision-generation'
+import { canCommitRecoveredVisibleRevision, ReviewRevisionCommand, type ReviewRevisionCommandSource } from './review-revision-command'
 import { resolvePromptTemplate } from '../../prompt-templates'
 import { ChapterPromptBuilder } from '../../prompts/prompt-builder'
 import { promptLanguageText } from '../../prompt-language'
@@ -29,6 +29,10 @@ export class RefineDraftCommand extends ReviewRevisionCommand {
       { id: 'user-prompt', text: params.userRefinePrompt ?? '' },
       { id: 'merged-guidance', text: params.mergedGuidance ?? '' },
     ], {}, dependencies)
+  }
+
+  protected override canCommitRecoveredDirectly(recovery: ReviewRevisionRecovery): boolean {
+    return canCommitRecoveredVisibleRevision(recovery)
   }
 
   protected async generateAndCommit(prepared: PreparedReviewRevisionContext, params: CommandExecuteParams) {

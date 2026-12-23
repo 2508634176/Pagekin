@@ -76,6 +76,10 @@ export type ReviewRevisionExecutionOutcome =
   | ReviewRevisionCommitReceipt
   | { readonly kind: 'all-skipped'; readonly summary: string }
 
+export function canCommitRecoveredVisibleRevision(recovery: ReviewRevisionRecovery | undefined): boolean {
+  return Boolean(recovery?.composition && recovery.lastCompositionFinishReason === 'stop')
+}
+
 export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> {
   private openedHandle?: MainGenerationRunHandle
   protected recovery?: ReviewRevisionRecovery
@@ -202,6 +206,31 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     const finalized = prepared.context.source.status === 'finalized'
     const restart = this.operation === 'refine-draft' && !this.openedHandle && this.recovery?.boundPrompt?.dispatched === false
     const structured = this.isStructuredOutput
+    const settleOutcome = async (effectiveParams: CommandExecuteParams, outcome: ReviewRevisionExecutionOutcome): Promise<string> => {
+      if (outcome.kind === 'all-skipped') {
+        this.assertSession(effectiveParams)
+        this.assertNotCancelled(effectiveParams.context)
+        const handle = effectiveParams.context.mainGenerationRunHandle
+        if (handle) {
+          await ipc.invokeWithProjectSession(session, 'review-revision:acknowledge-noop', { handle })
+        }
+        this.assertSession(effectiveParams)
+        this.assertNotCancelled(effectiveParams.context)
+        effectiveParams.context.data.revisionAllSkipped = true
+        effectiveParams.callbacks.replaceText?.(outcome.summary)
+        return outcome.summary
+      }
+      return this.openReceipt(outcome, prepared.context, effectiveParams)
+    }
+    const directCommit = Boolean(this.recovery && this.canCommitRecoveredDirectly(this.recovery))
+    const runDirectly = async (effectiveParams: CommandExecuteParams) => {
+      const handle = Object.freeze({ ...this.recovery!.handle })
+      effectiveParams.context.mainGenerationRootHandle = handle
+      effectiveParams.context.mainGenerationRunHandle = handle
+      this.openedHandle = handle
+      const outcome = await this.generateAndCommit(prepared, effectiveParams)
+      return settleOutcome(effectiveParams, outcome)
+    }
     const runWithRuntime = (effectiveParams: CommandExecuteParams) => {
       const runtimeParams: CommandExecuteParams = this.operation === 'refine-from-review' && structured
         ? {
@@ -215,20 +244,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
         : effectiveParams
       return this.executeWithGenerationRuntime('text', runtimeParams, async () => {
         const outcome = await this.generateAndCommit(prepared, runtimeParams)
-        if (outcome.kind === 'all-skipped') {
-          this.assertSession(effectiveParams)
-          this.assertNotCancelled(effectiveParams.context)
-          const handle = effectiveParams.context.mainGenerationRunHandle
-          if (handle) {
-            await ipc.invokeWithProjectSession(session, 'review-revision:acknowledge-noop', { handle })
-          }
-          this.assertSession(effectiveParams)
-          this.assertNotCancelled(effectiveParams.context)
-          effectiveParams.context.data.revisionAllSkipped = true
-          effectiveParams.callbacks.replaceText?.(outcome.summary)
-          return outcome.summary
-        }
-        return this.openReceipt(outcome, prepared.context, effectiveParams)
+        return settleOutcome(effectiveParams, outcome)
       }, {
         operation: this.operation,
         chapterNumber: prepared.context.source.chapterNumber,
@@ -245,10 +261,13 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
         onRunOpened: async handle => { this.openedHandle = handle },
       })
     }
+    const executeBody = directCommit ? runDirectly : runWithRuntime
     return structured
-      ? runWithRuntime(params)
-      : this.showingReplacedReplies(params, this.operation, runWithRuntime)
+      ? executeBody(params)
+      : this.showingReplacedReplies(params, this.operation, executeBody)
   }
+
+  protected abstract canCommitRecoveredDirectly(recovery: ReviewRevisionRecovery): boolean
 
   protected abstract generateAndCommit(prepared: PreparedReviewRevisionContext, params: CommandExecuteParams): Promise<ReviewRevisionExecutionOutcome>
 
@@ -330,7 +349,10 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
         onComposed: receipt => { this.replacedReplies = receipt.replacedReplies ?? [] },
       })
       composition = (await this.readMainVisibleComposition()) ?? undefined
-    } else this.reportKnowledgeUse(params, this.recovery.knowledgeUse)
+    } else {
+      this.reportKnowledgeUse(params, this.recovery.knowledgeUse)
+      params.callbacks.replaceText?.(composition.text)
+    }
     if (!composition) throw new Error('GENERATION_COMPOSITION_REQUIRED')
     assertMateriallyCompleteRevision(frozen.source.content, composition.text, frozen.config.wordsPerChapter, params.context.interfaceLocale)
     this.assertSession(params)

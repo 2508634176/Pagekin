@@ -1129,13 +1129,22 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   const readEditorInlineRecovery = (handle: MainGenerationRunHandle): EditorInlineRecovery => {
     const run = requireEditorInlineRun(handle)
     const context = readEditorInlineContext(run)
+    const view = viewOf(run)
+    const outputs = view.candidates ?? view.artifacts
+    const hasFinishedCandidate = outputs.some(item => item.status === 'completed' && item.compositionEligible === true && item.text.trim().length > 0)
     const current = ignoreFailureSync(`Failed to check inline generation sources for run ${run.runId}, keeping original text`, () =>
       repository.budget(run.rootActionId).root.status !== 'cancelled'
-      && compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding)))) ?? false
-    return { view: viewOf(run), modelId: modelReceipt(run.binding).modelId, context, sourceStatus: current ? 'current' : 'conflict' }
+      && compareGenerationSourceBindings(
+        run.binding,
+        deps.rebuildBinding(run.binding, hasFinishedCandidate ? modelReceipt(run.binding) : currentModelReceipt(run.binding)),
+      )) ?? false
+    return { view, modelId: modelReceipt(run.binding).modelId, context, sourceStatus: current ? 'current' : 'conflict' }
   }
   const readReviewRevisionRecovery = (handle: MainGenerationRunHandle) => reviewRevisions.readRecovery(handle,
-    run => compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))),
+    (run, hasFinishedCandidate) => compareGenerationSourceBindings(
+      run.binding,
+      deps.rebuildBinding(run.binding, hasFinishedCandidate ? modelReceipt(run.binding) : currentModelReceipt(run.binding)),
+    ),
     run => viewOf(run).candidates?.at(-1))
   const latestReceipt = (run: DurableGenerationRun) => {
     const last = runAttempts(run.runId).at(-1)
@@ -1246,6 +1255,27 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     assertCurrent()
     if (repository.budget(run.rootActionId).root.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
     if (!finishedResultCurrent(run)) throw new Error('GENERATION_SOURCE_CHANGED')
+  }
+  const assertFinishedReviewRevisionSources = (handle: MainGenerationRunHandle) => {
+    const run = requireRun(handle, false)
+    if (run.status === 'cancelled' || repository.budget(run.rootActionId).root.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
+    const current = deps.rebuildBinding(run.binding, modelReceipt(run.binding))
+    if (!compareGenerationSourceBindings(run.binding, current)) throw new Error('GENERATION_SOURCE_CHANGED')
+  }
+  const activeRunSummaries = () => {
+    const byRun = new Map<string, { runId: string; operation: string; status: string; inFlight: boolean }>()
+    for (const [key, entry] of pending.entries()) {
+      const [runId] = JSON.parse(key) as [string]
+      byRun.set(runId, { runId, operation: String(entry.operation), status: 'running', inFlight: true })
+    }
+    for (const runId of runLeases.keys()) {
+      if (byRun.has(runId)) continue
+      const identity = ignoreFailureSync(`Failed to read active run identity ${runId}`, () => repository.runIdentity(runId))
+      if (identity && identity.status === 'running') {
+        byRun.set(runId, { runId, operation: identity.operation ?? 'unknown', status: identity.status, inFlight: false })
+      }
+    }
+    return [...byRun.values()]
   }
   const characterContractFailure = (text: string, identity: FinalizedCharacterContext): Error | undefined => {
     try { parseFinalizedCharacterStateResponse(text, identity); return undefined } catch (error) {
@@ -1771,9 +1801,10 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     attachReviewKnowledge: (contextId: string, knowledgeSnapshot: GenerationKnowledgeSnapshotV2) => reviewRevisions.attachKnowledge(contextId, knowledgeSnapshot),
     preparedReviewKnowledge: (contextId: string) => reviewRevisions.preparedKnowledge(contextId),
     isReviewRevisionSaved: (handle: MainGenerationRunHandle) => reviewRevisions.isSaved(handle),
-    commitReview: (request: ReviewGenerationCommitRequest) => reviewRevisions.commitReview(request, assertSourcesCurrent),
-    commitRevision: (request: RevisionGenerationCommitRequest) => reviewRevisions.commitRevision(request, assertSourcesCurrent),
-    acknowledgeReviewRevisionNoop: (handle: MainGenerationRunHandle) => reviewRevisions.acknowledgeNoop(handle, run => viewOf(run).candidates?.at(-1), assertSourcesCurrent),
+    commitReview: (request: ReviewGenerationCommitRequest) => reviewRevisions.commitReview(request, assertFinishedReviewRevisionSources),
+    commitRevision: (request: RevisionGenerationCommitRequest) => reviewRevisions.commitRevision(request, assertFinishedReviewRevisionSources),
+    acknowledgeReviewRevisionNoop: (handle: MainGenerationRunHandle) => reviewRevisions.acknowledgeNoop(handle, run => viewOf(run).candidates?.at(-1), assertFinishedReviewRevisionSources),
+    activeRunSummaries,
     readReviewRevisionRecovery, listRecovery, findBlueprintRecovery, setRecoveryAbandoned,
     readContext, knowledgeInPrompt: readKnowledgeInPrompt, readBatch, prepareDraftContext, preparedKnowledge, draftPreparationBinding, retryDraftShortOutline,
     beginBatch: (request: BeginGenerationBatchRequest) => {

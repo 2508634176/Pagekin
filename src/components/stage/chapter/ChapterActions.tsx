@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BadgeCheck, MoreHorizontal, PencilLine, Search, Sparkles } from 'lucide-react'
+import { BadgeCheck, MoreHorizontal, PencilLine, RotateCcw, Search, Sparkles } from 'lucide-react'
 import type { ReviewCycleProjection, ReviewFindingStatus } from '../../../shared/review-cycle'
 import type { RevisionMeta } from '../../../../electron/repositories/revision-repository'
 import { reopenFinalizedChapter } from '../../../services/chapter-reopen'
@@ -46,7 +46,7 @@ import PostProcessSteps from './PostProcessSteps'
 import RetitleDialog from './RetitleDialog'
 import { ReplacementImpactPreview } from './ReplacementImpactNotices'
 import ReviewSheet, { type LocateQuote } from './ReviewSheet'
-import { cancelFollowUp, followUpStateCopy, useFollowUpState } from './use-follow-up-state'
+import { cancelFollowUp, followUpRetryable, followUpStateCopy, useFollowUpState } from './use-follow-up-state'
 import { useChapterRetitle } from './use-chapter-retitle'
 import { useHasRecoveryCandidate } from './use-recovery-candidate'
 import { useReplacementImpactPreview } from './use-replacement-impacts'
@@ -492,6 +492,11 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
             <Button variant="primary" disabled={finalizeLocked} onClick={askFinalize}>
               <BadgeCheck size={15} aria-hidden />{text('定稿', 'Finalize', '定稿')}
             </Button>
+            {followUpState && followUpRetryable(followUpState) && (
+              <Button variant="secondary" disabled={busy || checklist.rechecking} onClick={() => void checklist.retryFollowUp()}>
+                <RotateCcw size={14} aria-hidden />{text('重新复查', 'Retry follow-up review', 'もう一度再確認')}
+              </Button>
+            )}
             {followUpState === 'running'
               ? <Button variant="text" onClick={() => cancelFollowUp(checklist.cycle)}>{text('取消复查', 'Cancel follow-up', '再確認を取り消す')}</Button>
               : reviewAgain}
@@ -548,6 +553,9 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
     <>
       {!draft.mergeData && <div className="stage-ch-actions stage-ch-actions-sticky">{bar}</div>}
       <div className="stage-ch-notices">
+        {!draft.mergeData && !sheetOpen && checklist.recheckMessage?.kind === 'error' && (
+          <Notice tone="danger" title={checklist.recheckMessage.text} />
+        )}
         {!draft.mergeData && reopening && (
           <Notice title={text(`正在修改已定稿的${chapterLabel(chapterNumber, text)}`, `Editing finalized ${chapterLabel(chapterNumber, text).toLowerCase()}`, `定稿済みの${chapterLabel(chapterNumber, text)}を編集中`)}>
             {text('定稿后替换原定稿；在那之前，后面的章节仍以原定稿为准。AI 审稿不检查与后续章节的一致性。', 'Finalizing replaces the current final; until then, later chapters still build on it. AI review does not check consistency with later chapters.', '定稿すると元の定稿が差し替わり、それまでは以降の章も元の定稿に従います。AIレビューでは以降の章との整合性は確認しません。')}

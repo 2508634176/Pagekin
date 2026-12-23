@@ -5,12 +5,12 @@ import { ignoreFailureSync, parseJsonOrUndefined } from '../../src/shared/ignore
 import type { MainGenerationRunHandle, MainGenerationSnapshot } from '../../src/services/generation/generation-runtime'
 import type { GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
 import { describeKnowledgeUse } from '../../src/shared/knowledge-use'
-import type { BeginGenerationRequest, MaterialDecisionReceipt } from '../../src/shared/generation-owner-contract'
+import type { BeginGenerationRequest, MaterialDecisionReceipt, VisibleCompositionReceipt } from '../../src/shared/generation-owner-contract'
 import type { PrepareReviewRevisionRequest, PreparedReviewRevisionContext, ReviewGenerationCommitRequest,
   RevisionGenerationCommitRequest, ReviewRevisionCommitReceipt, ReviewRevisionContext, ReviewRevisionMaterials, ReviewRevisionRecovery } from '../../src/shared/review-revision-generation'
 import { REVIEW_REQUESTS_PER_PURPOSE, reviewWordsPerChapter } from '../../src/shared/review-revision-generation'
-import { CURRENT_REVIEW_REPORT_VERSION, findPreviousChapterItems, readReviewReportRule, type StoredReviewReportRule } from '../../src/shared/review-generation-report'
-import { buildFrozenReviewReport } from '../../src/shared/review-follow-up'
+import { CURRENT_REVIEW_REPORT_VERSION, findPreviousChapterItems, parseReviewGenerationResult, readReviewReportRule, type StoredReviewReportRule } from '../../src/shared/review-generation-report'
+import { buildFrozenReviewReport, parseFollowUpResult } from '../../src/shared/review-follow-up'
 import { readReviewProof } from '../../src/shared/review-proof'
 import { buildReviewCycleRecheckReport, isNoopRevision, isReviewCycleRecheckVersion, recheckCommitPolicy } from '../../src/shared/review-cycle'
 import { buildParagraphRevisionFromSnapshot } from '../../src/shared/paragraph-revision'
@@ -414,12 +414,68 @@ export class ReviewRevisionGeneration {
       ? Boolean(this.db.prepare('SELECT 1 FROM chapter_deletion_operations WHERE draft_id=?').get(draftId))
       : status === 'deleted'
   }
-  readRecovery(handle: MainGenerationRunHandle, sourcesMatch: (run: DurableGenerationRun) => boolean,
+  private hasProvableArtifact(run: DurableGenerationRun, reference: ArtifactRef): boolean {
+    try {
+      this.proveArtifact(run, reference)
+      return true
+    } catch {
+      return false
+    }
+  }
+  private hasFinishedCandidate(
+    run: DurableGenerationRun,
+    context: ReviewRevisionContext,
+    outputContract: 'visible-text' | 'structured-data',
+    composition: VisibleCompositionReceipt | undefined,
+    lastCompositionFinishReason: string | null,
+    latestArtifact: MainGenerationSnapshot | undefined,
+    latestArtifactFinishReason: string | null,
+  ): boolean {
+    if (context.operation === 'review-chapter') {
+      if (!latestArtifact || latestArtifactFinishReason !== 'stop') return false
+      if (!this.hasProvableArtifact(run, { artifactId: latestArtifact.artifactId, revision: latestArtifact.revision, textHash: latestArtifact.textHash })) return false
+      if (context.recheck) return true
+      try {
+        if (context.followUp) parseFollowUpResult(latestArtifact.text, context.followUp)
+        else parseReviewGenerationResult(latestArtifact.text)
+        return true
+      } catch {
+        return false
+      }
+    }
+    if (context.operation === 'refine-from-review' && outputContract === 'structured-data') {
+      if (!latestArtifact || latestArtifactFinishReason !== 'stop' || !context.confirmation?.snapshot) return false
+      if (!this.hasProvableArtifact(run, { artifactId: latestArtifact.artifactId, revision: latestArtifact.revision, textHash: latestArtifact.textHash })) return false
+      try {
+        buildParagraphRevisionFromSnapshot({
+          source: context.source.content,
+          rawOutput: latestArtifact.text,
+          snapshot: context.confirmation.snapshot,
+          wordsPerChapter: reviewWordsPerChapter(context),
+          uiLocale: context.uiLocale,
+        })
+        return true
+      } catch {
+        return false
+      }
+    }
+    if (!composition || composition.algorithm !== 'visible-append-v1' || lastCompositionFinishReason !== 'stop') return false
+    const lastSource = composition.sources.at(-1)
+    if (!lastSource || !this.hasProvableArtifact(run, lastSource)) return false
+    const content = composition.text.trim()
+    if (!content) return false
+    try {
+      assertMateriallyCompleteRevision(context.source.content, content, reviewWordsPerChapter(context), context.uiLocale)
+      return !isNoopRevision(context.source.content, content)
+    } catch {
+      return false
+    }
+  }
+  readRecovery(handle: MainGenerationRunHandle, sourcesMatch: (run: DurableGenerationRun, hasFinishedCandidate: boolean) => boolean,
     snapshot: (run: DurableGenerationRun) => MainGenerationSnapshot | undefined): ReviewRevisionRecovery {
     const run = this.requireRun(handle), context = this.context(run)
     if (this.sourceDeleted(context.source.id)) throw new ReviewSourceDeletedError()
     const saved = this.saved(run)?.receipt
-    const current = ignoreFailureSync(`Failed to check review revision sources for run ${run.runId}, keeping original candidate`, () => sourcesMatch(run)) ?? false
     const composition = this.runs.readVisibleComposition(run.runId) ?? undefined, latestArtifact = snapshot(run)
     const attemptMeta = new Map<string, { purpose: string; finishReason: string | null }>()
     const attemptedPurposes: string[] = []
@@ -442,6 +498,10 @@ export class ReviewRevisionGeneration {
     const materialDecision = run.binding.sourceManifest.materialDecision as MaterialDecisionReceipt | undefined
     const outputContract: 'visible-text' | 'structured-data' = run.binding.sourceManifest.outputContract === 'structured-data'
       ? 'structured-data' : 'visible-text'
+    const finishedCandidate = Boolean(saved) || this.hasFinishedCandidate(
+      run, context, outputContract, composition, lastCompositionFinishReason, latestArtifact, latestArtifactFinishReason,
+    )
+    const current = ignoreFailureSync(`Failed to check review revision sources for run ${run.runId}, keeping original candidate`, () => sourcesMatch(run, finishedCandidate)) ?? false
     let canResume = current
     let allSkipped = false
     if (!saved && context.operation === 'review-chapter' && latestArtifactFinishReason === 'length'

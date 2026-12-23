@@ -1545,7 +1545,8 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       followUpRunning('follow-up-retry', definition.followUpCycleId!)
       return new Promise(() => {})
     })
-    await click('重新复查')
+    const sheet = page.getByRole('complementary', { name: /审稿/ })
+    await act(async () => sheet.getByRole('button', { name: '重新复查', exact: true }).click())
     await vi.waitFor(() => expect(workflows.createReviewOnlyWorkflow).toHaveBeenCalledOnce())
     const [params] = workflows.createReviewOnlyWorkflow.mock.calls[0]
     expect({ followUp: params.followUpCycleId, recheck: params.reviewCycleId, content: params.draftContent })
@@ -1692,7 +1693,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
 
       await vi.waitFor(() => expect(chapterHint()).toBe('还没复查。'))
       await openReport()
-      await expect.element(page.getByRole('button', { name: '重新复查' })).toBeVisible()
+      await expect.element(page.getByRole('complementary', { name: /审稿/ }).getByRole('button', { name: '重新复查' })).toBeVisible()
     })
 
     it('上次复查因正文无改动失败后，再改正文保存使仓库投影回到 none：不再沿用旧失败，摆出重新复查', async () => {
@@ -1712,7 +1713,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
 
       await vi.waitFor(() => expect(chapterHint()).toBe('还没复查。'))
       await openReport()
-      await expect.element(page.getByRole('button', { name: '重新复查' })).toBeVisible()
+      await expect.element(page.getByRole('complementary', { name: /审稿/ }).getByRole('button', { name: '重新复查' })).toBeVisible()
     })
 
     it('点「重新复查」时正文有未保存修改：先保存再按最新正文发起复查', async () => {
@@ -1726,7 +1727,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
         followUpRunning('follow-up-retry', definition.followUpCycleId!)
         return new Promise(() => {})
       })
-      await click('重新复查')
+      await act(async () => page.getByRole('complementary', { name: /审稿/ }).getByRole('button', { name: '重新复查', exact: true }).click())
       await vi.waitFor(() => expect(workflows.createReviewOnlyWorkflow).toHaveBeenCalledOnce())
       expect(backend.writes('db:draft-update-content').some(([id, content]) => id === draft.id && content === edited)).toBe(true)
       expect(workflows.createReviewOnlyWorkflow.mock.calls[0][0]).toMatchObject({
@@ -1886,6 +1887,46 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
     await expect.element(page.getByText('还没复查。', { exact: true }).first()).toBeVisible()
     await openReport()
+  })
+
+  it('合并过、重开作品后还没复查：动作条直接摆「重新复查」，不打开审稿侧页即可点击启动，进行中禁用并随后消失', async () => {
+    const { review } = await openFollowUpPending(false)
+    const bar = page.getByRole('button', { name: '重新复查', exact: true })
+    await expect.element(bar).toBeVisible()
+    expect(bar.element().closest('.stage-ch-actions')).not.toBeNull()
+    expect(document.querySelector('[role="complementary"]')).toBeNull()
+
+    let releaseStart = () => {}
+    const gate = new Promise<void>(resolve => { releaseStart = resolve })
+    startWorkflow.mockImplementation(async (definition: { followUpCycleId?: string }) => {
+      await gate
+      followUpRunning('follow-up-bar-retry', definition.followUpCycleId!)
+      return new Promise(() => {})
+    })
+    await click('重新复查')
+    await expect.element(bar).toBeDisabled()
+    await act(async () => { releaseStart() })
+    await vi.waitFor(() => expect(workflows.createReviewOnlyWorkflow).toHaveBeenCalledOnce())
+    const [params] = workflows.createReviewOnlyWorkflow.mock.calls[0]
+    expect({ followUp: params.followUpCycleId, content: params.draftContent })
+      .toEqual({ followUp: `cycle-${review.id}`, content: ORIGINAL })
+    await expect.element(page.getByText('正在复查这次改动…', { exact: true }).first()).toBeVisible()
+    expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
+  })
+
+  it('审稿侧页收起时在动作条点「重新复查」启动失败：正文上方就地展示清晰失败反馈', async () => {
+    await openFollowUpPending(false)
+    expect(document.querySelector('[role="complementary"]')).toBeNull()
+    const reply = backend.invoke.getMockImplementation()!
+    backend.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'db:draft-get-full') return null
+      return reply(channel, ...args)
+    })
+
+    await click('重新复查')
+    const notice = page.getByText('虚拟资源不存在或无法读取', { exact: true })
+    await expect.element(notice).toBeVisible()
+    expect(notice.element().closest('.stage-ch-notices')).not.toBeNull()
   })
 
   it('刷新的读还没回来就重新打开了作品：旧会话读回的循环被丢弃，按新会话读到的摆', async () => {
