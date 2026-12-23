@@ -13,7 +13,14 @@ import { useProjectStore } from '../../../../stores/project-store'
 import { useStageStore } from '../../../../stores/navigation/stage-store'
 import StageBlueprint from '../StageBlueprint'
 
-const launchMock = vi.hoisted(() => vi.fn(async () => undefined))
+const launchMock = vi.hoisted(() => vi.fn(async (
+  _intent?: unknown,
+  _session?: unknown,
+  options?: { assertActive?: () => void },
+) => {
+  options?.assertActive?.()
+  return undefined
+}))
 vi.mock('../../../../services/workflows/creative-workflow-launcher', () => ({
   launchCreativeWorkflow: launchMock,
 }))
@@ -260,5 +267,43 @@ describe('蓝图页挂载期三路重 IPC 解耦（#1402）', () => {
     await vi.waitFor(() => expect(dialog.getByRole('button', { name: '开始生成' }).element().hasAttribute('disabled')).toBe(false))
     await act(async () => dialog.getByRole('button', { name: '开始生成' }).click())
     await vi.waitFor(() => expect(launchMock).toHaveBeenCalledTimes(1))
+  })
+
+  it('启动前置校验异步等待期间触发恢复重查，launchCreativeWorkflow 的 assertActive 复核会阻断注册运行', async () => {
+    const secondRecovery = deferred<unknown>()
+    recoveryGates.push(secondRecovery)
+
+    await act(async () => root!.render(<div className="paper-ink"><StageBlueprint projectKey={PROJECT_PATH} /></div>))
+    await vi.waitFor(() => expect(calls('db:blueprint-get-all')).toHaveLength(1))
+    await act(async () => {
+      blueprintsGates[0]!.resolve([makeBlueprint(1, '旧港')])
+      recoveryGates[0]!.resolve(null)
+      stateFindingsGate.resolve([])
+      latestContinuityGate.resolve(null)
+    })
+    await vi.waitFor(() => expect(calls('generation:find-blueprint-recovery')).toHaveLength(1))
+
+    await act(async () => page.getByRole('button', { name: 'AI 生成蓝图' }).click())
+    const dialog = page.getByRole('dialog', { name: 'AI 生成蓝图' })
+    await expect.element(dialog).toBeVisible()
+    await vi.waitFor(() => expect(dialog.getByRole('button', { name: '开始生成' }).element().hasAttribute('disabled')).toBe(false))
+
+    launchMock.mockImplementationOnce(async (_intent, _session, options) => {
+      await act(async () => {
+        globalEventBus.emit('PLANNING_RECOVERY_CHANGED', { projectSession: SESSION })
+      })
+      await vi.waitFor(() => expect(calls('generation:find-blueprint-recovery')).toHaveLength(2))
+      options?.assertActive?.()
+      return undefined
+    })
+
+    await act(async () => dialog.getByRole('button', { name: '开始生成' }).click())
+    await vi.waitFor(() => expect(dialog.getByRole('alert').query()?.textContent).toContain('正在检查蓝图恢复记录'))
+    expect(launchMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => { secondRecovery.resolve(null) })
+    await vi.waitFor(() => expect(dialog.getByRole('button', { name: '开始生成' }).element().hasAttribute('disabled')).toBe(false))
+    await act(async () => dialog.getByRole('button', { name: '开始生成' }).click())
+    await vi.waitFor(() => expect(launchMock).toHaveBeenCalledTimes(2))
   })
 })

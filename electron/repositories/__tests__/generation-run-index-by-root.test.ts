@@ -72,14 +72,13 @@ function tableAliases(sql: string, table: string): string[] {
   return [...aliases]
 }
 
-function scanHitsForTable(db: Db, executions: readonly Execution[], table: string, allowCoveringCount = false): string[] {
+function scanHitsForTable(db: Db, executions: readonly Execution[], table: string): string[] {
   const hits: string[] = []
   const seen = new Set<string>()
   for (const execution of executions) {
     if (!new RegExp(`\\b${table}\\b`, 'iu').test(execution.source)) continue
     if (!/^\s*(?:SELECT|UPDATE|DELETE)\b/iu.test(execution.source)) continue
     const key = execution.source.replace(/\s+/gu, ' ').trim()
-    if (allowCoveringCount && /^SELECT count\(\*\) AS count, coalesce\(max\(rowid\), 0\) AS top\b/u.test(key)) continue
     if (seen.has(key)) continue
     seen.add(key)
     const aliases = tableAliases(execution.source, table)
@@ -104,7 +103,8 @@ function createLedgerFixture() {
   const globalDataRoot = path.join(rootDir, 'global')
   fs.mkdirSync(projectStorageRoot)
   fs.mkdirSync(globalDataRoot)
-  const db = new Database(path.join(rootDir, 'project.db'))
+  const dbPath = path.join(rootDir, 'project.db')
+  const db = new Database(dbPath)
   db.pragma('journal_mode = WAL')
   vi.mocked(getProjectDb).mockImplementation(() => db)
   initializeLegacyBaselineSchema(db)
@@ -185,7 +185,7 @@ function createLedgerFixture() {
     if (db.open) db.close()
     fs.rmSync(rootDir, { recursive: true, force: true })
   })
-  return { db, owner, model, setReply: (next: string) => { replyText = next } }
+  return { db, dbPath, owner, model, setReply: (next: string) => { replyText = next } }
 }
 
 describe('generation-run-index runsOfRoot 与 714-attempt 零全表扫描（#1402）', () => {
@@ -376,7 +376,14 @@ describe('generation-run-index runsOfRoot 与 714-attempt 零全表扫描（#140
 
     expect(scanHitsForTable(db, recorded.executions, 'generation_attempts')).toEqual([])
     expect(scanHitsForTable(db, recorded.executions, 'generation_artifacts')).toEqual([])
-    expect(scanHitsForTable(db, recorded.executions, 'generation_runs', true)).toEqual([])
+    expect(scanHitsForTable(db, recorded.executions, 'generation_runs')).toEqual([])
+
+    const hotIndex = recordExecutions(db, () => {
+      runIndexOf(db).runsOfRoot(blueprintRun.handle.rootActionId)
+      runIndexOf(db).runsOfRoots([blueprintRun.handle.rootActionId, recoverableDraft.handle.rootActionId])
+      runIndexOf(db).lookup(click => click.operation === 'chapter-draft')
+    })
+    expect(hotIndex.executions.filter(e => /\bgeneration_runs\b/iu.test(e.source))).toEqual([])
 
     const discardedArtifactId = db.prepare('SELECT artifact_id FROM generation_artifacts WHERE run_id=?').pluck().get(stateCheckRun.view.handle.runId) as string
     repo.discardCandidate(discardedArtifactId)
@@ -526,5 +533,59 @@ describe('generation-run-index runsOfRoot 与 714-attempt 零全表扫描（#140
     }).immediate())
     expect(scanHitsForTable(db, recorded.executions, 'generation_attempts')).toEqual([])
     expect(repo.readDirectoryProgress(operationId)?.continuationHandle?.runId).toBe(childHandle.runId)
+  })
+
+  it('热缓存命中期零查表，原地改写 open_key（含等长与事务回滚）、事务首调与只读连接跨连接修改均可即时失效', () => {
+    const { db, dbPath } = createLedgerFixture()
+    const runs = new GenerationRunRepository(() => db)
+    const first = runs.open(openReq('chapter-draft', 'same-len-001'))
+    const second = runs.open(openReq('chapter-draft', 'same-len-002'))
+
+    const warm = runIndexOf(db).lookup(click => click.operation === 'chapter-draft')
+    expect(warm.hits.map(entry => entry.runId)).toEqual([first.runId, second.runId])
+    expect(warm.unidentified).toEqual([])
+
+    const hitRun = recordExecutions(db, () => runIndexOf(db).runsOfRoot(first.rootActionId))
+    expect(hitRun.executions.filter(e => /\bgeneration_runs\b/iu.test(e.source))).toEqual([])
+
+    db.prepare("UPDATE generation_runs SET open_key='{坏' WHERE run_id=?").run(first.runId)
+    const afterCorrupt = runIndexOf(db).lookup(click => click.operation === 'chapter-draft')
+    expect(afterCorrupt.hits.map(entry => entry.runId)).toEqual([second.runId])
+    expect(afterCorrupt.unidentified.map(entry => entry.runId)).toEqual([first.runId])
+
+    const originalSecondKey = db.prepare('SELECT open_key FROM generation_runs WHERE run_id=?').pluck().get(second.runId) as string
+    const equalLenKey = originalSecondKey.replace('same-len-002', 'same-len-999')
+    expect(equalLenKey.length).toBe(originalSecondKey.length)
+    db.prepare('UPDATE generation_runs SET open_key=? WHERE run_id=?').run(equalLenKey, second.runId)
+    expect(runIndexOf(db).lookup(click => click.uiActionNonce === 'same-len-999').hits.map(entry => entry.runId)).toEqual([second.runId])
+    expect(runIndexOf(db).lookup(click => click.uiActionNonce === 'same-len-002').hits).toEqual([])
+
+    expect(() => db.transaction(() => {
+      db.prepare("UPDATE generation_runs SET open_key='{坏2' WHERE run_id=?").run(second.runId)
+      expect(runIndexOf(db).lookup(click => click.uiActionNonce === 'same-len-999').hits).toEqual([])
+      expect(runIndexOf(db).lookup(click => click.uiActionNonce === 'same-len-999').unidentified.map(entry => entry.runId)).toContain(second.runId)
+      throw new Error('rollback-update')
+    }).immediate()).toThrow('rollback-update')
+    expect(runIndexOf(db).lookup(click => click.uiActionNonce === 'same-len-999').hits.map(entry => entry.runId)).toEqual([second.runId])
+
+    const freshConn = new Database(dbPath)
+    const readonlyConn = new Database(dbPath, { readonly: true })
+    try {
+      expect(() => freshConn.transaction(() => {
+        expect(runIndexOf(freshConn).lookup(click => click.uiActionNonce === 'same-len-999').hits.map(entry => entry.runId)).toEqual([second.runId])
+        throw new Error('rollback-first-call')
+      }).immediate()).toThrow('rollback-first-call')
+      expect(runIndexOf(freshConn).lookup(click => click.uiActionNonce === 'same-len-999').hits.map(entry => entry.runId)).toEqual([second.runId])
+      expect(runIndexOf(readonlyConn).lookup(click => click.uiActionNonce === 'same-len-999').hits.map(entry => entry.runId)).toEqual([second.runId])
+
+      freshConn.prepare("UPDATE generation_runs SET open_key='{坏3' WHERE run_id=?").run(second.runId)
+      expect(runIndexOf(freshConn).lookup(click => click.uiActionNonce === 'same-len-999').hits).toEqual([])
+      expect(runIndexOf(readonlyConn).lookup(click => click.uiActionNonce === 'same-len-999').hits).toEqual([])
+      expect(runIndexOf(db).lookup(click => click.uiActionNonce === 'same-len-999').hits).toEqual([])
+      expect(db.prepare("SELECT name FROM main.sqlite_master WHERE type='trigger' AND tbl_name='generation_runs'").all()).toEqual([])
+    } finally {
+      if (readonlyConn.open) readonlyConn.close()
+      if (freshConn.open) freshConn.close()
+    }
   })
 })

@@ -696,15 +696,18 @@ export function useChapterBlueprints({
   const handleBatchGenerate = async (params: DirectoryWorkflowParams, confirmWarning: (message: string) => Promise<boolean>): Promise<boolean> => {
     const projectSession = currentProjectSessionForPath(projectKey)
     if (!projectMatches || !projectSession) throw authorError(currentInterfaceLocale(), { note: note('项目会话已切换，未启动章节蓝图生成', 'The project changed, so blueprint generation was not started.', 'プロジェクトのセッションが切り替わったため、章ブループリントの生成を開始しませんでした。') })
-    if (!sameProjectSessionContext(recoveryCheckedSessionRef.current, projectSession)) {
-      throw authorError(currentInterfaceLocale(), {
-        note: note(
-          '正在检查蓝图恢复记录，请稍候再试。',
-          'Checking for blueprint recovery drafts. Try again in a moment.',
-          'ブループリントの復元記録を確認しています。少し待ってからもう一度お試しください。',
-        ),
-      })
+    const assertRecoveryChecked = () => {
+      if (!sameProjectSessionContext(recoveryCheckedSessionRef.current, projectSession)) {
+        throw authorError(currentInterfaceLocale(), {
+          note: note(
+            '正在检查蓝图恢复记录，请稍候再试。',
+            'Checking for blueprint recovery drafts. Try again in a moment.',
+            'ブループリントの復元記録を確認しています。少し待ってからもう一度お試しください。',
+          ),
+        })
+      }
     }
+    assertRecoveryChecked()
     const expectedProjectPath = projectKey
 
     const guard = await guardDirectoryGeneration(expectedProjectPath, projectSession)
@@ -722,7 +725,11 @@ export function useChapterBlueprints({
       addLog('error', text('项目已切换，未启动章节蓝图生成', 'The project changed, so chapter blueprint generation was not started.', 'プロジェクトが切り替わったため、章ブループリントの生成を開始しませんでした。'))
       throw authorError(currentInterfaceLocale(), { note: note('项目已切换，未启动章节蓝图生成', 'The project changed, so blueprint generation was not started.', 'プロジェクトが切り替わったため、章ブループリントの生成を開始しませんでした。') })
     }
-    await launchCreativeWorkflow({ workflow: 'generate_blueprint', params }, projectSession)
+    await launchCreativeWorkflow(
+      { workflow: 'generate_blueprint', params },
+      projectSession,
+      { assertActive: assertRecoveryChecked },
+    )
     addLog('info', text('已启动章节蓝图生成', 'Chapter blueprint generation started', '章のブループリントの生成を開始しました。'))
     return true
   }
