@@ -129,7 +129,7 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
   const run = async (command: { execute: GenerateFieldCommand['execute'] }, ...next: Reply[]) => {
     answers.splice(0, answers.length, ...next)
     const context: WorkflowContext = { runId: `click-${Math.random()}`, projectPath: root, projectSession: { projectId, projectPath: root, leaseId: epoch }, generationModelId: model.id,
-      writingLanguage: novelConfig.writingLanguage!, uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {}, cancelled: false }
+      writingLanguage: novelConfig.writingLanguage!, uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), writingSkills: {}, data: {}, cancelled: false }
     const callbacks = { log: vi.fn(), appendText: vi.fn(), replaceText: vi.fn(), setProgress: vi.fn(), setReplacedReplies: vi.fn() }
     shownText = () => callbacks.replaceText.mock.lastCall?.[0]
     const failure = await command.execute({ context, callbacks, step: {} }).then(() => undefined, (error: unknown) => error)

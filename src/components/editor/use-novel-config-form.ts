@@ -8,6 +8,7 @@ import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-stor
 import type { NovelConfig, ProjectData } from '../../shared/ipc-channels'
 import { resolveWritingLanguage } from '../../shared/writing-language'
 import type { GeneratableField } from '../../services/workflows/commands/generate-field.command'
+import { freezeWritingSkillsSnapshot } from '../../services/agent/writing-skill-bindings'
 import { randomUUID } from '../../utils/id'
 import {
   captureProjectSession,
@@ -41,8 +42,12 @@ export function useNovelConfigForm(projectKey: string) {
   const text = useLocaleStore(s => s.text)
   const t = useLocaleStore(s => s.t)
   const [generateSession, setGenerateSession] = useState<ReturnType<typeof captureProjectSession>>(null)
-  const [generatingField, setGeneratingField] = useState<GeneratableField | null>(null)
-  const [generateError, setGenerateError] = useState<{ field: GeneratableField; message: string } | null>(null)
+  const [generatingState, setGeneratingState] = useState<{ sessionKey: string; field: GeneratableField } | null>(null)
+  const [generateErrorState, setGenerateErrorState] = useState<{ sessionKey: string; field: GeneratableField; message: string } | null>(null)
+  const generatingField = generatingState?.sessionKey === sessionKey ? generatingState.field : null
+  const generateError = generateErrorState?.sessionKey === sessionKey
+    ? { field: generateErrorState.field, message: generateErrorState.message }
+    : null
 
   const projectMatches = currentProject?.path === projectKey
   const config = projectMatches ? currentProject.novelConfig : null
@@ -64,7 +69,7 @@ export function useNovelConfigForm(projectKey: string) {
     if (!projectSession || !isProjectSessionPath(projectSession, projectKey)) return
     updateNovelConfig({ [key]: value }, projectSession)
     setSaveOutcome('idle')
-    setGenerateError(error => (error?.field === key ? null : error))
+    setGenerateErrorState(error => (error?.sessionKey === sessionKey && error.field === key ? null : error))
   }
 
   const save = async (propagateFailure = false): Promise<boolean> => {
@@ -119,10 +124,13 @@ export function useNovelConfigForm(projectKey: string) {
     }
     if (generatingField) return
 
-    setGeneratingField(fieldKey)
-    setGenerateError(null)
+    setGeneratingState({ sessionKey, field: fieldKey })
+    setGenerateErrorState(error => (error?.sessionKey === sessionKey ? null : error))
     try {
       const { GenerateFieldCommand } = await import('../../services/workflows/commands/generate-field.command')
+      if (!isProjectSessionCurrent(projectSession)) return
+      const writingLanguage = resolveWritingLanguage(currentProject?.novelConfig.writingLanguage)
+      const writingSkills = await freezeWritingSkillsSnapshot(projectSession, writingLanguage, ['planning'])
       if (!isProjectSessionCurrent(projectSession)) return
       const cmd = new GenerateFieldCommand(fieldKey)
       await cmd.execute({
@@ -131,9 +139,10 @@ export function useNovelConfigForm(projectKey: string) {
           runId: `config-field:${randomUUID()}`,
           projectPath: projectSession.projectPath,
           projectSession,
-          writingLanguage: resolveWritingLanguage(currentProject?.novelConfig.writingLanguage),
+          writingLanguage,
           uiLocale: useLocaleStore.getState().locale,
           interfaceLocale: currentInterfaceLocale(),
+          writingSkills,
           data: {},
           cancelled: false,
         },
@@ -154,11 +163,11 @@ export function useNovelConfigForm(projectKey: string) {
           '途中で作品設定が変わりました。変更は残っています。もう一度生成してください。',
         )
         : text(`生成失败：${reason}`, `Generation failed: ${reason}`, `生成に失敗しました：${reason}`))
-      setGenerateError({ field: fieldKey, message: draftChanged
+      setGenerateErrorState({ sessionKey, field: fieldKey, message: draftChanged
         ? text('生成期间设定改过了，已保留你的修改，请再生成一次', 'The setup changed while generating. Your edits are kept; generate again', '生成中の設定変更は保持されています。もう一度生成してください。')
         : reason.replace(/[。.]\s*$/, '') })
     } finally {
-      if (isProjectSessionCurrent(projectSession)) setGeneratingField(null)
+      setGeneratingState(current => (current?.sessionKey === sessionKey ? null : current))
     }
   }
 

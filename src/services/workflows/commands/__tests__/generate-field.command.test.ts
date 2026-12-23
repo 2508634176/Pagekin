@@ -31,6 +31,7 @@ const context: WorkflowContext = {
   projectSession: { projectId: projectAPath, leaseId: 'lease-A', projectPath: projectAPath },
   writingLanguage: 'zh-CN',
   uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'),
+  writingSkills: {},
   data: {},
   cancelled: false,
 }

@@ -75,7 +75,7 @@ function setup(responses: Response[], projections: FinalizedContinuityProjection
   })
   vi.stubGlobal('window', { aiNovelAPI: { invoke } })
   const context: WorkflowContext = { runId: 'consumer-action', projectPath, projectSession: session,
-    writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {}, cancelled: false }
+    writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), writingSkills: {}, data: {}, cancelled: false }
   const callbacks = { log: vi.fn(), appendText: vi.fn(), replaceText: vi.fn(), setProgress: vi.fn() }
   const args = { step: {}, context, callbacks }
   const command = (operation: ReviewRevisionOperation, overrides: Partial<ReviewRevisionCommandSource> = {}) => {

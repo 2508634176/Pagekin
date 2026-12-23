@@ -156,6 +156,7 @@ function context(): WorkflowContext {
     projectSession: { projectId: 'A', leaseId: 'lease-A', projectPath: PROJECT_PATH },
     writingLanguage: 'zh-CN',
     uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'),
+    writingSkills: {},
     data: {},
     cancelled: false,
   }

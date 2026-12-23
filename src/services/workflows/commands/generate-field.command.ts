@@ -122,7 +122,8 @@ export class GenerateFieldCommand extends BaseWorkflowCommand<string> {
       } catch (error) {
         if (isWorkflowCancellation(error)) this.assertNotCancelled(context)
         if (error instanceof BoundedCompletionFailure || error instanceof PromptBudgetExceededError
-          || error instanceof TerminalProviderFailureError) {
+          || error instanceof TerminalProviderFailureError
+          || (error instanceof Error && error.message === 'WRITING_SKILL_SNAPSHOT_REQUIRED')) {
           throw error
         }
         const failed = authorError(context.interfaceLocale, { note: note('字段生成失败，请重试。', 'Field generation failed. Please try again.', '項目を生成できませんでした。もう一度お試しください。') })
