@@ -36,6 +36,6 @@ it('角色详情格式无效时，说明已有角色未变动，并指出格式�
   await expect(command.execute({
     step: {}, callbacks: { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() },
     context: { runId: 'characters', projectPath, projectSession, writingLanguage: 'zh-CN',
-      uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {}, cancelled: false },
+      uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), writingSkills: {}, data: {}, cancelled: false },
   })).rejects.toThrow(/^已有角色没有变动，角色详情没有生成出来：模型返回的内容格式不对$/u)
 })

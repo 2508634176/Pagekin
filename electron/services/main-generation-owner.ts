@@ -1509,7 +1509,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const characterStep = slot.stepKey === 'character_cards'
       const view = begin({ operation: characterStep ? 'finalized-character-state' : 'finalized-chapter-notes', uiActionNonce: `finalization:${finalizationSlotKey(slot)}${prior ? `:retry:${prior.runId}` : ''}`,
         modelId: selectedModelId, chapterNumber: slot.source.chapterNumber, selectedDraftIds: [], selectedFinalizedDraftIds: [slot.source.draftId],
-        promptKeys: [characterStep ? 'update_character_cards' : 'generate_chapter_notes'], skillStages: ['review'], output: characterStep ? 'structured-data' : 'visible-text',
+        promptKeys: [characterStep ? 'update_character_cards' : 'generate_chapter_notes'], skillStages: [], output: characterStep ? 'structured-data' : 'visible-text',
         authorInputs: [{ id: 'finalized-character-context', text: JSON.stringify(prepared.context) }],
         ...(characterStep ? { finalizedCharacterContextId: prepared.contextId } : {}), ...(parentRootActionId ? { parentRootActionId } : {}), finalizationGenerationSlot: slot }, false, false, true)
       return finalizationRecovery(repository.get(view.handle.runId))

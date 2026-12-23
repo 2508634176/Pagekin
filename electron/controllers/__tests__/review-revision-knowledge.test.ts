@@ -107,7 +107,7 @@ function reopenApp() {
 }
 
 const context = (): WorkflowContext => ({ runId: crypto.randomUUID(), projectPath: session.projectPath, projectSession: session,
-  writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), generationModelId: model.id, cancelled: false, data: {} })
+  writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), writingSkills: {}, generationModelId: model.id, cancelled: false, data: {} })
 const draftId = () => getProjectDb()!.prepare("SELECT id FROM drafts_all WHERE chapter_number=? AND status='draft'").pluck().get(CHAPTER) as number
 const manifest = () => new GenerationRunRepository().get(handle!.runId).binding.sourceManifest
 const decision = () => manifest().materialDecision as MaterialDecisionReceipt

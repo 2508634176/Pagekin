@@ -84,7 +84,7 @@ function openProject(project: { projectId: string; rootPath: string }) {
 }
 
 const context = (): WorkflowContext => ({ runId: crypto.randomUUID(), projectPath: session.projectPath, projectSession: session,
-  writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), generationModelId: model.id, cancelled: false, data: {} })
+  writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), writingSkills: {}, generationModelId: model.id, cancelled: false, data: {} })
 
 function refine(chapterNumber = 1) {
   return new RefineDraftCommand({ draftPath: 'ai-novel://draft/1', draftContent: SOURCE, chapterNumber,

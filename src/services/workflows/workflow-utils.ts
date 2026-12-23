@@ -34,7 +34,11 @@ function invokeForProjectSession<C extends ProjectScopedInvokeChannel>(
 
 export { stripDraftThinkingTags as stripThinkingTags } from '../../shared/draft-visible-text'
 
-const NO_AUTOMATIC_RETRY: ReadonlySet<string | undefined> = new Set(['GENERATION_PROVIDER_AUTH_FAILED', FINALIZATION_CONTENT_FILTERED])
+const NO_AUTOMATIC_RETRY: ReadonlySet<string | undefined> = new Set([
+  'GENERATION_PROVIDER_AUTH_FAILED',
+  'ROOT_BUDGET_EXHAUSTED',
+  FINALIZATION_CONTENT_FILTERED,
+])
 
 export async function withRetry(
   fn: () => Promise<void>,

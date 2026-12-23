@@ -36,6 +36,7 @@ function createContext(importRunPurpose: 'reference' | 'author-manuscript' = 're
     },
     writingLanguage: 'zh-CN',
     uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'),
+    writingSkills: {},
     data: {
       importRunPurpose,
       novelConfigSummary: '类型: 玄幻',

@@ -81,7 +81,7 @@ async function reviewFailureReason(code: ReceiptCode, diagnostics: GenerationTra
   })
   fixture.receiptFailure = { failureCode: code, ...(diagnostics ? { diagnostics } : {}) }
   const context: WorkflowContext = { runId: 'consumer-action', projectPath, projectSession: session,
-    writingLanguage: 'zh-CN', uiLocale: locale, interfaceLocale: shown(locale), data: {}, cancelled: false }
+    writingLanguage: 'zh-CN', uiLocale: locale, interfaceLocale: shown(locale), writingSkills: {}, data: {}, cancelled: false }
   useFakeModelStream.setState({ generateStream: vi.fn<FakeGenerateStream>(async (_messages, callbacks) => {
     context.cancelled = cancelled
     callbacks.onDone?.('', undefined, 'error')

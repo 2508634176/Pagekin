@@ -197,7 +197,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
       expectedDraft: { chapterNumber: 1, version: 1, status: 'draft', contentHash: textHash(source.draftContent) },
       authorInputs: [], uiLocale })).rejects.toThrow('GENERATION_REVIEW_SOURCE_CHANGED')
     const context: WorkflowContext = { runId: 'stale-review-source', projectPath: session.projectPath, projectSession: session,
-      writingLanguage: 'zh-CN', uiLocale, interfaceLocale: shown(uiLocale), cancelled: false, data: {} }
+      writingLanguage: 'zh-CN', uiLocale, interfaceLocale: shown(uiLocale), writingSkills: {}, cancelled: false, data: {} }
     const callbacks: StepCallbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
     const commands = [new ReviewChapterCommand(source), new RefineDraftCommand(source)]
     const messages = uiLocale === 'zh-CN'
@@ -1027,7 +1027,7 @@ describe('chapter outline command through registered main IPC and formal CAS', (
     const callbacks: StepCallbacks = { log: vi.fn(), setProgress: value => { progress.push(value) }, appendText: vi.fn(), replaceText: vi.fn() }
     const execute = (resumeHandle?: MainGenerationRunHandle) => {
       const context: WorkflowContext = { runId: resumeHandle ? 'outline-resumed' : 'outline-original', projectPath: session.projectPath,
-        projectSession: session, generationModelId: model.id, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), cancelled: false,
+        projectSession: session, generationModelId: model.id, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), writingSkills: {}, cancelled: false,
         data: { stepGuidance: { synopsis: '步骤尾部：最终章必须归还借来的钥匙。' } } }
       const command = new GeneratePlotArchitectureCommand(['synopsis'], { expectedProjectPath: session.projectPath, novelConfig: config }, undefined,
         resumeHandle ? { resumeSynopsis: true, resumeHandle } : { synopsisRange: { from, to: chapters } })

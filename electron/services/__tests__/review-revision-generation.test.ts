@@ -414,7 +414,7 @@ describe('review and revision generation through the actual owner and SQLite', (
     })
     vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } })
     const context: WorkflowContext = { runId: 'selected-revision', projectPath, projectSession,
-      generationModelId: selectedModelId, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {}, cancelled: false }
+      generationModelId: selectedModelId, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), writingSkills: {}, data: {}, cancelled: false }
     const callbacks = { log: vi.fn(), appendText: vi.fn(), replaceText: vi.fn(), setProgress: vi.fn() }
     const command = new RefineFromReviewCommand({ draftPath: 'ai-novel://draft/1', draftContent: prose,
       chapterNumber: 1, sourceDraft: { ...saved.source, contentRevision: 1 }, reviewSourceId: confirmation.id,
@@ -1422,7 +1422,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
       replies.push(...dispatches.map((dispatch): Dispatch => (request, options) => { entered(); return dispatch(request, options) }))
       const before = f.spy.mock.calls.length
       const context: WorkflowContext = { runId: `click-${++clicks}`, projectPath, projectSession: { projectId: 'project', projectPath, leaseId: epoch },
-        ...(modelId ? { generationModelId: modelId } : {}), writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {}, cancelled: false }
+        ...(modelId ? { generationModelId: modelId } : {}), writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), writingSkills: {}, data: {}, cancelled: false }
       const callbacks = { log: vi.fn(), appendText: vi.fn(), replaceText: vi.fn(), setProgress: vi.fn(), setReplacedReplies: vi.fn() }
       const done = command.execute({ context, callbacks, step: {} }).then(text => ({ text }), (error: unknown) =>
         ({ error: displayedErrorMessage(shown('zh-CN'), error), code: errorCodeOf(error) }))

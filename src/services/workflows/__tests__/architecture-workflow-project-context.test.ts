@@ -305,6 +305,7 @@ describe('config generation full journey completion contract', () => {
       projectSession: { projectId: 'project-A', leaseId: 'lease-A', projectPath: 'C:/projects/A' },
       writingLanguage: 'zh-CN',
       uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'),
+      writingSkills: {},
       data: {},
       cancelled: false,
     },

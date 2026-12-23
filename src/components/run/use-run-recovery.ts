@@ -23,6 +23,7 @@ import { toast } from '../ui/Toast'
 import type { MainGenerationRunHandle } from '../../services/generation/generation-runtime'
 import { projectRuns } from './run-output'
 import type { GenerationBatchModelSwitch, GenerationRecoveryList } from '../../shared/generation-owner-contract'
+import { isRootBudgetExhaustedFailure } from '../../shared/generation-contract'
 import { throwIfTerminalProviderFailure } from '../../services/generation/generation-harness'
 
 function workflowWriting(projectPath: string | undefined, runs = useWorkflowStore.getState().activeRuns): boolean {
@@ -276,6 +277,7 @@ export function useRunRecovery(sheet: Extract<StageSheet, { kind: 'run' }>): Run
         if (!stillCurrent()) return
         setRefreshTick(value => value + 1)
         throwIfTerminalProviderFailure(receipt.outcome.receipt)
+        if (isRootBudgetExhaustedFailure(receipt.outcome.receipt.failureCode)) throw new Error(receipt.outcome.receipt.failureCode)
       })
     },
     resumeReview: entry => startRecovery(current => createReviewRevisionRecoveryWorkflow(current, entry.view.handle)),

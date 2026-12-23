@@ -55,6 +55,7 @@ function context(): WorkflowContext {
     generationModelId: 'world-recovery-model',
     writingLanguage: 'zh-CN',
     uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'),
+    writingSkills: {},
     data: { stepGuidance: { worldbuilding: '只写世界观正文，保持因果闭环。' } },
     cancelled: false,
   }

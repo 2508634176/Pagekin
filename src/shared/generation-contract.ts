@@ -109,3 +109,14 @@ export type GenerationFailureCode = typeof GENERATION_FAILURE_CODES[number]
 export function isTerminalProviderFailure(code: unknown): code is TerminalProviderFailureCode {
   return (TERMINAL_PROVIDER_FAILURE_CODES as readonly unknown[]).includes(code)
 }
+
+export type RootBudgetExhaustedFailureCode = 'ROOT_BUDGET_EXHAUSTED'
+export type NonRetryableGenerationFailureCode = TerminalProviderFailureCode | RootBudgetExhaustedFailureCode
+
+export function isRootBudgetExhaustedFailure(code: unknown): code is RootBudgetExhaustedFailureCode {
+  return code === 'ROOT_BUDGET_EXHAUSTED'
+}
+
+export function isNonRetryableGenerationFailure(code: unknown): code is NonRetryableGenerationFailureCode {
+  return isTerminalProviderFailure(code) || isRootBudgetExhaustedFailure(code)
+}
