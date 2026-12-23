@@ -75,15 +75,33 @@ const RULES: Rules = {
   'finalization:commit': (_args, result) => result.committed ? [WORK_CHANGED, reaching('first_finalized')] : [],
 }
 
-export function observeUsage(ipc: Pick<IpcMain, 'handle'>, onEvent: (event: UsageEvent) => void): void {
-  const register = ipc.handle.bind(ipc)
-  ipc.handle = (channel, listener) => {
-    const rule = RULES[channel as keyof ObservedChannels] as ((args: unknown[], result: unknown) => readonly UsageEvent[]) | undefined
-    if (!rule) return register(channel, listener)
-    register(channel, async (event, ...args: unknown[]) => {
-      const result: unknown = await listener(event, ...args)
-      ignoreFailureSync(`使用统计没有记下 ${channel}`, () => rule(args, result).forEach(onEvent))
-      return result
-    })
+type UsageListener = (event: UsageEvent) => void
+
+const OBSERVED_HANDLE = Symbol('usage-stats-observed-handle')
+type ObservedState = { onEvent: UsageListener | null }
+type ObservedHandle = IpcMain['handle'] & { [OBSERVED_HANDLE]?: ObservedState }
+
+export function observeUsage(ipc: Pick<IpcMain, 'handle'>, onEvent: UsageListener): () => void {
+  const existing = (ipc.handle as ObservedHandle)[OBSERVED_HANDLE]
+  const state: ObservedState = existing ?? { onEvent }
+  if (existing) {
+    existing.onEvent = onEvent
+  } else {
+    const register = ipc.handle.bind(ipc)
+    const wrapped: ObservedHandle = (channel, listener) => {
+      const rule = RULES[channel as keyof ObservedChannels] as ((args: unknown[], result: unknown) => readonly UsageEvent[]) | undefined
+      if (!rule) return register(channel, listener)
+      register(channel, async (event, ...args: unknown[]) => {
+        const result: unknown = await listener(event, ...args)
+        const dispatch = state.onEvent
+        if (dispatch) ignoreFailureSync(`使用统计没有记下 ${channel}`, () => rule(args, result).forEach(dispatch))
+        return result
+      })
+    }
+    wrapped[OBSERVED_HANDLE] = state
+    ipc.handle = wrapped
+  }
+  return () => {
+    if (state.onEvent === onEvent) state.onEvent = null
   }
 }
